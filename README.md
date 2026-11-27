@@ -12,6 +12,11 @@
 
 Input values are model-specific. The built-in ASUS profile contains only values confirmed on hardware.
 
+## Unsupported monitor
+
+- TCL "Beyond TV" identity
+  - Windows did not expose this identity as a selectable DDC/CI target during validation. Input switching is not supported.
+
 ## Build
 
 The project requires Rust 1.85 or later.
