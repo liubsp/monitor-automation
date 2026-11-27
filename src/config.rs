@@ -1,5 +1,5 @@
 use crate::identity::MonitorId;
-use directories::ProjectDirs;
+use directories_next::ProjectDirs;
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 use std::{
