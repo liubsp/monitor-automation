@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{fmt, str::FromStr};
+use thiserror::Error;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonitorIdentity {
@@ -55,11 +56,34 @@ impl MonitorId {
     }
 }
 
+impl FromStr for MonitorId {
+    type Err = ParseMonitorIdError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let valid_characters = value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-');
+        let segments = value.split('-').collect::<Vec<_>>();
+        let valid_segments =
+            segments.len() >= 3 && segments.iter().all(|segment| !segment.is_empty());
+
+        if valid_characters && valid_segments {
+            Ok(Self(value.to_owned()))
+        } else {
+            Err(ParseMonitorIdError(value.to_owned()))
+        }
+    }
+}
+
 impl fmt::Display for MonitorId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
     }
 }
+
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+#[error("invalid stable monitor ID '{0}'")]
+pub struct ParseMonitorIdError(String);
 
 #[must_use]
 pub fn sanitize_id_component(value: &str) -> String {

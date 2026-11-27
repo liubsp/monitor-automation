@@ -12,6 +12,7 @@ name = "monitor_automation"
 path = "src/lib.rs"
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
 directories = "6"
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }

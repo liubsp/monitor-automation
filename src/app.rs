@@ -224,4 +224,6 @@ pub enum AppError {
         #[source]
         source: DdcError,
     },
+    #[error("failed to write command output: {0}")]
+    Output(String),
 }

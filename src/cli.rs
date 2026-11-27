@@ -1,0 +1,229 @@
+use crate::{
+    app::{AppError, MonitorService},
+    config::{Config, ConfigError, ConfigStore},
+    identity::MonitorId,
+    monitor::DetectedMonitor,
+    profile::{Input, ProfileRegistry},
+};
+use clap::{Parser, Subcommand};
+use std::{ffi::OsString, fmt::Display, io::Write, str::FromStr};
+
+#[derive(Debug, Parser)]
+#[command(name = "monitor-automation", color = clap::ColorChoice::Never)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    List,
+    Get {
+        monitor: String,
+    },
+    Set {
+        monitor: String,
+        input: Input,
+    },
+    Probe {
+        monitor: String,
+    },
+    Alias {
+        #[command(subcommand)]
+        command: AliasCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AliasCommand {
+    List,
+    Set { monitor_id: String, alias: String },
+    Remove { alias: String },
+}
+
+pub fn run<I, S, F, E, Out, ErrOut>(
+    args: I,
+    config_store: &ConfigStore,
+    mut enumerate: F,
+    profiles: ProfileRegistry,
+    stdout: &mut Out,
+    stderr: &mut ErrOut,
+) -> i32
+where
+    I: IntoIterator<Item = S>,
+    S: Into<OsString> + Clone,
+    F: FnMut() -> Result<Vec<DetectedMonitor>, E>,
+    E: Display,
+    Out: Write,
+    ErrOut: Write,
+{
+    let cli = match Cli::try_parse_from(args) {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = writeln!(stderr, "{error}");
+            return 2;
+        }
+    };
+    let mut config = match config_store.load() {
+        Ok(config) => config,
+        Err(error) => return config_error(stderr, error),
+    };
+
+    match cli.command {
+        Command::Alias { command } => run_alias(command, &mut config, config_store, stdout, stderr),
+        command => {
+            let monitors = match enumerate() {
+                Ok(monitors) => monitors,
+                Err(error) => {
+                    let _ = writeln!(stderr, "failed to enumerate monitors: {error}");
+                    return 1;
+                }
+            };
+            let mut service = MonitorService::new(monitors, config, profiles);
+            run_monitor(command, &mut service, stdout, stderr)
+        }
+    }
+}
+
+fn run_alias<Out: Write, ErrOut: Write>(
+    command: AliasCommand,
+    config: &mut Config,
+    store: &ConfigStore,
+    stdout: &mut Out,
+    stderr: &mut ErrOut,
+) -> i32 {
+    match command {
+        AliasCommand::List => {
+            for (alias, monitor_id) in &config.aliases {
+                if writeln!(stdout, "{alias}\t{monitor_id}").is_err() {
+                    return output_error(stderr);
+                }
+            }
+            0
+        }
+        AliasCommand::Set { monitor_id, alias } => {
+            let monitor_id = match MonitorId::from_str(&monitor_id) {
+                Ok(monitor_id) => monitor_id,
+                Err(error) => {
+                    let _ = writeln!(stderr, "{error}");
+                    return 2;
+                }
+            };
+            if let Err(error) = config.set_alias(monitor_id, &alias, &[]) {
+                let _ = writeln!(stderr, "{error}");
+                return 2;
+            }
+            save_config(store, config, stderr)
+        }
+        AliasCommand::Remove { alias } => {
+            if config.remove_alias(&alias).is_none() {
+                let _ = writeln!(stderr, "unknown alias '{alias}'");
+                return 2;
+            }
+            save_config(store, config, stderr)
+        }
+    }
+}
+
+fn run_monitor<Out: Write, ErrOut: Write>(
+    command: Command,
+    service: &mut MonitorService,
+    stdout: &mut Out,
+    stderr: &mut ErrOut,
+) -> i32 {
+    let result = match command {
+        Command::List => {
+            for monitor in service.list() {
+                let aliases = if monitor.aliases.is_empty() {
+                    "-".to_owned()
+                } else {
+                    monitor.aliases.join(",")
+                };
+                let supported = if monitor.supported { "yes" } else { "no" };
+                let connection = monitor
+                    .target_name
+                    .as_deref()
+                    .unwrap_or(&monitor.source_name);
+                let ddc = monitor
+                    .ddc_error
+                    .as_deref()
+                    .map_or("available".to_owned(), |error| format!("error:{error}"));
+                if writeln!(
+                    stdout,
+                    "{}\tmodel={}\taliases={aliases}\tsupported={supported}\tddc={ddc}\tconnection={connection}",
+                    monitor.id,
+                    monitor
+                        .identity
+                        .model_name
+                        .as_deref()
+                        .unwrap_or(&monitor.description)
+                )
+                .is_err()
+                {
+                    return output_error(stderr);
+                }
+            }
+            Ok(())
+        }
+        Command::Get { monitor } => service.get_input(&monitor).and_then(|reading| {
+            let input = reading.input.map_or("unknown", Input::as_str);
+            writeln!(
+                stdout,
+                "{}\tinput={input}\traw=0x{:04x}",
+                reading.monitor_id, reading.raw_value
+            )
+            .map_err(|error| AppError::Output(error.to_string()))
+        }),
+        Command::Set { monitor, input } => service.set_input(&monitor, input).and_then(|()| {
+            writeln!(stdout, "{monitor}\tinput={input}")
+                .map_err(|error| AppError::Output(error.to_string()))
+        }),
+        Command::Probe { monitor } => service.probe(&monitor).and_then(|probe| {
+            let capabilities = probe.capabilities.replace(['\r', '\n', '\t'], " ");
+            writeln!(
+                stdout,
+                "{}\tinput-source=0x{:04x}\tmaximum=0x{:04x}\tcapabilities={capabilities}",
+                probe.monitor_id, probe.input_source.current, probe.input_source.maximum
+            )
+            .map_err(|error| AppError::Output(error.to_string()))
+        }),
+        Command::Alias { .. } => unreachable!("alias commands are handled before enumeration"),
+    };
+
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            let code = app_error_code(&error);
+            let _ = writeln!(stderr, "{error}");
+            code
+        }
+    }
+}
+
+fn save_config<ErrOut: Write>(store: &ConfigStore, config: &Config, stderr: &mut ErrOut) -> i32 {
+    match store.save(config) {
+        Ok(()) => 0,
+        Err(error) => config_error(stderr, error),
+    }
+}
+
+fn config_error<ErrOut: Write>(stderr: &mut ErrOut, error: ConfigError) -> i32 {
+    let _ = writeln!(stderr, "{error}");
+    1
+}
+
+fn output_error<ErrOut: Write>(stderr: &mut ErrOut) -> i32 {
+    let _ = writeln!(stderr, "failed to write command output");
+    1
+}
+
+fn app_error_code(error: &AppError) -> i32 {
+    match error {
+        AppError::UnknownMonitor(_)
+        | AppError::AmbiguousMonitor(_)
+        | AppError::DisconnectedAlias { .. }
+        | AppError::UnsupportedMonitor { .. }
+        | AppError::UnverifiedInput { .. } => 2,
+        AppError::DdcUnavailable { .. } | AppError::Ddc { .. } | AppError::Output(_) => 1,
+    }
+}
