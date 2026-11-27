@@ -114,7 +114,12 @@ impl Default for ProfileRegistry {
             "ASUS ROG Strix OLED XG32UCWMG",
             "AUS",
             "XG32UCWMG",
-            BTreeMap::new(),
+            BTreeMap::from([
+                (Input::UsbC, 0x1a),
+                (Input::DisplayPort, 0x0f),
+                (Input::Hdmi1, 0x11),
+                (Input::Hdmi2, 0x12),
+            ]),
         )])
     }
 }

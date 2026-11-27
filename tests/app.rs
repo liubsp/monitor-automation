@@ -159,20 +159,25 @@ fn unsupported_monitor_cannot_be_written() {
 }
 
 #[test]
-fn default_asus_profile_rejects_unverified_input_values() {
-    let (monitor, state) = fake_monitor("XG32UCWMG", "ONE", 0x0f);
-    let selector = monitor.id.to_string();
-    let mut service =
-        MonitorService::new(vec![monitor], Config::default(), ProfileRegistry::default());
+fn default_asus_profile_round_trips_hardware_verified_inputs() {
+    let identity = identity("XG32UCWMG", "ONE");
+    let registry = ProfileRegistry::default();
+    let profile = registry.profile_for(&identity).expect("ASUS profile");
 
-    assert!(matches!(
-        service.set_input(&selector, Input::DisplayPort),
-        Err(AppError::UnverifiedInput {
-            input: Input::DisplayPort,
-            ..
-        })
-    ));
-    assert!(state.lock().expect("state").writes.is_empty());
+    for (name, raw_value) in [
+        ("usb-c", 0x1a),
+        ("displayport", 0x0f),
+        ("hdmi-1", 0x11),
+        ("hdmi-2", 0x12),
+    ] {
+        let input = name.parse::<Input>().expect("input name");
+
+        assert_eq!(profile.value_for(input), Some(raw_value));
+        assert_eq!(profile.input_for(raw_value), Some(input));
+        assert_eq!(profile.input_for(raw_value).map(Input::as_str), Some(name));
+    }
+
+    assert_eq!(profile.input_for(0x1b), None);
 }
 
 #[test]
