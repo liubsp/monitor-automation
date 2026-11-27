@@ -12,3 +12,8 @@ name = "monitor_automation"
 path = "src/lib.rs"
 
 [dependencies]
+directories = "6"
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+thiserror = "2"
