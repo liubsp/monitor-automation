@@ -42,9 +42,42 @@ pub trait DdcHandle: Send {
     fn set_vcp_feature(&mut self, code: u8, value: u16) -> Result<(), DdcError>;
 }
 
+pub enum DdcAccess {
+    Available(Box<dyn DdcHandle>),
+    Unavailable {
+        description: String,
+        error: DdcError,
+    },
+}
+
+impl DdcAccess {
+    #[must_use]
+    pub fn description(&self) -> &str {
+        match self {
+            Self::Available(handle) => handle.description(),
+            Self::Unavailable { description, .. } => description,
+        }
+    }
+
+    pub fn handle_mut(&mut self) -> Result<&mut (dyn DdcHandle + '_), &DdcError> {
+        match self {
+            Self::Available(handle) => Ok(handle.as_mut()),
+            Self::Unavailable { error, .. } => Err(error),
+        }
+    }
+
+    #[must_use]
+    pub fn error(&self) -> Option<&DdcError> {
+        match self {
+            Self::Available(_) => None,
+            Self::Unavailable { error, .. } => Some(error),
+        }
+    }
+}
+
 pub struct DetectedMonitor {
     pub id: MonitorId,
     pub identity: MonitorIdentity,
     pub connection: Connection,
-    pub handle: Box<dyn DdcHandle>,
+    pub ddc: DdcAccess,
 }
