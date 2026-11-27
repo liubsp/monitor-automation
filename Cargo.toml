@@ -18,3 +18,8 @@ ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"
+
+[target."cfg(windows)".dependencies]
+edid-info = "0.2.3"
+windows = { version = "0.62", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi"] }
+winreg = "0.56"

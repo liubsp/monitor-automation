@@ -35,7 +35,7 @@ impl fmt::Display for DdcError {
 
 impl Error for DdcError {}
 
-pub trait DdcHandle: Send {
+pub trait DdcHandle {
     fn description(&self) -> &str;
     fn capabilities(&mut self) -> Result<String, DdcError>;
     fn get_vcp_feature(&mut self, code: u8) -> Result<DdcValue, DdcError>;
