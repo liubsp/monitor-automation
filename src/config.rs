@@ -82,7 +82,7 @@ impl ConfigStore {
 
         ron::from_str(&contents).map_err(|source| ConfigError::Parse {
             path: self.path.clone(),
-            source,
+            source: Box::new(source),
         })
     }
 
@@ -135,7 +135,7 @@ pub enum ConfigError {
     Parse {
         path: PathBuf,
         #[source]
-        source: ron::error::SpannedError,
+        source: Box<ron::error::SpannedError>,
     },
     #[error("failed to serialize configuration: {0}")]
     Serialize(ron::Error),
