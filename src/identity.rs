@@ -1,0 +1,94 @@
+use std::fmt;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorIdentity {
+    pub manufacturer_id: String,
+    pub product_code: u16,
+    pub model_name: Option<String>,
+    pub serial_number: Option<String>,
+    pub numeric_serial: Option<u32>,
+    pub os_instance_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MonitorId(String);
+
+impl MonitorId {
+    #[must_use]
+    pub fn from_identity(identity: &MonitorIdentity) -> Self {
+        let manufacturer = nonempty_component(&identity.manufacturer_id, "UNKNOWN");
+        let model = identity
+            .model_name
+            .as_deref()
+            .map(sanitize_id_component)
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| format!("{:04X}", identity.product_code));
+
+        let serial = identity
+            .serial_number
+            .as_deref()
+            .filter(|value| usable_text_serial(value))
+            .map(sanitize_id_component)
+            .or_else(|| {
+                identity
+                    .numeric_serial
+                    .filter(|serial| *serial != 0)
+                    .map(|serial| serial.to_string())
+            })
+            .or_else(|| {
+                identity
+                    .os_instance_id
+                    .as_deref()
+                    .map(sanitize_id_component)
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or_else(|| "UNIDENTIFIED".to_owned());
+
+        Self(format!("{manufacturer}-{model}-{serial}"))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for MonitorId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+#[must_use]
+pub fn sanitize_id_component(value: &str) -> String {
+    let mut sanitized = String::with_capacity(value.len());
+    let mut needs_separator = false;
+
+    for character in value.trim_matches([' ', '\0']).chars() {
+        if character.is_ascii_alphanumeric() {
+            if needs_separator && !sanitized.is_empty() {
+                sanitized.push('-');
+            }
+            sanitized.push(character.to_ascii_uppercase());
+            needs_separator = false;
+        } else {
+            needs_separator = true;
+        }
+    }
+
+    sanitized
+}
+
+fn nonempty_component(value: &str, fallback: &str) -> String {
+    let value = sanitize_id_component(value);
+    if value.is_empty() {
+        fallback.to_owned()
+    } else {
+        value
+    }
+}
+
+fn usable_text_serial(value: &str) -> bool {
+    let value = value.trim_matches([' ', '\0']);
+    !value.is_empty() && value != "0" && !sanitize_id_component(value).is_empty()
+}
