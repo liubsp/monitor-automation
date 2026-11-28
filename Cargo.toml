@@ -6,6 +6,7 @@ rust-version = "1.85"
 license = "MIT"
 description = "Select monitor inputs from the command line"
 repository = "https://github.com/liubsp/monitor-automation"
+readme = "README.md"
 
 [lib]
 name = "monitor_automation"
