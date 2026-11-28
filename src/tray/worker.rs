@@ -15,6 +15,7 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerCommand {
+    ReloadConfig(Config),
     Refresh {
         generation: u64,
         operations: BTreeMap<MonitorId, u64>,
@@ -126,7 +127,7 @@ impl Drop for Worker {
 }
 
 fn run_worker<E, EnumerateError, Wake>(
-    config: Config,
+    mut config: Config,
     profiles: ProfileRegistry,
     enumerate: &mut E,
     commands: Receiver<WorkerCommand>,
@@ -140,6 +141,7 @@ fn run_worker<E, EnumerateError, Wake>(
     let mut pending = VecDeque::new();
     while let Some(command) = next_command(&commands, &mut pending) {
         match command {
+            WorkerCommand::ReloadConfig(replacement) => config = replacement,
             WorkerCommand::Refresh {
                 generation,
                 operations,

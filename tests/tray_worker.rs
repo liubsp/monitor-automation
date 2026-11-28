@@ -320,6 +320,58 @@ fn enumeration_error_is_reported_without_crossing_thread_boundaries() {
     ));
 }
 
+#[test]
+fn configuration_reload_changes_aliases_for_later_refreshes_without_restarting() {
+    let devices = devices([0x0f]);
+    let mut original = Config::default();
+    original
+        .set_alias(monitor_id("ONE"), "desk", &[])
+        .expect("original alias");
+    let worker = Worker::spawn(
+        original,
+        registry(),
+        enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
+        || {},
+    );
+    let worker_thread = worker.thread_id();
+    worker.send(refresh(1)).expect("first refresh");
+    assert!(matches!(
+        worker
+            .recv_timeout(Duration::from_secs(2))
+            .expect("original structure"),
+        WorkerEvent::Structure {
+            generation: 1,
+            ref monitors,
+        } if monitors[0].alias.as_deref() == Some("desk")
+    ));
+    let _original_read = worker
+        .recv_timeout(Duration::from_secs(2))
+        .expect("original input read");
+
+    let mut replacement = Config::default();
+    replacement
+        .set_alias(monitor_id("ONE"), "work", &[])
+        .expect("replacement alias");
+    worker
+        .send(WorkerCommand::ReloadConfig(replacement))
+        .and_then(|()| worker.send(refresh(2)))
+        .expect("reload and refresh");
+
+    assert!(matches!(
+        worker
+            .recv_timeout(Duration::from_secs(2))
+            .expect("updated structure"),
+        WorkerEvent::Structure {
+            generation: 2,
+            ref monitors,
+        } if monitors[0].alias.as_deref() == Some("work")
+    ));
+    assert_eq!(worker.thread_id(), worker_thread);
+    let _updated_read = worker
+        .recv_timeout(Duration::from_secs(2))
+        .expect("updated input read");
+}
+
 fn refresh(generation: u64) -> WorkerCommand {
     WorkerCommand::Refresh {
         generation,
