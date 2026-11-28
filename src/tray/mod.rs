@@ -2,4 +2,6 @@
 
 pub mod settings;
 pub mod state;
+#[cfg(windows)]
+pub mod windows;
 pub mod worker;

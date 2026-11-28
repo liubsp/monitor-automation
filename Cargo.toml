@@ -3,6 +3,7 @@ name = "monitor-automation"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
+build = "build.rs"
 license = "MIT"
 description = "Select monitor inputs from the command line"
 repository = "https://github.com/liubsp/monitor-automation"
@@ -22,5 +23,8 @@ thiserror = "2"
 
 [target."cfg(windows)".dependencies]
 edid-info = "0.2.3"
-windows = { version = "0.62", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi"] }
+windows = { version = "0.62", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 winreg = "0.56"
+
+[build-dependencies]
+embed-resource = "3.0"
