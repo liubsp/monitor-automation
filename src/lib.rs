@@ -8,3 +8,4 @@ pub mod identity;
 pub mod monitor;
 pub mod profile;
 pub mod shortcut;
+pub mod tray;
