@@ -294,6 +294,7 @@ fn verified_registry() -> ProfileRegistry {
     ProfileRegistry::new(vec![MonitorProfile::new(
         "Test ASUS",
         "AUS",
+        0xAA06,
         "XG32UCWMG",
         BTreeMap::from([
             (Input::DisplayPort, 0x0f),

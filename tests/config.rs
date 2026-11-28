@@ -123,6 +123,38 @@ fn malformed_config_is_reported_and_not_replaced() {
     );
 }
 
+#[test]
+fn persisted_aliases_are_validated_when_loaded() {
+    let temp = TempDir::new().expect("temporary directory");
+    let path = temp.path().join("config.ron");
+    fs::write(&path, r#"(aliases: {"Desk": "ACM-DESK-DISPLAY-ONE"})"#)
+        .expect("write invalid alias config");
+    let store = ConfigStore::at(path);
+
+    let error = store.load().expect_err("invalid alias should fail");
+
+    assert!(matches!(error, ConfigError::Parse { .. }));
+    assert!(
+        error
+            .to_string()
+            .contains("alias must contain only lowercase ASCII letters")
+    );
+}
+
+#[test]
+fn persisted_monitor_ids_are_validated_when_loaded() {
+    let temp = TempDir::new().expect("temporary directory");
+    let path = temp.path().join("config.ron");
+    fs::write(&path, r#"(aliases: {"desk": "not-a-stable-id"})"#)
+        .expect("write invalid monitor ID config");
+    let store = ConfigStore::at(path);
+
+    let error = store.load().expect_err("invalid monitor ID should fail");
+
+    assert!(matches!(error, ConfigError::Parse { .. }));
+    assert!(error.to_string().contains("invalid stable monitor ID"));
+}
+
 #[cfg(windows)]
 #[test]
 fn failed_atomic_replace_preserves_the_previous_config() {

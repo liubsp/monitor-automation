@@ -14,6 +14,7 @@ use thiserror::Error;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    #[serde(deserialize_with = "deserialize_aliases")]
     pub aliases: BTreeMap<String, MonitorId>,
 }
 
@@ -151,6 +152,17 @@ fn validate_alias(alias: &str) -> Result<(), ConfigError> {
     } else {
         Err(ConfigError::InvalidAlias(alias.to_owned()))
     }
+}
+
+fn deserialize_aliases<'de, D>(deserializer: D) -> Result<BTreeMap<String, MonitorId>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let aliases = BTreeMap::<String, MonitorId>::deserialize(deserializer)?;
+    for alias in aliases.keys() {
+        validate_alias(alias).map_err(serde::de::Error::custom)?;
+    }
+    Ok(aliases)
 }
 
 fn nonempty_parent(path: &Path) -> &Path {

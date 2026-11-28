@@ -142,23 +142,24 @@ impl MonitorService {
     }
 
     fn resolve_index(&self, selector: &str) -> Result<usize, AppError> {
-        if let Some(target) = self.config.resolve_alias(selector) {
-            return self
-                .matching_indices(target.as_str())
-                .into_iter()
-                .next()
-                .ok_or_else(|| AppError::DisconnectedAlias {
-                    alias: selector.to_owned(),
-                    monitor_id: target.clone(),
-                });
+        match self.matching_indices(selector).as_slice() {
+            [index] => return Ok(*index),
+            [_, _, ..] => return Err(AppError::AmbiguousMonitor(selector.to_owned())),
+            [] => {}
         }
 
-        let matches = self.matching_indices(selector);
-        match matches.as_slice() {
-            [] => Err(AppError::UnknownMonitor(selector.to_owned())),
-            [index] => Ok(*index),
-            _ => Err(AppError::AmbiguousMonitor(selector.to_owned())),
+        if let Some(target) = self.config.resolve_alias(selector) {
+            return match self.matching_indices(target.as_str()).as_slice() {
+                [] => Err(AppError::DisconnectedAlias {
+                    alias: selector.to_owned(),
+                    monitor_id: target.clone(),
+                }),
+                [index] => Ok(*index),
+                _ => Err(AppError::AmbiguousMonitor(target.to_string())),
+            };
         }
+
+        Err(AppError::UnknownMonitor(selector.to_owned()))
     }
 
     fn matching_indices(&self, stable_id: &str) -> Vec<usize> {

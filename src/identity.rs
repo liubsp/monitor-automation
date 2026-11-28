@@ -12,7 +12,7 @@ pub struct MonitorIdentity {
     pub os_instance_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct MonitorId(String);
 
@@ -72,6 +72,16 @@ impl FromStr for MonitorId {
         } else {
             Err(ParseMonitorIdError(value.to_owned()))
         }
+    }
+}
+
+impl<'de> Deserialize<'de> for MonitorId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Self::from_str(&value).map_err(serde::de::Error::custom)
     }
 }
 

@@ -96,6 +96,7 @@ fn verified_registry() -> ProfileRegistry {
     ProfileRegistry::new(vec![MonitorProfile::new(
         "Test ASUS",
         "AUS",
+        0xAA06,
         "XG32UCWMG",
         BTreeMap::from([
             (Input::DisplayPort, 0x0f),
@@ -124,6 +125,46 @@ fn explicit_ids_and_aliases_select_the_requested_duplicate_model() {
     assert_eq!(first_reading.monitor_id, first_id);
     assert_eq!(first_reading.input, Some(Input::DisplayPort));
     assert_eq!(aliased_reading.input, Some(Input::UsbC));
+}
+
+#[test]
+fn stable_id_selection_cannot_be_shadowed_by_an_alias() {
+    let (first, _) = fake_monitor("XG32UCWMG", "ONE", 0x0f);
+    let first_id = first.id.clone();
+    let (second, _) = fake_monitor("XG32UCWMG", "TWO", 0x1b);
+    let mut config = Config::default();
+    config
+        .aliases
+        .insert(first_id.to_string(), second.id.clone());
+    let mut service = MonitorService::new(vec![first, second], config, verified_registry());
+
+    let reading = service
+        .get_input(first_id.as_str())
+        .expect("stable monitor ID");
+
+    assert_eq!(reading.monitor_id, first_id);
+    assert_eq!(reading.input, Some(Input::DisplayPort));
+}
+
+#[test]
+fn alias_to_duplicate_stable_id_is_ambiguous() {
+    let (first, _) = fake_monitor("XG32UCWMG", "DUPLICATE", 0x0f);
+    let duplicate_id = first.id.clone();
+    let (second, _) = fake_monitor("XG32UCWMG", "DUPLICATE", 0x1b);
+    let mut config = Config::default();
+    config
+        .set_alias(
+            duplicate_id.clone(),
+            "desk",
+            std::slice::from_ref(&duplicate_id),
+        )
+        .expect("alias");
+    let mut service = MonitorService::new(vec![first, second], config, verified_registry());
+
+    assert!(matches!(
+        service.get_input("desk"),
+        Err(AppError::AmbiguousMonitor(selector)) if selector == duplicate_id.as_str()
+    ));
 }
 
 #[test]
@@ -178,6 +219,14 @@ fn default_asus_profile_round_trips_hardware_verified_inputs() {
     }
 
     assert_eq!(profile.input_for(0x1b), None);
+}
+
+#[test]
+fn default_asus_profile_rejects_a_different_product_code() {
+    let mut identity = identity("XG32UCWMG", "ONE");
+    identity.product_code = 0xAA07;
+
+    assert!(ProfileRegistry::default().profile_for(&identity).is_none());
 }
 
 #[test]

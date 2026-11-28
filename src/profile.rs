@@ -50,6 +50,7 @@ pub struct ParseInputError(String);
 pub struct MonitorProfile {
     pub name: String,
     manufacturer_id: String,
+    product_code: u16,
     model_name: String,
     input_values: BTreeMap<Input, u16>,
 }
@@ -59,12 +60,14 @@ impl MonitorProfile {
     pub fn new(
         name: impl Into<String>,
         manufacturer_id: impl Into<String>,
+        product_code: u16,
         model_name: impl Into<String>,
         input_values: BTreeMap<Input, u16>,
     ) -> Self {
         Self {
             name: name.into(),
             manufacturer_id: manufacturer_id.into(),
+            product_code,
             model_name: model_name.into(),
             input_values,
         }
@@ -73,6 +76,7 @@ impl MonitorProfile {
     #[must_use]
     pub fn matches(&self, identity: &MonitorIdentity) -> bool {
         identity.manufacturer_id == self.manufacturer_id
+            && identity.product_code == self.product_code
             && identity.model_name.as_deref() == Some(self.model_name.as_str())
     }
 
@@ -113,6 +117,7 @@ impl Default for ProfileRegistry {
         Self::new(vec![MonitorProfile::new(
             "ASUS ROG Strix OLED XG32UCWMG",
             "AUS",
+            0xAA06,
             "XG32UCWMG",
             BTreeMap::from([
                 (Input::UsbC, 0x1a),
