@@ -102,9 +102,11 @@ fn partial_initialization_and_exit_release_resources_in_reverse_order() {
     complete.acquire(CleanupResource::MessageWindow);
     complete.acquire(CleanupResource::Worker);
     complete.acquire(CleanupResource::NotifyIcon);
+    complete.acquire(CleanupResource::Hotkeys);
     assert_eq!(
         complete.shutdown_order(),
         vec![
+            CleanupResource::Hotkeys,
             CleanupResource::NotifyIcon,
             CleanupResource::Worker,
             CleanupResource::MessageWindow,

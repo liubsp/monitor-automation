@@ -14,7 +14,7 @@ pub struct Shortcut {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum ShortcutKey {
+pub(crate) enum ShortcutKey {
     Letter(char),
     Digit(char),
     Function(u8),
@@ -35,6 +35,28 @@ impl fmt::Display for Shortcut {
             }
             ShortcutKey::Function(number) => write!(formatter, "F{number}"),
         }
+    }
+}
+
+impl Shortcut {
+    pub(crate) const fn has_control(self) -> bool {
+        self.modifiers & CTRL != 0
+    }
+
+    pub(crate) const fn has_alt(self) -> bool {
+        self.modifiers & ALT != 0
+    }
+
+    pub(crate) const fn has_shift(self) -> bool {
+        self.modifiers & SHIFT != 0
+    }
+
+    pub(crate) const fn has_windows(self) -> bool {
+        self.modifiers & WIN != 0
+    }
+
+    pub(crate) const fn key(self) -> ShortcutKey {
+        self.key
     }
 }
 

@@ -1,4 +1,5 @@
 use super::{
+    hotkeys::{HotkeyApi, HotkeyRegistrarHandle, WindowsHotkeyApi, dispatch_hotkey},
     icon::{NotifyAction, NotifyIcon, decode_notify_callback, notify_action},
     instance::{InstanceMutex, StartupAction, startup_action},
     wide::nul_terminated,
@@ -7,7 +8,11 @@ use crate::{
     backend,
     config::{Config, ConfigStore},
     profile::ProfileRegistry,
-    tray::{state::PopupState, worker::Worker},
+    tray::{
+        settings::{HotkeyRegistrar, ShortcutRegistration},
+        state::PopupState,
+        worker::Worker,
+    },
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -22,7 +27,7 @@ use windows::{
             GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, MSG, PostMessageW, PostQuitMessage,
             RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage,
             UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
-            WM_NCCREATE, WNDCLASSW,
+            WM_HOTKEY, WM_NCCREATE, WNDCLASSW,
         },
     },
     core::{Error, PCWSTR, Result as WindowsResult},
@@ -56,6 +61,7 @@ pub enum CleanupResource {
     MessageWindow,
     Worker,
     NotifyIcon,
+    Hotkeys,
 }
 
 #[derive(Debug, Default)]
@@ -106,6 +112,7 @@ pub fn run() -> Result<(), String> {
             .and_then(|store| store.load())
             .map_err(|error| error.to_string()),
     );
+    let hotkey_config = startup.load_error.is_none().then(|| startup.config.clone());
     let taskbar_created = register_taskbar_created()
         .map_err(|error| format!("failed to register TaskbarCreated: {error}"))?;
     let mut state = Box::new(RuntimeState::new(taskbar_created, startup.load_error));
@@ -140,6 +147,11 @@ pub fn run() -> Result<(), String> {
             .map_err(|error| format!("failed to add tray icon: {error}"))?,
     );
     runtime.lifecycle.acquire(CleanupResource::NotifyIcon);
+    let mut hotkeys = HotkeyRegistrarHandle::new(WindowsHotkeyApi::new(runtime.state.hwnd));
+    runtime.state._hotkey_registrations =
+        initial_hotkey_registrations(&mut hotkeys, hotkey_config.as_ref());
+    runtime.state.hotkeys = Some(hotkeys);
+    runtime.lifecycle.acquire(CleanupResource::Hotkeys);
 
     message_loop().map_err(|error| format!("tray message loop failed: {error}"))
 }
@@ -155,6 +167,12 @@ impl Drop for Runtime {
     fn drop(&mut self) {
         for resource in self.lifecycle.shutdown_order() {
             match resource {
+                CleanupResource::Hotkeys => {
+                    if let Some(hotkeys) = &mut self.state.hotkeys {
+                        hotkeys.clear();
+                    }
+                    self.state.hotkeys.take();
+                }
                 CleanupResource::NotifyIcon => {
                     self.state.icon.take();
                 }
@@ -181,7 +199,9 @@ struct RuntimeState {
     taskbar_created: u32,
     icon: Option<NotifyIcon>,
     worker: Option<Worker>,
+    hotkeys: Option<HotkeyRegistrarHandle<WindowsHotkeyApi>>,
     popup: PopupState,
+    _hotkey_registrations: Vec<ShortcutRegistration>,
     _startup_error: Option<String>,
 }
 
@@ -192,7 +212,9 @@ impl RuntimeState {
             taskbar_created,
             icon: None,
             worker: None,
+            hotkeys: None,
             popup: PopupState::default(),
+            _hotkey_registrations: Vec::new(),
             _startup_error: startup_error,
         }
     }
@@ -210,6 +232,10 @@ impl RuntimeState {
             return Ok(Some(LRESULT(0)));
         }
         match message {
+            WM_HOTKEY => {
+                self.handle_hotkey(wparam)?;
+                Ok(Some(LRESULT(0)))
+            }
             WORKER_WAKE => {
                 self.drain_worker();
                 Ok(Some(LRESULT(0)))
@@ -239,6 +265,21 @@ impl RuntimeState {
         }
     }
 
+    fn handle_hotkey(&mut self, wparam: WPARAM) -> WindowsResult<()> {
+        let Some(hotkeys) = &self.hotkeys else {
+            return Ok(());
+        };
+        let Some(command) = dispatch_hotkey(&mut self.popup, hotkeys, wparam) else {
+            return Ok(());
+        };
+        if let Some(worker) = &self.worker {
+            worker
+                .send(command)
+                .map_err(|_| Error::new(E_FAIL, "tray worker is no longer available"))?;
+        }
+        Ok(())
+    }
+
     fn handle_notify(&mut self, wparam: WPARAM, lparam: LPARAM) -> WindowsResult<()> {
         let callback = decode_notify_callback(lparam.0);
         if callback.icon_id != ICON_ID
@@ -255,6 +296,22 @@ impl RuntimeState {
                 .map_err(|_| Error::new(E_FAIL, "tray worker is no longer available"))?;
         }
         Ok(())
+    }
+}
+
+pub fn initial_hotkey_registrations<Api>(
+    hotkeys: &mut HotkeyRegistrarHandle<Api>,
+    config: Option<&Config>,
+) -> Vec<ShortcutRegistration>
+where
+    Api: HotkeyApi,
+{
+    match config {
+        Some(config) => hotkeys.replace_config(config),
+        None => {
+            hotkeys.clear();
+            Vec::new()
+        }
     }
 }
 

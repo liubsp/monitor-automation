@@ -163,7 +163,7 @@ where
     }
 }
 
-fn replace_registrations<Registrar: HotkeyRegistrar>(
+pub(crate) fn replace_registrations<Registrar: HotkeyRegistrar>(
     registrar: &mut Registrar,
     config: &Config,
 ) -> Vec<ShortcutRegistration> {
