@@ -2,7 +2,7 @@
 name = "monitor-automation"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT"
 description = "Select monitor inputs from the command line"
 repository = "https://github.com/liubsp/monitor-automation"

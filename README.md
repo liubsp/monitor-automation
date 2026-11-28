@@ -11,7 +11,7 @@ monitor from its display position or the currently active input.
 - The monitor and connection must support DDC/CI and Windows must expose a
   physical monitor handle for that display.
 - DDC/CI may need to be enabled in the monitor's on-screen settings.
-- Building from source requires Rust 1.85 or later.
+- Building from source requires Rust 1.88 or later.
 
 The tool uses native Windows APIs and does not require another monitor-control
 program. macOS support is planned, but the current release does not run on
