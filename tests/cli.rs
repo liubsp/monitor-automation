@@ -134,7 +134,13 @@ fn alias_commands_persist_list_and_remove_an_alias_without_enumerating() {
         &mut never_enumerate,
     );
     assert_eq!(removed.code, 0);
-    assert!(store.load().expect("config").aliases.is_empty());
+    assert!(
+        store
+            .load()
+            .expect("config")
+            .resolve_alias("desk")
+            .is_none()
+    );
 }
 
 #[test]
@@ -151,6 +157,34 @@ fn list_prints_a_row_for_each_detected_monitor() {
     assert!(result.stdout.contains("AUS-XG32UCWMG-SYNTHETIC"));
     assert!(result.stdout.contains("supported=yes"));
     assert!(result.stdout.contains("connection=DisplayPort"));
+}
+
+#[test]
+fn list_uses_the_alias_as_the_monitor_label_when_present() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let (detected, _) = fake_monitor();
+    let id = detected.id.to_string();
+    let mut never_enumerate = || -> Result<Vec<DetectedMonitor>, String> {
+        panic!("alias commands must not enumerate monitors")
+    };
+    let set = invoke(
+        ["monitor-automation", "alias", "set", id.as_str(), "desk"],
+        &store,
+        &mut never_enumerate,
+    );
+    assert_eq!(set.code, 0);
+
+    let mut monitor = Some(detected);
+    let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+
+    assert_eq!(listed.code, 0);
+    assert!(
+        listed.stdout.starts_with("desk\t"),
+        "unexpected list output: {}",
+        listed.stdout
+    );
 }
 
 #[test]
@@ -220,7 +254,13 @@ fn alias_target_must_be_a_stable_monitor_id() {
 
     assert_eq!(result.code, 2);
     assert!(result.stderr.contains("invalid stable monitor ID"));
-    assert!(store.load().expect("config").aliases.is_empty());
+    assert!(
+        store
+            .load()
+            .expect("config")
+            .resolve_alias("desk")
+            .is_none()
+    );
 }
 
 #[test]

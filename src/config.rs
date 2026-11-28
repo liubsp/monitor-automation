@@ -1,9 +1,9 @@
-use crate::identity::MonitorId;
+use crate::{identity::MonitorId, profile::Input, shortcut::Shortcut};
 use directories_next::ProjectDirs;
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -11,11 +11,28 @@ use std::{
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+pub const CONFIG_VERSION: u32 = 2;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Config {
-    #[serde(deserialize_with = "deserialize_aliases")]
-    pub aliases: BTreeMap<String, MonitorId>,
+    pub version: u32,
+    pub monitors: BTreeMap<MonitorId, MonitorConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: CONFIG_VERSION,
+            monitors: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorConfig {
+    pub alias: Option<String>,
+    pub shortcuts: BTreeMap<Input, Shortcut>,
 }
 
 impl Config {
@@ -24,7 +41,7 @@ impl Config {
         target: MonitorId,
         alias: &str,
         connected_ids: &[MonitorId],
-    ) -> Result<Option<MonitorId>, ConfigError> {
+    ) -> Result<Option<String>, ConfigError> {
         validate_alias(alias)?;
 
         if connected_ids
@@ -33,17 +50,123 @@ impl Config {
         {
             return Err(ConfigError::AliasMatchesMonitor(alias.to_owned()));
         }
+        if self
+            .monitors
+            .iter()
+            .any(|(id, monitor)| id != &target && monitor.alias.as_deref() == Some(alias))
+        {
+            return Err(ConfigError::DuplicateAlias(alias.to_owned()));
+        }
 
-        Ok(self.aliases.insert(alias.to_owned(), target))
+        Ok(self
+            .monitors
+            .entry(target)
+            .or_default()
+            .alias
+            .replace(alias.to_owned()))
     }
 
     pub fn remove_alias(&mut self, alias: &str) -> Option<MonitorId> {
-        self.aliases.remove(alias)
+        let target = self.monitors.iter().find_map(|(id, monitor)| {
+            (monitor.alias.as_deref() == Some(alias)).then(|| id.clone())
+        })?;
+        let monitor = self
+            .monitors
+            .get_mut(&target)
+            .expect("alias target came from the monitor map");
+        monitor.alias = None;
+        if monitor.shortcuts.is_empty() {
+            self.monitors.remove(&target);
+        }
+        Some(target)
     }
 
     #[must_use]
     pub fn resolve_alias(&self, alias: &str) -> Option<&MonitorId> {
-        self.aliases.get(alias)
+        self.monitors
+            .iter()
+            .find_map(|(id, monitor)| (monitor.alias.as_deref() == Some(alias)).then_some(id))
+    }
+
+    #[must_use]
+    pub fn alias_for(&self, monitor_id: &MonitorId) -> Option<&str> {
+        self.monitors
+            .get(monitor_id)
+            .and_then(|monitor| monitor.alias.as_deref())
+    }
+
+    #[must_use]
+    pub fn monitor_label<'a>(&'a self, monitor_id: &'a MonitorId) -> &'a str {
+        self.alias_for(monitor_id)
+            .unwrap_or_else(|| monitor_id.as_str())
+    }
+
+    pub fn set_shortcut(
+        &mut self,
+        monitor_id: MonitorId,
+        input: Input,
+        shortcut: Shortcut,
+    ) -> Result<Option<Shortcut>, ConfigError> {
+        let duplicate = self.monitors.iter().any(|(candidate_id, monitor)| {
+            monitor.shortcuts.iter().any(|(candidate_input, value)| {
+                *value == shortcut && (candidate_id != &monitor_id || *candidate_input != input)
+            })
+        });
+        if duplicate {
+            return Err(ConfigError::DuplicateShortcut(shortcut));
+        }
+
+        Ok(self
+            .monitors
+            .entry(monitor_id)
+            .or_default()
+            .shortcuts
+            .insert(input, shortcut))
+    }
+
+    fn validate(&self) -> Result<(), ConfigError> {
+        if self.version != CONFIG_VERSION {
+            return Err(ConfigError::UnsupportedVersion(self.version));
+        }
+
+        let mut aliases = BTreeSet::new();
+        let mut shortcuts = BTreeSet::new();
+        for monitor in self.monitors.values() {
+            if let Some(alias) = &monitor.alias {
+                validate_alias(alias)?;
+                if !aliases.insert(alias) {
+                    return Err(ConfigError::DuplicateAlias(alias.clone()));
+                }
+            }
+            for shortcut in monitor.shortcuts.values() {
+                if !shortcuts.insert(*shortcut) {
+                    return Err(ConfigError::DuplicateShortcut(*shortcut));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SerializedConfig {
+    version: u32,
+    monitors: BTreeMap<MonitorId, MonitorConfig>,
+}
+
+impl<'de> Deserialize<'de> for Config {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let serialized = SerializedConfig::deserialize(deserializer)?;
+        let config = Self {
+            version: serialized.version,
+            monitors: serialized.monitors,
+        };
+        config.validate().map_err(serde::de::Error::custom)?;
+        Ok(config)
     }
 }
 
@@ -88,6 +211,7 @@ impl ConfigStore {
     }
 
     pub fn save(&self, config: &Config) -> Result<(), ConfigError> {
+        config.validate()?;
         let parent = nonempty_parent(&self.path);
         fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
             path: parent.to_owned(),
@@ -120,10 +244,16 @@ impl ConfigStore {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    #[error("configuration version {0} is unsupported; expected version {CONFIG_VERSION}")]
+    UnsupportedVersion(u32),
     #[error("alias must contain only lowercase ASCII letters, digits, '-' or '_': {0}")]
     InvalidAlias(String),
     #[error("alias matches a connected monitor ID: {0}")]
     AliasMatchesMonitor(String),
+    #[error("alias is already assigned to another monitor: {0}")]
+    DuplicateAlias(String),
+    #[error("shortcut is assigned more than once: {0}")]
+    DuplicateShortcut(Shortcut),
     #[error("the per-user configuration directory is unavailable")]
     NoConfigDirectory,
     #[error("failed to access configuration path {path}: {source}")]
@@ -152,17 +282,6 @@ fn validate_alias(alias: &str) -> Result<(), ConfigError> {
     } else {
         Err(ConfigError::InvalidAlias(alias.to_owned()))
     }
-}
-
-fn deserialize_aliases<'de, D>(deserializer: D) -> Result<BTreeMap<String, MonitorId>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let aliases = BTreeMap::<String, MonitorId>::deserialize(deserializer)?;
-    for alias in aliases.keys() {
-        validate_alias(alias).map_err(serde::de::Error::custom)?;
-    }
-    Ok(aliases)
 }
 
 fn nonempty_parent(path: &Path) -> &Path {

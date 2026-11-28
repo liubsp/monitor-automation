@@ -29,20 +29,18 @@ impl MonitorService {
         self.monitors
             .iter()
             .map(|monitor| {
-                let aliases = self
-                    .config
-                    .aliases
-                    .iter()
-                    .filter_map(|(alias, id)| (id == &monitor.id).then_some(alias.clone()))
-                    .collect();
+                let profile = self.profiles.profile_for(&monitor.identity);
                 MonitorSummary {
                     id: monitor.id.clone(),
                     identity: monitor.identity.clone(),
                     description: monitor.ddc.description().to_owned(),
                     source_name: monitor.connection.source_name.clone(),
                     target_name: monitor.connection.target_name.clone(),
-                    aliases,
-                    supported: self.profiles.profile_for(&monitor.identity).is_some(),
+                    alias: self.config.alias_for(&monitor.id).map(ToOwned::to_owned),
+                    verified_inputs: profile
+                        .map(|profile| profile.inputs().collect())
+                        .unwrap_or_default(),
+                    supported: profile.is_some(),
                     ddc_error: monitor.ddc.error().map(ToString::to_string),
                 }
             })
@@ -178,7 +176,8 @@ pub struct MonitorSummary {
     pub description: String,
     pub source_name: String,
     pub target_name: Option<String>,
-    pub aliases: Vec<String>,
+    pub alias: Option<String>,
+    pub verified_inputs: Vec<Input>,
     pub supported: bool,
     pub ddc_error: Option<String>,
 }

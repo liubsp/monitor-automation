@@ -94,7 +94,15 @@ fn run_alias<Out: Write, ErrOut: Write>(
 ) -> i32 {
     match command {
         AliasCommand::List => {
-            for (alias, monitor_id) in &config.aliases {
+            let mut aliases = config
+                .monitors
+                .iter()
+                .filter_map(|(monitor_id, monitor)| {
+                    monitor.alias.as_deref().map(|alias| (alias, monitor_id))
+                })
+                .collect::<Vec<_>>();
+            aliases.sort_unstable_by_key(|(alias, _)| *alias);
+            for (alias, monitor_id) in aliases {
                 if writeln!(stdout, "{alias}\t{monitor_id}").is_err() {
                     return output_error(stderr);
                 }
@@ -134,10 +142,16 @@ fn run_monitor<Out: Write, ErrOut: Write>(
     let result = match command {
         Command::List => {
             for monitor in service.list() {
-                let aliases = if monitor.aliases.is_empty() {
+                let label = monitor.alias.as_deref().unwrap_or(monitor.id.as_str());
+                let inputs = if monitor.verified_inputs.is_empty() {
                     "-".to_owned()
                 } else {
-                    monitor.aliases.join(",")
+                    monitor
+                        .verified_inputs
+                        .iter()
+                        .map(|input| input.native_label())
+                        .collect::<Vec<_>>()
+                        .join(",")
                 };
                 let supported = if monitor.supported { "yes" } else { "no" };
                 let connection = monitor
@@ -150,8 +164,7 @@ fn run_monitor<Out: Write, ErrOut: Write>(
                     .map_or("available".to_owned(), |error| format!("error:{error}"));
                 if writeln!(
                     stdout,
-                    "{}\tmodel={}\taliases={aliases}\tsupported={supported}\tddc={ddc}\tconnection={connection}",
-                    monitor.id,
+                    "{label}\tmodel={}\tinputs={inputs}\tsupported={supported}\tddc={ddc}\tconnection={connection}",
                     monitor
                         .identity
                         .model_name

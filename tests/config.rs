@@ -1,6 +1,8 @@
 use monitor_automation::{
     config::{Config, ConfigError, ConfigStore},
     identity::{MonitorId, MonitorIdentity},
+    profile::Input,
+    shortcut::Shortcut,
 };
 use std::{fs, path::Path};
 use tempfile::TempDir;
@@ -17,34 +19,42 @@ fn monitor_id(serial: &str) -> MonitorId {
 }
 
 #[test]
-fn valid_alias_resolves_to_its_monitor() {
-    let target = monitor_id("ONE");
+fn a_monitor_owns_one_unique_alias_that_can_be_renamed_and_cleared() {
+    let first = monitor_id("ONE");
+    let second = monitor_id("TWO");
     let mut config = Config::default();
 
-    let replaced = config
-        .set_alias(target.clone(), "desk", &[])
-        .expect("valid alias");
+    config
+        .set_alias(first.clone(), "desk", &[])
+        .expect("initial alias");
+    config
+        .set_alias(first.clone(), "work", &[])
+        .expect("renamed alias");
 
-    assert_eq!(replaced, None);
-    assert_eq!(config.resolve_alias("desk"), Some(&target));
+    assert_eq!(config.resolve_alias("desk"), None);
+    assert_eq!(config.resolve_alias("work"), Some(&first));
+    assert_eq!(config.monitor_label(&first), "work");
+
+    let error = config
+        .set_alias(second, "work", &[])
+        .expect_err("aliases must be unique");
+    assert!(matches!(error, ConfigError::DuplicateAlias(alias) if alias == "work"));
+
+    assert_eq!(config.remove_alias("work"), Some(first.clone()));
+    assert_eq!(config.resolve_alias("work"), None);
+    assert_eq!(config.monitor_label(&first), first.as_str());
 }
 
 #[test]
-fn alias_rejects_characters_outside_the_portable_format() {
+fn aliases_retain_portable_validation_and_cannot_match_connected_ids() {
     let target = monitor_id("ONE");
-
     for alias in ["", "Desk", "desk monitor", "desk.1", "desk/one"] {
         let error = Config::default()
             .set_alias(target.clone(), alias, &[])
             .expect_err("alias should be rejected");
-
         assert!(matches!(error, ConfigError::InvalidAlias(value) if value == alias));
     }
-}
 
-#[test]
-fn alias_cannot_equal_a_connected_monitor_id() {
-    let target = monitor_id("ONE");
     let conflicting_id = MonitorId::from_identity(&MonitorIdentity {
         manufacturer_id: "desk".to_owned(),
         product_code: 0,
@@ -54,105 +64,115 @@ fn alias_cannot_equal_a_connected_monitor_id() {
         os_instance_id: None,
     });
     let alias = conflicting_id.as_str().to_ascii_lowercase();
-
     let error = Config::default()
         .set_alias(target, &alias, &[conflicting_id])
         .expect_err("monitor IDs are reserved");
-
     assert!(matches!(error, ConfigError::AliasMatchesMonitor(value) if value == alias));
 }
 
 #[test]
-fn setting_an_existing_alias_returns_and_replaces_its_old_target() {
-    let first = monitor_id("ONE");
-    let second = monitor_id("TWO");
-    let mut config = Config::default();
-    config
-        .set_alias(first.clone(), "desk", &[])
-        .expect("first target");
-
-    let replaced = config
-        .set_alias(second.clone(), "desk", &[])
-        .expect("replacement target");
-
-    assert_eq!(replaced, Some(first));
-    assert_eq!(config.resolve_alias("desk"), Some(&second));
-}
-
-#[test]
-fn removing_an_alias_returns_its_target() {
-    let target = monitor_id("ONE");
-    let mut config = Config::default();
-    config
-        .set_alias(target.clone(), "desk", &[])
-        .expect("valid alias");
-
-    assert_eq!(config.remove_alias("desk"), Some(target));
-    assert_eq!(config.resolve_alias("desk"), None);
-}
-
-#[test]
-fn disconnected_monitor_alias_survives_a_ron_round_trip() {
+fn version_two_round_trips_monitor_settings_with_command_input_names() {
     let temp = TempDir::new().expect("temporary directory");
-    let store = ConfigStore::at(temp.path().join("config.ron"));
+    let path = temp.path().join("config.ron");
+    let store = ConfigStore::at(path.clone());
     let target = monitor_id("DISCONNECTED");
+    let shortcut = "Ctrl+Alt+2".parse::<Shortcut>().expect("shortcut");
     let mut config = Config::default();
     config
         .set_alias(target.clone(), "laptop", &[])
         .expect("valid alias");
+    config
+        .set_shortcut(target.clone(), Input::UsbC, shortcut)
+        .expect("unique shortcut");
 
     store.save(&config).expect("save config");
+    let persisted = fs::read_to_string(path).expect("read config");
     let loaded = store.load().expect("load config");
 
+    assert_eq!(loaded.version, 2);
+    assert!(persisted.contains("usb-c"), "{persisted}");
+    assert!(!persisted.contains("UsbC"), "{persisted}");
     assert_eq!(loaded.resolve_alias("laptop"), Some(&target));
-}
-
-#[test]
-fn malformed_config_is_reported_and_not_replaced() {
-    let temp = TempDir::new().expect("temporary directory");
-    let path = temp.path().join("config.ron");
-    fs::write(&path, "this is not RON").expect("write malformed config");
-    let store = ConfigStore::at(path.clone());
-
-    let error = store.load().expect_err("malformed config should fail");
-
-    assert!(matches!(error, ConfigError::Parse { path: error_path, .. } if error_path == path));
     assert_eq!(
-        fs::read_to_string(&path).expect("read original file"),
-        "this is not RON"
+        loaded.monitors[&target].shortcuts.get(&Input::UsbC),
+        Some(&shortcut)
     );
 }
 
 #[test]
-fn persisted_aliases_are_validated_when_loaded() {
-    let temp = TempDir::new().expect("temporary directory");
-    let path = temp.path().join("config.ron");
-    fs::write(&path, r#"(aliases: {"Desk": "ACM-DESK-DISPLAY-ONE"})"#)
-        .expect("write invalid alias config");
-    let store = ConfigStore::at(path);
+fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
+    let target = monitor_id("ONE");
+    let cases = [
+        "(monitors: {})".to_owned(),
+        format!("(aliases: {{\"desk\": \"{target}\"}})"),
+        "(version: 1, monitors: {})".to_owned(),
+        "(version: 3, monitors: {})".to_owned(),
+    ];
 
-    let error = store.load().expect_err("invalid alias should fail");
+    for contents in cases {
+        let temp = TempDir::new().expect("temporary directory");
+        let path = temp.path().join("config.ron");
+        fs::write(&path, &contents).expect("write unsupported config");
+        let store = ConfigStore::at(path.clone());
 
-    assert!(matches!(error, ConfigError::Parse { .. }));
-    assert!(
-        error
-            .to_string()
-            .contains("alias must contain only lowercase ASCII letters")
-    );
+        assert!(store.load().is_err(), "{contents} should be rejected");
+        assert_eq!(
+            fs::read_to_string(path).expect("read original file"),
+            contents
+        );
+    }
 }
 
 #[test]
-fn persisted_monitor_ids_are_validated_when_loaded() {
-    let temp = TempDir::new().expect("temporary directory");
-    let path = temp.path().join("config.ron");
-    fs::write(&path, r#"(aliases: {"desk": "not-a-stable-id"})"#)
-        .expect("write invalid monitor ID config");
-    let store = ConfigStore::at(path);
+fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
+    let first = monitor_id("ONE");
+    let second = monitor_id("TWO");
+    let shortcut = "Ctrl+Alt+1".parse::<Shortcut>().expect("shortcut");
+    let mut config = Config::default();
+    config
+        .set_alias(first.clone(), "desk", &[])
+        .expect("initial alias");
+    config
+        .set_shortcut(first.clone(), Input::DisplayPort, shortcut)
+        .expect("first shortcut");
 
-    let error = store.load().expect_err("invalid monitor ID should fail");
+    config
+        .set_alias(first.clone(), "work", &[])
+        .expect("renamed alias");
 
-    assert!(matches!(error, ConfigError::Parse { .. }));
-    assert!(error.to_string().contains("invalid stable monitor ID"));
+    assert_eq!(
+        config.monitors[&first].shortcuts.get(&Input::DisplayPort),
+        Some(&shortcut)
+    );
+    let error = config
+        .set_shortcut(second, Input::Hdmi1, shortcut)
+        .expect_err("duplicate shortcut");
+    assert!(matches!(
+        error,
+        ConfigError::DuplicateShortcut(value) if value == shortcut
+    ));
+}
+
+#[test]
+fn malformed_and_invalid_version_two_configs_are_reported_without_replacement() {
+    for contents in [
+        "this is not RON",
+        "(version: 2, monitors: {\"ACM-DESK-DISPLAY-ONE\": (alias: Some(\"Desk\"), shortcuts: {})})",
+        "(version: 2, monitors: {\"not-a-stable-id\": (alias: None, shortcuts: {})})",
+    ] {
+        let temp = TempDir::new().expect("temporary directory");
+        let path = temp.path().join("config.ron");
+        fs::write(&path, contents).expect("write invalid config");
+        let store = ConfigStore::at(path.clone());
+
+        let error = store.load().expect_err("invalid config should fail");
+
+        assert!(matches!(error, ConfigError::Parse { .. }));
+        assert_eq!(
+            fs::read_to_string(path).expect("read original file"),
+            contents
+        );
+    }
 }
 
 #[cfg(windows)]

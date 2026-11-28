@@ -1,12 +1,17 @@
 use crate::identity::MonitorIdentity;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt, str::FromStr};
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Input {
+    #[serde(rename = "usb-c")]
     UsbC,
+    #[serde(rename = "displayport")]
     DisplayPort,
+    #[serde(rename = "hdmi-1")]
     Hdmi1,
+    #[serde(rename = "hdmi-2")]
     Hdmi2,
 }
 
@@ -18,6 +23,16 @@ impl Input {
             Self::DisplayPort => "displayport",
             Self::Hdmi1 => "hdmi-1",
             Self::Hdmi2 => "hdmi-2",
+        }
+    }
+
+    #[must_use]
+    pub const fn native_label(self) -> &'static str {
+        match self {
+            Self::UsbC => "USB-C",
+            Self::DisplayPort => "DisplayPort",
+            Self::Hdmi1 => "HDMI 1",
+            Self::Hdmi2 => "HDMI 2",
         }
     }
 }
@@ -90,6 +105,12 @@ impl MonitorProfile {
         self.input_values
             .iter()
             .find_map(|(input, candidate)| (*candidate == value).then_some(*input))
+    }
+
+    pub fn inputs(&self) -> impl Iterator<Item = Input> + '_ {
+        [Input::UsbC, Input::DisplayPort, Input::Hdmi1, Input::Hdmi2]
+            .into_iter()
+            .filter(|input| self.input_values.contains_key(input))
     }
 }
 

@@ -1,6 +1,6 @@
 use monitor_automation::{
     app::{AppError, MonitorService},
-    config::Config,
+    config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
     profile::{Input, MonitorProfile, ProfileRegistry},
@@ -133,9 +133,13 @@ fn stable_id_selection_cannot_be_shadowed_by_an_alias() {
     let first_id = first.id.clone();
     let (second, _) = fake_monitor("XG32UCWMG", "TWO", 0x1b);
     let mut config = Config::default();
-    config
-        .aliases
-        .insert(first_id.to_string(), second.id.clone());
+    config.monitors.insert(
+        second.id.clone(),
+        MonitorConfig {
+            alias: Some(first_id.to_string()),
+            ..MonitorConfig::default()
+        },
+    );
     let mut service = MonitorService::new(vec![first, second], config, verified_registry());
 
     let reading = service
@@ -219,6 +223,25 @@ fn default_asus_profile_round_trips_hardware_verified_inputs() {
     }
 
     assert_eq!(profile.input_for(0x1b), None);
+}
+
+#[test]
+fn profiles_iterate_verified_inputs_in_stable_ui_order_with_native_labels() {
+    let identity = identity("XG32UCWMG", "ONE");
+    let registry = ProfileRegistry::default();
+    let profile = registry.profile_for(&identity).expect("ASUS profile");
+
+    assert_eq!(
+        profile.inputs().collect::<Vec<_>>(),
+        vec![Input::UsbC, Input::DisplayPort, Input::Hdmi1, Input::Hdmi2,]
+    );
+    assert_eq!(
+        profile
+            .inputs()
+            .map(Input::native_label)
+            .collect::<Vec<_>>(),
+        vec!["USB-C", "DisplayPort", "HDMI 1", "HDMI 2"]
+    );
 }
 
 #[test]
@@ -345,10 +368,16 @@ fn list_includes_supported_and_unavailable_displays_with_aliases() {
     let summaries = service.list();
 
     assert_eq!(summaries.len(), 2);
-    assert_eq!(summaries[0].aliases, vec!["desk"]);
+    assert_eq!(summaries[0].alias.as_deref(), Some("desk"));
+    assert_eq!(
+        summaries[0].verified_inputs,
+        vec![Input::UsbC, Input::DisplayPort, Input::Hdmi1, Input::Hdmi2,]
+    );
     assert!(summaries[0].supported);
     assert!(summaries[0].ddc_error.is_none());
     assert_eq!(summaries[1].id, tv_id);
+    assert_eq!(summaries[1].alias, None);
+    assert!(summaries[1].verified_inputs.is_empty());
     assert!(!summaries[1].supported);
     assert_eq!(summaries[1].ddc_error.as_deref(), Some("DDC unavailable"));
 }
