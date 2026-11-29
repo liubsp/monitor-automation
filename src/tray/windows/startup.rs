@@ -1,3 +1,4 @@
+pub use crate::tray::startup::{StartupState, StartupTarget};
 use std::{
     ffi::{OsStr, OsString},
     io,
@@ -18,17 +19,26 @@ pub trait StartupStore {
     fn remove(&mut self) -> Result<(), String>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StartupState {
-    Disabled,
-    Enabled,
-    StaleApplicationPath,
-    ForeignValue,
-}
-
 pub struct Startup<Store> {
     store: Store,
     executable: PathBuf,
+}
+
+impl<Store> StartupTarget for Startup<Store>
+where
+    Store: StartupStore,
+{
+    fn state(&self) -> Result<StartupState, String> {
+        Startup::state(self)
+    }
+
+    fn enable(&mut self) -> Result<StartupState, String> {
+        Startup::enable(self)
+    }
+
+    fn disable(&mut self) -> Result<StartupState, String> {
+        Startup::disable(self)
+    }
 }
 
 impl<Store> Startup<Store>

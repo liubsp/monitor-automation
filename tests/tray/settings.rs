@@ -93,7 +93,7 @@ fn save_validates_the_complete_candidate_before_any_side_effect() {
     };
 
     let error = controller
-        .save(candidate)
+        .save(candidate, &[])
         .expect_err("duplicate shortcut should fail validation");
 
     assert!(
@@ -116,7 +116,7 @@ fn failed_atomic_save_leaves_active_worker_and_registrations_unchanged() {
     harness.storage.borrow_mut().save_error = Some("synthetic atomic replace failure".to_owned());
 
     let error = controller
-        .save(replacement.clone())
+        .save(replacement.clone(), &[])
         .expect_err("save should fail");
 
     assert_eq!(
@@ -150,7 +150,7 @@ fn successful_save_persists_then_reloads_worker_then_replaces_hotkeys() {
         &[(Input::UsbC, "Ctrl+Alt+1"), (Input::Hdmi1, "Ctrl+Alt+2")],
     );
 
-    let outcome = controller.save(candidate.clone()).expect("save");
+    let outcome = controller.save(candidate.clone(), &[]).expect("save");
 
     assert_eq!(controller.active_config(), Some(&candidate));
     assert_eq!(harness.storage.borrow().saved, vec![candidate.clone()]);
@@ -194,7 +194,7 @@ fn registration_conflict_keeps_saved_shortcut_and_unrelated_registration_active(
         &[(Input::UsbC, "Ctrl+Alt+1"), (Input::Hdmi1, "Ctrl+Alt+2")],
     );
 
-    let outcome = controller.save(candidate.clone()).expect("save");
+    let outcome = controller.save(candidate.clone(), &[]).expect("save");
 
     assert_eq!(harness.storage.borrow().saved, vec![candidate.clone()]);
     assert_eq!(controller.active_config(), Some(&candidate));
@@ -239,7 +239,9 @@ fn alias_and_shortcut_clearing_are_persisted_as_removals() {
         monitors: BTreeMap::from([(monitor_id("ONE"), MonitorConfig::default())]),
     };
 
-    let outcome = controller.save(cleared.clone()).expect("clear settings");
+    let outcome = controller
+        .save(cleared.clone(), &[])
+        .expect("clear settings");
 
     assert_eq!(harness.storage.borrow().saved, vec![cleared.clone()]);
     assert_eq!(controller.active_config(), Some(&cleared));

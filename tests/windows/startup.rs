@@ -1,5 +1,3 @@
-#![cfg(windows)]
-
 use monitor_automation::tray::windows::startup::{
     RunKeyBackend, Startup, StartupState, StartupStore, WindowsRunStore,
 };

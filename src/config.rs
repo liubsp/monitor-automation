@@ -42,28 +42,16 @@ impl Config {
         alias: &str,
         connected_ids: &[MonitorId],
     ) -> Result<Option<String>, ConfigError> {
-        validate_alias(alias)?;
-
-        if connected_ids
-            .iter()
-            .any(|id| id.as_str().eq_ignore_ascii_case(alias))
-        {
-            return Err(ConfigError::AliasMatchesMonitor(alias.to_owned()));
-        }
-        if self
-            .monitors
-            .iter()
-            .any(|(id, monitor)| id != &target && monitor.alias.as_deref() == Some(alias))
-        {
-            return Err(ConfigError::DuplicateAlias(alias.to_owned()));
-        }
-
-        Ok(self
+        let mut candidate = self.clone();
+        let previous = candidate
             .monitors
             .entry(target)
             .or_default()
             .alias
-            .replace(alias.to_owned()))
+            .replace(alias.to_owned());
+        candidate.validate_with_connected_ids(connected_ids)?;
+        *self = candidate;
+        Ok(previous)
     }
 
     pub fn remove_alias(&mut self, alias: &str) -> Option<MonitorId> {
@@ -125,6 +113,13 @@ impl Config {
     }
 
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
+        self.validate_with_connected_ids(&[])
+    }
+
+    pub(crate) fn validate_with_connected_ids(
+        &self,
+        connected_ids: &[MonitorId],
+    ) -> Result<(), ConfigError> {
         if self.version != CONFIG_VERSION {
             return Err(ConfigError::UnsupportedVersion(self.version));
         }
@@ -134,6 +129,12 @@ impl Config {
         for monitor in self.monitors.values() {
             if let Some(alias) = &monitor.alias {
                 validate_alias(alias)?;
+                if connected_ids
+                    .iter()
+                    .any(|id| id.as_str().eq_ignore_ascii_case(alias))
+                {
+                    return Err(ConfigError::AliasMatchesMonitor(alias.clone()));
+                }
                 if !aliases.insert(alias) {
                     return Err(ConfigError::DuplicateAlias(alias.clone()));
                 }

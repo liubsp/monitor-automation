@@ -3,7 +3,7 @@ use crate::{
     identity::MonitorId,
     profile::Input,
     shortcut::Shortcut,
-    tray::worker::{Worker, WorkerCommand},
+    tray::worker::{WorkerCommand, WorkerCommandTarget},
 };
 use thiserror::Error;
 
@@ -26,7 +26,7 @@ pub trait WorkerTarget {
     fn reload_config(&mut self, config: Config) -> Result<(), String>;
 }
 
-impl WorkerTarget for Worker {
+impl WorkerTarget for WorkerCommandTarget {
     fn reload_config(&mut self, config: Config) -> Result<(), String> {
         self.send(WorkerCommand::ReloadConfig(config))
             .map_err(|_| "tray worker is no longer available".to_owned())
@@ -143,9 +143,13 @@ where
         &self.registrations
     }
 
-    pub fn save(&mut self, candidate: Config) -> Result<SettingsUpdate, SettingsSaveError> {
+    pub fn save(
+        &mut self,
+        candidate: Config,
+        connected_ids: &[MonitorId],
+    ) -> Result<SettingsUpdate, SettingsSaveError> {
         candidate
-            .validate()
+            .validate_with_connected_ids(connected_ids)
             .map_err(|error| SettingsSaveError::Validation(error.to_string()))?;
         self.storage
             .save(&candidate)

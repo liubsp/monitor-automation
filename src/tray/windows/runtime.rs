@@ -1,6 +1,6 @@
 use super::{
     hotkeys::{HotkeyApi, HotkeyRegistrarHandle, WindowsHotkeyApi, dispatch_hotkey},
-    icon::{NotifyAction, NotifyIcon, decode_notify_callback, notify_action},
+    icon::NotifyIcon,
     instance::{InstanceMutex, StartupAction, startup_action},
     wide::nul_terminated,
 };
@@ -153,6 +153,15 @@ pub fn run() -> Result<(), String> {
     runtime.state.hotkeys = Some(hotkeys);
     runtime.lifecycle.acquire(CleanupResource::Hotkeys);
 
+    let initial_refresh = runtime.state.popup.open();
+    runtime
+        .state
+        .worker
+        .as_ref()
+        .expect("worker is initialized")
+        .send(initial_refresh)
+        .map_err(|_| "tray worker is no longer available".to_owned())?;
+
     message_loop().map_err(|error| format!("tray message loop failed: {error}"))
 }
 
@@ -223,7 +232,7 @@ impl RuntimeState {
         &mut self,
         message: u32,
         wparam: WPARAM,
-        lparam: LPARAM,
+        _lparam: LPARAM,
     ) -> WindowsResult<Option<LRESULT>> {
         if window_action(message, self.taskbar_created) == WindowAction::RestoreIcon {
             if let Some(icon) = &mut self.icon {
@@ -240,10 +249,9 @@ impl RuntimeState {
                 self.drain_worker();
                 Ok(Some(LRESULT(0)))
             }
-            ICON_CALLBACK => {
-                self.handle_notify(wparam, lparam)?;
-                Ok(Some(LRESULT(0)))
-            }
+            // shortcut: tray-icon activation opens nothing, so the resident process
+            // has no popup or Exit action until the CPUI presentation is wired in.
+            ICON_CALLBACK => Ok(Some(LRESULT(0))),
             WM_CLOSE => {
                 unsafe { PostQuitMessage(0) };
                 Ok(Some(LRESULT(0)))
@@ -275,24 +283,6 @@ impl RuntimeState {
         if let Some(worker) = &self.worker {
             worker
                 .send(command)
-                .map_err(|_| Error::new(E_FAIL, "tray worker is no longer available"))?;
-        }
-        Ok(())
-    }
-
-    fn handle_notify(&mut self, wparam: WPARAM, lparam: LPARAM) -> WindowsResult<()> {
-        let callback = decode_notify_callback(lparam.0);
-        if callback.icon_id != ICON_ID
-            || notify_action(callback.event) != Some(NotifyAction::OpenPopup)
-        {
-            return Ok(());
-        }
-        if let Some(icon) = &self.icon {
-            let _activation_point = icon.activation_point(callback.event, wparam)?;
-        }
-        if let Some(worker) = &self.worker {
-            worker
-                .send(self.popup.open())
                 .map_err(|_| Error::new(E_FAIL, "tray worker is no longer available"))?;
         }
         Ok(())

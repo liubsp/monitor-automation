@@ -1,5 +1,3 @@
-#![cfg(windows)]
-
 use monitor_automation::{
     config::{Config, MonitorConfig},
     identity::MonitorId,

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 pub struct PopupState {
     generation: u64,
     loading: bool,
+    has_structure: bool,
     monitors: Vec<MonitorState>,
     operations: BTreeMap<MonitorId, u64>,
     error: Option<String>,
@@ -38,7 +39,7 @@ impl PopupState {
 
     pub fn open(&mut self) -> WorkerCommand {
         self.generation = self.generation.wrapping_add(1);
-        self.loading = self.monitors.is_empty();
+        self.loading = !self.has_structure;
         self.error = None;
 
         for monitor in &mut self.monitors {
@@ -80,13 +81,14 @@ impl PopupState {
         }
     }
 
-    pub fn apply(&mut self, event: WorkerEvent) {
+    pub fn apply(&mut self, event: WorkerEvent) -> bool {
         match event {
             WorkerEvent::Structure {
                 generation,
                 monitors,
             } if generation == self.generation => {
                 self.loading = false;
+                self.has_structure = true;
                 self.error = None;
                 self.monitors = monitors
                     .into_iter()
@@ -100,6 +102,7 @@ impl PopupState {
                         }
                     })
                     .collect();
+                true
             }
             WorkerEvent::InputRead {
                 generation,
@@ -118,8 +121,9 @@ impl PopupState {
             {
                 self.loading = false;
                 self.error = Some(error);
+                true
             }
-            WorkerEvent::Structure { .. } | WorkerEvent::EnumerationError { .. } => {}
+            WorkerEvent::Structure { .. } | WorkerEvent::EnumerationError { .. } => false,
         }
     }
 
@@ -129,16 +133,16 @@ impl PopupState {
         operation: u64,
         monitor_id: &MonitorId,
         result: Result<Option<Input>, String>,
-    ) {
+    ) -> bool {
         if generation != self.generation {
-            return;
+            return false;
         }
         let Some(monitor) = self
             .monitors
             .iter_mut()
             .find(|monitor| &monitor.summary.id == monitor_id && monitor.operation == operation)
         else {
-            return;
+            return false;
         };
 
         match result {
@@ -151,6 +155,7 @@ impl PopupState {
                 monitor.error = Some(error);
             }
         }
+        true
     }
 }
 

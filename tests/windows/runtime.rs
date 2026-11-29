@@ -1,5 +1,3 @@
-#![cfg(windows)]
-
 use monitor_automation::tray::windows::{
     icon::{
         ActivationAnchor, NIN_KEYSELECT, NotifyAction, NotifyCallback, decode_notify_callback,

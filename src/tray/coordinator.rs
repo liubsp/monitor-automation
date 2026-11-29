@@ -1,0 +1,143 @@
+//! UI-neutral owner of the tray's settings, worker, popup state, and startup entry.
+
+use crate::{
+    config::Config,
+    identity::MonitorId,
+    profile::Input,
+    tray::{
+        settings::{
+            HotkeyRegistrar, SettingsController, SettingsSaveError, SettingsStorage,
+            SettingsUpdate, WorkerTarget,
+        },
+        settings_model::{StartupPresentation, change_startup, read_startup},
+        startup::StartupTarget,
+        state::PopupState,
+        worker::{Worker, WorkerCommand, WorkerCommandTarget, WorkerEvent},
+    },
+};
+
+pub trait CoordinatorWorker {
+    type Target: WorkerTarget;
+
+    fn command_target(&self) -> Self::Target;
+    fn send(&self, command: WorkerCommand) -> Result<(), String>;
+    fn try_recv(&self) -> Option<WorkerEvent>;
+    fn shutdown(&mut self);
+}
+
+impl CoordinatorWorker for Worker {
+    type Target = WorkerCommandTarget;
+
+    fn command_target(&self) -> Self::Target {
+        self.command_target()
+    }
+
+    fn send(&self, command: WorkerCommand) -> Result<(), String> {
+        self.send(command)
+            .map_err(|_| "tray worker is no longer available".to_owned())
+    }
+
+    fn try_recv(&self) -> Option<WorkerEvent> {
+        self.try_recv().ok()
+    }
+
+    fn shutdown(&mut self) {
+        self.shutdown();
+    }
+}
+
+pub struct Coordinator<Storage, Worker, Registrar, Startup>
+where
+    Worker: CoordinatorWorker,
+{
+    settings: SettingsController<Storage, Worker::Target, Registrar>,
+    worker: Worker,
+    startup: Startup,
+    popup: PopupState,
+}
+
+impl<Storage, Worker, Registrar, Startup> Coordinator<Storage, Worker, Registrar, Startup>
+where
+    Storage: SettingsStorage,
+    Worker: CoordinatorWorker,
+    Registrar: HotkeyRegistrar,
+    Startup: StartupTarget,
+{
+    /// Loads the saved settings, activates their shortcuts, and requests the
+    /// first monitor refresh.
+    pub fn new(
+        storage: Storage,
+        worker: Worker,
+        registrar: Registrar,
+        startup: Startup,
+    ) -> Result<Self, String> {
+        let settings = SettingsController::load(storage, worker.command_target(), registrar);
+        let mut popup = PopupState::default();
+        worker.send(popup.open())?;
+        Ok(Self {
+            settings,
+            worker,
+            startup,
+            popup,
+        })
+    }
+
+    #[must_use]
+    pub fn settings(&self) -> &SettingsController<Storage, Worker::Target, Registrar> {
+        &self.settings
+    }
+
+    #[must_use]
+    pub fn popup(&self) -> &PopupState {
+        &self.popup
+    }
+
+    pub fn open_popup(&mut self) -> Result<(), String> {
+        let command = self.popup.open();
+        self.worker.send(command)
+    }
+
+    /// Applies pending worker events and reports whether the popup state changed.
+    pub fn drain_worker_events(&mut self) -> bool {
+        let mut changed = false;
+        while let Some(event) = self.worker.try_recv() {
+            changed |= self.popup.apply(event);
+        }
+        changed
+    }
+
+    pub fn set_input(&mut self, monitor_id: MonitorId, input: Input) -> Result<(), String> {
+        let command = self.popup.request_set(monitor_id, input);
+        self.worker.send(command)
+    }
+
+    /// Saves through the settings controller, which validates against the
+    /// connected stable IDs, persists atomically, reloads the worker, and then
+    /// replaces the native shortcut registrations.
+    pub fn save(&mut self, candidate: Config) -> Result<SettingsUpdate, SettingsSaveError> {
+        let connected_ids = self
+            .popup
+            .monitors()
+            .iter()
+            .map(|monitor| monitor.summary.id.clone())
+            .collect::<Vec<_>>();
+        self.settings.save(candidate, &connected_ids)
+    }
+
+    #[must_use]
+    pub fn read_startup(&self) -> StartupPresentation {
+        read_startup(&self.startup)
+    }
+
+    pub fn change_startup(
+        &mut self,
+        current: &StartupPresentation,
+        enable: bool,
+    ) -> StartupPresentation {
+        change_startup(&mut self.startup, current, enable)
+    }
+
+    pub fn shutdown(mut self) {
+        self.worker.shutdown();
+    }
+}

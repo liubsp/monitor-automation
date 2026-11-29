@@ -59,6 +59,17 @@ pub struct Worker {
     thread: Option<JoinHandle<()>>,
 }
 
+#[derive(Clone)]
+pub struct WorkerCommandTarget {
+    commands: Sender<WorkerCommand>,
+}
+
+impl WorkerCommandTarget {
+    pub fn send(&self, command: WorkerCommand) -> Result<(), SendError<WorkerCommand>> {
+        self.commands.send(command)
+    }
+}
+
 impl Worker {
     pub fn spawn<E, EnumerateError, Wake>(
         config: Config,
@@ -95,6 +106,13 @@ impl Worker {
         self.commands.send(command)
     }
 
+    #[must_use]
+    pub fn command_target(&self) -> WorkerCommandTarget {
+        WorkerCommandTarget {
+            commands: self.commands.clone(),
+        }
+    }
+
     pub fn recv(&self) -> Result<WorkerEvent, RecvError> {
         self.events.recv()
     }
@@ -115,14 +133,18 @@ impl Worker {
             .thread()
             .id()
     }
-}
 
-impl Drop for Worker {
-    fn drop(&mut self) {
+    pub fn shutdown(&mut self) {
         let _ = self.commands.send(WorkerCommand::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

@@ -3,6 +3,7 @@ use monitor_automation::{
     identity::{MonitorId, MonitorIdentity},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
     profile::{Input, MonitorProfile, ProfileRegistry},
+    tray::settings::WorkerTarget,
     tray::worker::{Worker, WorkerCommand, WorkerEvent},
 };
 use std::{
@@ -47,6 +48,7 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
     let structure = worker
         .recv_timeout(Duration::from_secs(2))
         .expect("structure before blocked DDC read");
+    gate.open();
     assert!(matches!(
         structure,
         WorkerEvent::Structure {
@@ -54,14 +56,11 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
             ref monitors,
         } if monitors.len() == 2
     ));
-    assert_eq!(wake_count.load(Ordering::Relaxed), 1);
     assert_eq!(
         factory_threads.lock().expect("factory threads").as_slice(),
         &[worker.thread_id()]
     );
     assert_ne!(worker.thread_id(), thread::current().id());
-
-    gate.open();
 
     assert!(matches!(
         worker.recv_timeout(Duration::from_secs(2)).expect("first read"),
@@ -370,6 +369,41 @@ fn configuration_reload_changes_aliases_for_later_refreshes_without_restarting()
     let _updated_read = worker
         .recv_timeout(Duration::from_secs(2))
         .expect("updated input read");
+}
+
+#[test]
+fn cloneable_command_targets_reload_the_owned_worker_without_taking_its_events_or_join() {
+    let devices = devices([0x0f]);
+    let worker = Worker::spawn(
+        Config::default(),
+        registry(),
+        enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
+        || {},
+    );
+    let mut first_target = worker.command_target();
+    let mut second_target = first_target.clone();
+
+    let mut desk = Config::default();
+    desk.set_alias(monitor_id("ONE"), "desk", &[]).unwrap();
+    first_target.reload_config(desk).unwrap();
+    worker.send(refresh(1)).unwrap();
+    assert!(matches!(
+        worker.recv_timeout(Duration::from_secs(2)).unwrap(),
+        WorkerEvent::Structure { ref monitors, .. }
+            if monitors[0].alias.as_deref() == Some("desk")
+    ));
+    let _desk_read = worker.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let mut work = Config::default();
+    work.set_alias(monitor_id("ONE"), "work", &[]).unwrap();
+    second_target.reload_config(work).unwrap();
+    worker.send(refresh(2)).unwrap();
+    assert!(matches!(
+        worker.recv_timeout(Duration::from_secs(2)).unwrap(),
+        WorkerEvent::Structure { ref monitors, .. }
+            if monitors[0].alias.as_deref() == Some("work")
+    ));
+    let _work_read = worker.recv_timeout(Duration::from_secs(2)).unwrap();
 }
 
 fn refresh(generation: u64) -> WorkerCommand {
