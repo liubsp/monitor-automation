@@ -44,12 +44,14 @@ pub fn icon_slot(ui: &mut Ui<'_>, look: &Look, icon: IconName, size: f32, color:
 /// A shortcut drawn as key caps, one per key, framed in `frame` or the
 /// strong border.
 pub fn key_caps(ui: &mut Ui<'_>, look: &Look, shortcut: &str, frame: Option<Color>) {
-    let palette = *look.palette(&ui.theme());
+    let theme = ui.theme();
+    let palette = *look.palette(&theme);
+    let height = Look::around_text(&theme, look.sizes.key_cap, look.text.caption);
     ui.row().gap(look.space.xs).children(|ui| {
         for key in shortcut.split('+') {
             ui.row()
-                .h(look.sizes.key_cap)
-                .min_w(look.sizes.key_cap)
+                .h(height)
+                .min_w(height)
                 .px(look.sizes.key_cap_padding)
                 .center()
                 .bg(palette.key_cap)
@@ -105,12 +107,14 @@ pub fn caption_with_icon(ui: &mut Ui<'_>, look: &Look, icon: IconName, color: Co
         .gap(look.space.xs + look.space.lines)
         .items_start()
         .children(|ui| {
-            ui.row()
-                .h(look.text.caption + look.space.xs + look.space.lines)
-                .center()
-                .children(|ui| {
-                    ui.icon(icon).size(look.sizes.icon_small).text_color(color);
-                });
+            let line = Look::around_text(
+                &ui.theme(),
+                look.text.caption + look.space.xs + look.space.lines,
+                look.text.caption,
+            );
+            ui.row().h(line).center().children(|ui| {
+                ui.icon(icon).size(look.sizes.icon_small).text_color(color);
+            });
             ui.text(text)
                 .text_size(look.text.caption)
                 .text_color(color)

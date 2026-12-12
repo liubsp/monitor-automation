@@ -13,8 +13,14 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortcutSettingsRow {
-    pub input: Input,
+    pub input: InputName,
+    pub label: String,
+    /// Whether the monitor offers the input now. A shortcut saved for an
+    /// input it no longer offers shows under its stored name, to be cleared.
+    pub offered: bool,
     pub shortcut: Option<Shortcut>,
+    /// Waiting for the user to press a shortcut.
+    pub capturing: bool,
     pub status: Option<String>,
 }
 
@@ -31,6 +37,8 @@ struct ConnectedMonitor {
     monitor_id: MonitorId,
     model: String,
     inputs: Vec<Input>,
+    /// The inputs the active configuration holds a shortcut for.
+    saved: Vec<InputName>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -171,6 +179,10 @@ impl SettingsModel {
                     .clone()
                     .unwrap_or_else(|| monitor.description.clone()),
                 inputs: monitor.inputs.clone(),
+                saved: config
+                    .and_then(|config| config.monitors.get(&monitor.id))
+                    .map(|saved| saved.shortcuts.keys().cloned().collect())
+                    .unwrap_or_default(),
             })
             .collect();
     }
@@ -184,22 +196,37 @@ impl SettingsModel {
                     .drafts
                     .get(&monitor.monitor_id)
                     .expect("connected monitor has a settings draft");
+                let offered = monitor
+                    .inputs
+                    .iter()
+                    .map(|input| (input.name(), input.label().into_owned(), true));
+                // A withdrawn input shows while the edits or the active
+                // configuration still hold a shortcut for it.
+                let withdrawn = draft
+                    .shortcuts
+                    .iter()
+                    .filter(|(name, shortcut)| {
+                        !monitor.inputs.iter().any(|input| input.name() == **name)
+                            && (shortcut.is_some() || monitor.saved.contains(name))
+                    })
+                    .map(|(name, _)| (name.clone(), name.to_string(), false));
                 MonitorSettingsSection {
                     monitor_id: monitor.monitor_id.clone(),
                     model: monitor.model.clone(),
                     alias: draft.alias.clone(),
-                    shortcuts: monitor
-                        .inputs
-                        .iter()
-                        .map(|&input| {
-                            let name = input.name();
+                    shortcuts: offered
+                        .chain(withdrawn)
+                        .map(|(name, label, offered)| {
+                            let key = (monitor.monitor_id.clone(), name);
                             ShortcutSettingsRow {
-                                input,
-                                shortcut: draft.shortcuts.get(&name).copied().flatten(),
-                                status: self
-                                    .row_statuses
-                                    .get(&(monitor.monitor_id.clone(), name))
-                                    .cloned(),
+                                shortcut: draft.shortcuts.get(&key.1).copied().flatten(),
+                                capturing: self.capture.as_ref().is_some_and(|target| {
+                                    target.monitor_id == key.0 && target.input == key.1
+                                }),
+                                status: self.row_statuses.get(&key).cloned(),
+                                input: key.1,
+                                label,
+                                offered,
                             }
                         })
                         .collect(),
@@ -253,10 +280,10 @@ impl SettingsModel {
     pub fn set_shortcut(
         &mut self,
         monitor_id: &MonitorId,
-        input: Input,
+        input: &InputName,
         shortcut: Option<Shortcut>,
     ) {
-        self.set_named_shortcut(monitor_id, input.name(), shortcut);
+        self.set_named_shortcut(monitor_id, input.clone(), shortcut);
     }
 
     fn set_named_shortcut(
@@ -270,9 +297,13 @@ impl SettingsModel {
         }
     }
 
-    pub fn begin_capture(&mut self, monitor_id: &MonitorId, input: Input) {
+    pub fn cancel_capture(&mut self) {
+        self.capture = None;
+    }
+
+    pub fn begin_capture(&mut self, monitor_id: &MonitorId, input: &InputName) {
         if self.drafts.contains_key(monitor_id) {
-            let input = input.name();
+            let input = input.clone();
             self.row_statuses
                 .remove(&(monitor_id.clone(), input.clone()));
             self.capture = Some(CaptureTarget {
@@ -374,14 +405,13 @@ impl SettingsModel {
                 .entry(connected.monitor_id.clone())
                 .or_insert_with(MonitorConfig::default);
             monitor.alias = (!draft.alias.is_empty()).then(|| draft.alias.clone());
-            for input in &connected.inputs {
-                let name = input.name();
-                match draft.shortcuts.get(&name).copied().flatten() {
+            for (name, shortcut) in &draft.shortcuts {
+                match shortcut {
                     Some(shortcut) => {
-                        monitor.shortcuts.insert(name, shortcut);
+                        monitor.shortcuts.insert(name.clone(), *shortcut);
                     }
                     None => {
-                        monitor.shortcuts.remove(&name);
+                        monitor.shortcuts.remove(name);
                     }
                 }
             }

@@ -587,6 +587,14 @@ impl SettingsStorage for FakeStorage {
     fn save(&mut self, _config: &Config) -> Result<(), String> {
         Ok(())
     }
+
+    fn backup_path(&self) -> std::path::PathBuf {
+        "synthetic.bak".into()
+    }
+
+    fn back_up(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 struct FakeTarget;

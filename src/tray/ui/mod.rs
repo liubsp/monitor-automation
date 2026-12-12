@@ -7,36 +7,43 @@ pub mod placement;
 pub mod popup;
 pub mod popup_window;
 pub mod settings;
+pub mod settings_window;
 pub mod theme;
 
 use self::{
     placement::Anchor,
     popup_window::{PopupNative, PopupRequest, PopupSource, PopupWindow, TrayActivation},
-    settings::{MonitorCard, SettingsAction, SettingsView, ShortcutRow, StartupView},
+    settings_window::{CaptureNative, SettingsSource, SettingsWindow},
     theme::{Accent, Look},
 };
 use crate::{
+    config::Config,
     identity::MonitorId,
     input::InputName,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Screen, WindowFrame},
         popup_policy::PopupToggleAction,
-        settings::{HotkeyRegistrar, RegistrationState, SettingsStorage, ShortcutRegistration},
+        settings::{
+            HotkeyRegistrar, SettingsSaveError, SettingsStorage, SettingsUpdate,
+            ShortcutRegistration,
+        },
+        settings_model::{CaptureInput, StartupPresentation},
         startup::StartupTarget,
         state::PopupState,
         windows::{
             appearance,
+            capture::KeyCapture,
             popup::{NativePopup, cursor, double_click_time},
             runtime::{self, Log, NativeRuntime, RuntimeRequest},
         },
     },
 };
 use cpui::{
-    App, AppControl, Options, Ui, Window,
+    App, AppControl, Options, Ui, Waker, Window,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Instant};
 
 const APP_TITLE: &str = "Monitor Automation";
 
@@ -89,7 +96,8 @@ pub fn run(log: Log) -> Result<(), String> {
         failure: Rc::clone(&failure),
         log,
         popup: PopupWindow::new(double_click_time()),
-        settings: None,
+        settings: SettingsWindow::new(),
+        capture: NativeCapture::default(),
         look_revision: 0,
         applied: HashMap::new(),
         look,
@@ -112,7 +120,8 @@ struct TrayApp {
     look_revision: u64,
     applied: HashMap<Window, u64>,
     popup: PopupWindow,
-    settings: Option<SettingsView>,
+    settings: SettingsWindow,
+    capture: NativeCapture,
 }
 
 impl TrayApp {
@@ -121,6 +130,7 @@ impl TrayApp {
             Some(error) => (self.log)(&format!("fatal: {error}")),
             None => (self.log)("exit"),
         }
+        self.close_settings();
         if let Some(runtime) = self.runtime.take() {
             runtime.exit();
         }
@@ -203,21 +213,25 @@ impl TrayApp {
         }
     }
 
-    // shortcut: Settings shows the current monitors and shortcuts read-only;
-    // its edits, Save, and startup are wired in a later change.
     fn settings(&mut self, ui: &mut Ui<'_>) {
-        let view = match &mut self.settings {
-            Some(view) => view,
-            None => {
-                let Some(runtime) = self.runtime.as_ref() else {
-                    return;
-                };
-                self.settings.insert(settings_view(runtime))
-            }
+        let Some(runtime) = self.runtime.as_mut() else {
+            return;
         };
-        if let Some(SettingsAction::Cancel) = settings::show(ui, &self.look, view) {
-            self.settings = None;
-            ui.close_window();
+        self.capture.waker.get_or_insert_with(|| ui.waker());
+        let fatal = self
+            .settings
+            .ui(ui, &self.look, runtime.coordinator_mut(), &mut self.capture);
+        if let Some(error) = fatal {
+            self.request = Some(PopupRequest::Fatal(error));
+            ui.waker().wake();
+        }
+    }
+
+    /// Discards the Settings edits and ends a capture.
+    fn close_settings(&mut self) {
+        if let Some(runtime) = self.runtime.as_mut() {
+            self.settings
+                .close(runtime.coordinator_mut(), &mut self.capture);
         }
     }
 }
@@ -232,6 +246,13 @@ impl App for TrayApp {
         }
     }
 
+    fn close_requested(&mut self, window: Window) -> bool {
+        if window == settings_window() {
+            self.close_settings();
+        }
+        true
+    }
+
     // Never quits for having no window open; only Exit or a fatal error quits.
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !std::mem::replace(&mut self.started, true) {
@@ -239,13 +260,18 @@ impl App for TrayApp {
             match runtime::start(move || waker.wake(), Rc::clone(&self.log)) {
                 Ok(runtime) => {
                     (self.log)("tray runtime started");
+                    // An unreadable settings file leaves no shortcut active,
+                    // so Settings opens at once to say why.
+                    if runtime.coordinator().settings().should_open_settings() {
+                        app.open_window(settings_window(), settings_options(&self.look));
+                    }
                     self.runtime = Some(runtime);
                 }
                 Err(error) => return self.exit(app, Some(error)),
             }
         }
         if !app.windows().contains(&settings_window()) {
-            self.settings = None;
+            self.close_settings();
         }
         let Some(runtime) = self.runtime.as_mut() else {
             return;
@@ -346,54 +372,98 @@ impl PopupNative for NativePopup {
     }
 }
 
-/// Settings as the runtime currently has it.
-fn settings_view(runtime: &NativeRuntime) -> SettingsView {
-    let coordinator = runtime.coordinator();
-    let startup = coordinator.read_startup();
-    let registrations = coordinator.settings().registrations();
-    let monitors = coordinator
-        .popup()
-        .monitors()
-        .iter()
-        .map(|monitor| {
-            let summary = &monitor.summary;
-            let shortcuts = summary
-                .inputs
-                .iter()
-                .map(|&input| {
-                    let registration = registrations.iter().find(|registration| {
-                        registration.binding.monitor_id == summary.id
-                            && registration.binding.input == input.name()
-                    });
-                    ShortcutRow {
-                        input,
-                        shortcut: registration.map(|registration| registration.binding.shortcut),
-                        capturing: false,
-                        error: registration.and_then(|registration| match &registration.state {
-                            RegistrationState::Active => None,
-                            RegistrationState::Failed(error) => Some(error.clone()),
-                        }),
-                    }
-                })
-                .collect();
-            MonitorCard {
-                model: summary
-                    .identity
-                    .model_name
-                    .clone()
-                    .unwrap_or_else(|| summary.description.clone()),
-                monitor_id: summary.id.to_string(),
-                alias: summary.alias.clone().unwrap_or_default(),
-                shortcuts,
+impl<Storage, Worker, Registrar, Startup> SettingsSource
+    for Coordinator<Storage, Worker, Registrar, Startup>
+where
+    Storage: SettingsStorage,
+    Worker: CoordinatorWorker,
+    Registrar: HotkeyRegistrar,
+    Startup: StartupTarget,
+{
+    fn popup(&self) -> &PopupState {
+        Coordinator::popup(self)
+    }
+
+    fn active_config(&self) -> Option<&Config> {
+        self.settings().active_config()
+    }
+
+    fn load_error(&self) -> Option<&str> {
+        self.settings().load_error()
+    }
+
+    fn backup_path(&self) -> PathBuf {
+        self.settings().backup_path()
+    }
+
+    fn registrations(&self) -> &[ShortcutRegistration] {
+        self.settings().registrations()
+    }
+
+    fn open_popup(&mut self) -> Result<(), String> {
+        Coordinator::open_popup(self)
+    }
+
+    fn reload_settings(&mut self) {
+        Coordinator::reload_settings(self);
+    }
+
+    fn save(&mut self, candidate: Config) -> Result<SettingsUpdate, SettingsSaveError> {
+        Coordinator::save(self, candidate)
+    }
+
+    fn read_startup(&self) -> StartupPresentation {
+        Coordinator::read_startup(self)
+    }
+
+    fn change_startup(
+        &mut self,
+        current: &StartupPresentation,
+        enable: bool,
+    ) -> StartupPresentation {
+        Coordinator::change_startup(self, current, enable)
+    }
+
+    fn suspend_shortcuts(&mut self) {
+        Coordinator::suspend_shortcuts(self);
+    }
+
+    fn resume_shortcuts(&mut self) {
+        Coordinator::resume_shortcuts(self);
+    }
+}
+
+/// Capture through a keyboard hook on the UI thread, which queues each key
+/// and wakes the UI to take it.
+#[derive(Default)]
+struct NativeCapture {
+    keys: Rc<RefCell<Vec<CaptureInput>>>,
+    waker: Option<Waker>,
+    hook: Option<KeyCapture>,
+}
+
+impl CaptureNative for NativeCapture {
+    fn start(&mut self) -> Result<(), String> {
+        if self.hook.is_some() {
+            return Ok(());
+        }
+        self.keys.borrow_mut().clear();
+        let keys = Rc::clone(&self.keys);
+        let waker = self.waker.clone();
+        self.hook = Some(KeyCapture::start(move |input| {
+            keys.borrow_mut().push(input);
+            if let Some(waker) = &waker {
+                waker.wake();
             }
-        })
-        .collect();
-    SettingsView {
-        startup: StartupView {
-            enabled: startup.checked,
-            status: startup.status,
-        },
-        banner: None,
-        monitors,
+        })?);
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.hook = None;
+    }
+
+    fn take(&mut self) -> Vec<CaptureInput> {
+        std::mem::take(&mut *self.keys.borrow_mut())
     }
 }

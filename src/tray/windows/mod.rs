@@ -1,6 +1,7 @@
 //! Native Windows tray-process support.
 
 pub mod appearance;
+pub mod capture;
 pub mod hotkeys;
 pub mod icon;
 pub mod instance;

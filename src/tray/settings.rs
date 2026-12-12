@@ -5,11 +5,16 @@ use crate::{
     shortcut::Shortcut,
     tray::worker::{WorkerCommand, WorkerCommandTarget},
 };
+use std::path::PathBuf;
 use thiserror::Error;
 
 pub trait SettingsStorage {
     fn load(&mut self) -> Result<Config, String>;
     fn save(&mut self, config: &Config) -> Result<(), String>;
+    /// Where [`Self::back_up`] copies the stored file.
+    fn backup_path(&self) -> PathBuf;
+    /// Copies the stored file as it is, before a save replaces it.
+    fn back_up(&mut self) -> Result<(), String>;
 }
 
 impl SettingsStorage for ConfigStore {
@@ -19,6 +24,14 @@ impl SettingsStorage for ConfigStore {
 
     fn save(&mut self, config: &Config) -> Result<(), String> {
         ConfigStore::save(self, config).map_err(|error| error.to_string())
+    }
+
+    fn backup_path(&self) -> PathBuf {
+        ConfigStore::backup_path(self)
+    }
+
+    fn back_up(&mut self) -> Result<(), String> {
+        ConfigStore::back_up(self).map_err(|error| error.to_string())
     }
 }
 
@@ -61,6 +74,8 @@ pub enum RegistrationState {
 pub struct SettingsUpdate {
     pub worker_error: Option<String>,
     pub registrations: Vec<ShortcutRegistration>,
+    /// The copy of the unreadable file the save replaced.
+    pub backup: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -69,6 +84,8 @@ pub enum SettingsSaveError {
     Validation(String),
     #[error("failed to save settings: {0}")]
     Storage(String),
+    #[error("The settings file changed on disk. Reopen Settings to see the changes.")]
+    Changed,
 }
 
 pub struct SettingsController<Storage, WorkerTarget, Registrar> {
@@ -79,6 +96,7 @@ pub struct SettingsController<Storage, WorkerTarget, Registrar> {
     load_error: Option<String>,
     worker_error: Option<String>,
     registrations: Vec<ShortcutRegistration>,
+    suspended: bool,
 }
 
 impl<Storage, Target, Registrar> SettingsController<Storage, Target, Registrar>
@@ -88,32 +106,59 @@ where
     Registrar: HotkeyRegistrar,
 {
     #[must_use]
-    pub fn load(mut storage: Storage, mut worker: Target, mut hotkeys: Registrar) -> Self {
-        match storage.load() {
+    pub fn load(mut storage: Storage, worker: Target, hotkeys: Registrar) -> Self {
+        let loaded = storage.load();
+        let mut controller = Self {
+            storage,
+            worker,
+            hotkeys,
+            active_config: None,
+            load_error: None,
+            worker_error: None,
+            registrations: Vec::new(),
+            suspended: false,
+        };
+        controller.activate(loaded);
+        controller
+    }
+
+    /// Reads the file again, so that edits made by another program, such as
+    /// the command line, become the active settings.
+    pub fn reload(&mut self) {
+        let loaded = self.storage.load();
+        if loaded != self.loaded() {
+            self.activate(loaded);
+        }
+    }
+
+    /// What the file held when it was last read or saved.
+    fn loaded(&self) -> Result<Config, String> {
+        match (&self.active_config, &self.load_error) {
+            (Some(config), _) => Ok(config.clone()),
+            (None, error) => Err(error.clone().unwrap_or_default()),
+        }
+    }
+
+    /// Makes `loaded` the active settings. An unreadable file leaves no
+    /// shortcut active and keeps its error for Settings to show; the worker
+    /// keeps the settings it has.
+    fn activate(&mut self, loaded: Result<Config, String>) {
+        match loaded {
             Ok(config) => {
-                let worker_error = worker.reload_config(config.clone()).err();
-                let registrations = replace_registrations(&mut hotkeys, &config);
-                Self {
-                    storage,
-                    worker,
-                    hotkeys,
-                    active_config: Some(config),
-                    load_error: None,
-                    worker_error,
-                    registrations,
-                }
+                self.worker_error = self.worker.reload_config(config.clone()).err();
+                self.registrations = if self.suspended {
+                    Vec::new()
+                } else {
+                    replace_registrations(&mut self.hotkeys, &config)
+                };
+                self.active_config = Some(config);
+                self.load_error = None;
             }
             Err(error) => {
-                hotkeys.clear();
-                Self {
-                    storage,
-                    worker,
-                    hotkeys,
-                    active_config: None,
-                    load_error: Some(error),
-                    worker_error: None,
-                    registrations: Vec::new(),
-                }
+                self.hotkeys.clear();
+                self.registrations.clear();
+                self.active_config = None;
+                self.load_error = Some(error);
             }
         }
     }
@@ -151,6 +196,18 @@ where
         candidate
             .validate_with_connected_ids(connected_ids)
             .map_err(|error| SettingsSaveError::Validation(error.to_string()))?;
+        // The candidate was built from the active settings, so saving it over
+        // a file another program changed since would erase that change.
+        if self.storage.load() != self.loaded() {
+            return Err(SettingsSaveError::Changed);
+        }
+        // The file couldn't be read, so it is never replaced without a copy.
+        let backup = if self.load_error.is_some() {
+            self.storage.back_up().map_err(SettingsSaveError::Storage)?;
+            Some(self.storage.backup_path())
+        } else {
+            None
+        };
         self.storage
             .save(&candidate)
             .map_err(SettingsSaveError::Storage)?;
@@ -158,12 +215,37 @@ where
         self.active_config = Some(candidate.clone());
         self.load_error = None;
         self.worker_error = self.worker.reload_config(candidate.clone()).err();
+        self.suspended = false;
         self.registrations = replace_registrations(&mut self.hotkeys, &candidate);
 
         Ok(SettingsUpdate {
             worker_error: self.worker_error.clone(),
             registrations: self.registrations.clone(),
+            backup,
         })
+    }
+
+    /// Where saving over an unreadable file first copies it.
+    #[must_use]
+    pub fn backup_path(&self) -> PathBuf {
+        self.storage.backup_path()
+    }
+
+    /// Unregisters every shortcut while one is being captured, so pressing a
+    /// configured one reaches the capture rather than switching an input.
+    pub fn suspend_shortcuts(&mut self) {
+        self.hotkeys.clear();
+        self.suspended = true;
+    }
+
+    /// Registers the active shortcuts again after [`Self::suspend_shortcuts`].
+    pub fn resume_shortcuts(&mut self) {
+        if !std::mem::take(&mut self.suspended) {
+            return;
+        }
+        if let Some(config) = &self.active_config {
+            self.registrations = replace_registrations(&mut self.hotkeys, config);
+        }
     }
 }
 

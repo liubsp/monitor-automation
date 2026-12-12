@@ -1,5 +1,5 @@
 use monitor_automation::{
-    config::{Config, MonitorConfig},
+    config::{Config, ConfigStore, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
     input::Input,
     shortcut::Shortcut,
@@ -11,6 +11,7 @@ use monitor_automation::{
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
     rc::Rc,
 };
 
@@ -131,7 +132,7 @@ fn failed_atomic_save_leaves_active_worker_and_registrations_unchanged() {
     );
     assert_eq!(
         harness.events.borrow().as_slice(),
-        &[Event::Save(replacement)]
+        &[Event::Load, Event::Save(replacement)]
     );
     assert!(harness.storage.borrow().saved.is_empty());
 }
@@ -163,6 +164,7 @@ fn successful_save_persists_then_reloads_worker_then_replaces_hotkeys() {
     assert_eq!(
         harness.events.borrow().as_slice(),
         &[
+            Event::Load,
             Event::Save(candidate.clone()),
             Event::WorkerReload(candidate),
             Event::ClearHotkeys,
@@ -206,6 +208,7 @@ fn registration_conflict_keeps_saved_shortcut_and_unrelated_registration_active(
     assert_eq!(
         harness.events.borrow().as_slice(),
         &[
+            Event::Load,
             Event::Save(candidate.clone()),
             Event::WorkerReload(candidate),
             Event::ClearHotkeys,
@@ -237,10 +240,175 @@ fn alias_and_shortcut_clearing_are_persisted_as_removals() {
     assert_eq!(
         harness.events.borrow().as_slice(),
         &[
+            Event::Load,
             Event::Save(cleared.clone()),
             Event::WorkerReload(cleared),
             Event::ClearHotkeys,
         ]
+    );
+}
+
+#[test]
+fn suspending_for_capture_unregisters_every_shortcut_and_resuming_restores_the_same_ones() {
+    let saved = configured("desk", &[(USB_C, "Ctrl+Alt+1"), (HDMI_1, "Win+F13")]);
+    let harness = Harness::new(Ok(saved));
+    let mut controller = harness.load();
+    let active = harness.hotkeys.borrow().active.clone();
+    let registrations = controller.registrations().to_vec();
+    assert_eq!(active.len(), 2);
+
+    controller.suspend_shortcuts();
+    assert!(harness.hotkeys.borrow().active.is_empty());
+
+    controller.resume_shortcuts();
+    assert_eq!(harness.hotkeys.borrow().active, active);
+    assert_eq!(controller.registrations(), registrations);
+
+    harness.events.borrow_mut().clear();
+    controller.resume_shortcuts();
+    assert!(
+        harness.events.borrow().is_empty(),
+        "resuming when not suspended changes nothing"
+    );
+}
+
+#[test]
+fn saving_over_a_malformed_file_first_keeps_a_bak_copy_of_it() {
+    let temp = tempfile::TempDir::new().expect("temporary directory");
+    let path = temp.path().join("config.ron");
+    let malformed = "this is not RON";
+    std::fs::write(&path, malformed).expect("write malformed config");
+    let harness = Harness::new(Ok(Config::default()));
+    let mut controller = SettingsController::load(
+        ConfigStore::at(path.clone()),
+        FakeWorker {
+            state: Rc::clone(&harness.worker),
+            events: Rc::clone(&harness.events),
+        },
+        FakeHotkeys {
+            state: Rc::clone(&harness.hotkeys),
+            events: Rc::clone(&harness.events),
+        },
+    );
+    let backup = temp.path().join("config.ron.bak");
+    assert!(controller.load_error().is_some());
+    assert_eq!(controller.backup_path(), backup);
+
+    let candidate = configured("desk", &[(USB_C, "Ctrl+Alt+1")]);
+    let update = controller.save(candidate.clone(), &[]).expect("save");
+
+    assert_eq!(update.backup.as_deref(), Some(backup.as_path()));
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), malformed);
+    assert_eq!(ConfigStore::at(path.clone()).load().unwrap(), candidate);
+    assert_eq!(controller.load_error(), None);
+
+    let again = controller.save(Config::default(), &[]).expect("save again");
+    assert_eq!(again.backup, None, "a readable file is not backed up");
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), malformed);
+}
+
+#[test]
+fn a_failed_backup_leaves_the_malformed_file_in_place() {
+    let temp = tempfile::TempDir::new().expect("temporary directory");
+    let path = temp.path().join("config.ron");
+    let malformed = "this is not RON";
+    std::fs::write(&path, malformed).expect("write malformed config");
+    std::fs::create_dir(temp.path().join("config.ron.bak")).expect("block the backup");
+    let harness = Harness::new(Ok(Config::default()));
+    let mut controller = SettingsController::load(
+        ConfigStore::at(path.clone()),
+        FakeWorker {
+            state: Rc::clone(&harness.worker),
+            events: Rc::clone(&harness.events),
+        },
+        FakeHotkeys {
+            state: Rc::clone(&harness.hotkeys),
+            events: Rc::clone(&harness.events),
+        },
+    );
+
+    let error = controller
+        .save(configured("desk", &[]), &[])
+        .expect_err("the backup fails");
+
+    assert!(matches!(error, SettingsSaveError::Storage(_)), "{error}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), malformed);
+    assert!(controller.load_error().is_some());
+}
+
+#[test]
+fn reloading_picks_up_an_edit_made_to_the_file_by_another_program() {
+    let temp = tempfile::TempDir::new().expect("temporary directory");
+    let store = ConfigStore::at(temp.path().join("config.ron"));
+    store
+        .save(&configured("desk", &[(USB_C, "Ctrl+Alt+1")]))
+        .expect("write config");
+    let harness = Harness::new(Ok(Config::default()));
+    let mut controller = harness.load_from(ConfigStore::at(store.path().to_owned()));
+
+    let edited = configured("office", &[(DISPLAYPORT, "Ctrl+Alt+2")]);
+    store.save(&edited).expect("another program edits the file");
+    controller.reload();
+
+    assert_eq!(controller.active_config(), Some(&edited));
+    assert_eq!(harness.worker.borrow().reloads.last(), Some(&edited));
+    assert_eq!(
+        harness.hotkeys.borrow().active,
+        BTreeSet::from([binding(DISPLAYPORT, "Ctrl+Alt+2")])
+    );
+
+    std::fs::write(store.path(), "this is not RON").expect("break the file");
+    controller.reload();
+
+    assert_eq!(controller.active_config(), None);
+    assert!(controller.load_error().is_some());
+    assert!(controller.should_open_settings());
+    assert!(controller.registrations().is_empty());
+    assert!(harness.hotkeys.borrow().active.is_empty());
+}
+
+#[test]
+fn a_save_over_a_file_changed_since_settings_opened_is_refused_and_keeps_both_sides() {
+    let temp = tempfile::TempDir::new().expect("temporary directory");
+    let store = ConfigStore::at(temp.path().join("config.ron"));
+    let original = configured("desk", &[(USB_C, "Ctrl+Alt+1")]);
+    store.save(&original).expect("write config");
+    let harness = Harness::new(Ok(Config::default()));
+    let mut controller = harness.load_from(ConfigStore::at(store.path().to_owned()));
+    let mut external = original.clone();
+    external.monitors.insert(
+        monitor_id("TWO"),
+        MonitorConfig {
+            alias: Some("office".to_owned()),
+            shortcuts: BTreeMap::new(),
+        },
+    );
+    store
+        .save(&external)
+        .expect("another program edits the file");
+
+    let error = controller
+        .save(configured("lab", &[(USB_C, "Ctrl+Alt+1")]), &[])
+        .expect_err("the file changed");
+
+    assert_eq!(error, SettingsSaveError::Changed);
+    assert!(error.to_string().contains("changed on disk"), "{error}");
+    assert_eq!(
+        store.load().unwrap(),
+        external,
+        "the other program's edit stays"
+    );
+    assert_eq!(controller.active_config(), Some(&original));
+    assert_eq!(
+        harness.hotkeys.borrow().active,
+        BTreeSet::from([binding(USB_C, "Ctrl+Alt+1")])
+    );
+
+    controller.reload();
+    let update = controller.save(configured("lab", &[(USB_C, "Ctrl+Alt+1")]), &[]);
+    assert!(
+        update.is_ok(),
+        "after a reload the save goes through: {update:?}"
     );
 }
 
@@ -290,6 +458,23 @@ impl Harness {
             },
         )
     }
+
+    fn load_from(
+        &self,
+        store: ConfigStore,
+    ) -> SettingsController<ConfigStore, FakeWorker, FakeHotkeys> {
+        SettingsController::load(
+            store,
+            FakeWorker {
+                state: Rc::clone(&self.worker),
+                events: Rc::clone(&self.events),
+            },
+            FakeHotkeys {
+                state: Rc::clone(&self.hotkeys),
+                events: Rc::clone(&self.events),
+            },
+        )
+    }
 }
 
 struct FakeStorage {
@@ -314,7 +499,17 @@ impl SettingsStorage for FakeStorage {
         if let Some(error) = self.state.borrow().save_error.clone() {
             return Err(error);
         }
-        self.state.borrow_mut().saved.push(config.clone());
+        let mut state = self.state.borrow_mut();
+        state.saved.push(config.clone());
+        state.load_result = Ok(config.clone());
+        Ok(())
+    }
+
+    fn backup_path(&self) -> PathBuf {
+        PathBuf::from("synthetic.bak")
+    }
+
+    fn back_up(&mut self) -> Result<(), String> {
         Ok(())
     }
 }
@@ -420,3 +615,4 @@ fn monitor_id(serial: &str) -> MonitorId {
 
 const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");
 const HDMI_1: Input = Input::standard(0x11);
+const DISPLAYPORT: Input = Input::standard(0x0f);

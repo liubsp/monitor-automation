@@ -11,12 +11,21 @@ use thiserror::Error;
 
 const INPUT_SOURCE_VCP_CODE: u8 = 0x60;
 
-/// The input values each monitor's capabilities report, by stable ID. `None`
-/// records a monitor that doesn't report input switching. Failed reads are
-/// not kept, so they are tried again.
+/// The input values each monitor's capabilities report, by stable ID. Failed
+/// reads are not kept, so they are tried again. An unreadable input list is
+/// tried again too, until the monitor returns the same string twice.
 #[derive(Clone, Debug, Default)]
 pub struct CapabilityCache {
-    input_values: BTreeMap<MonitorId, Option<Vec<u8>>>,
+    input_values: BTreeMap<MonitorId, CachedInputs>,
+    /// The last unreadable capabilities string of each monitor.
+    unreadable: BTreeMap<MonitorId, String>,
+}
+
+#[derive(Clone, Debug)]
+enum CachedInputs {
+    /// The values, or `None` when the monitor doesn't report input switching.
+    Readable(Option<Vec<u8>>),
+    Unreadable,
 }
 
 pub struct MonitorService {
@@ -169,13 +178,14 @@ impl MonitorService {
                 source,
             })?;
         let inputs = match capabilities::input_values(&capabilities) {
-            InputValues::Listed(values) => Some(
+            InputValues::Listed(values) => ProbeInputs::Listed(
                 values
                     .into_iter()
                     .map(|value| self.input(index, value))
                     .collect(),
             ),
-            InputValues::NotReported | InputValues::Unreadable => None,
+            InputValues::NotReported => ProbeInputs::NotReported,
+            InputValues::Unreadable => ProbeInputs::Unreadable,
         };
 
         Ok(ProbeResult {
@@ -198,9 +208,15 @@ impl MonitorService {
         let values = match profile_values {
             Some(values) => values,
             None => {
+                let unreadable = || {
+                    InputsError::Capabilities(DdcError::new(
+                        "the capabilities have no readable input list",
+                    ))
+                };
                 let cached = self.capabilities.input_values.get(&monitor.id).cloned();
                 let values = match cached {
-                    Some(values) => values,
+                    Some(CachedInputs::Readable(values)) => values,
+                    Some(CachedInputs::Unreadable) => return Err(unreadable()),
                     None => {
                         let handle = monitor
                             .ddc
@@ -211,16 +227,23 @@ impl MonitorService {
                         let values = match capabilities::input_values(&capabilities) {
                             InputValues::Listed(values) => Some(values),
                             InputValues::NotReported => None,
-                            // Not cached, so the next enumeration reads them again.
+                            // A garbled read may come right the next time, so
+                            // only the same string twice is kept as unreadable.
                             InputValues::Unreadable => {
-                                return Err(InputsError::Capabilities(DdcError::new(
-                                    "the capabilities have no readable input list",
-                                )));
+                                let cache = &mut self.capabilities;
+                                if cache.unreadable.get(&monitor.id) == Some(&capabilities) {
+                                    cache
+                                        .input_values
+                                        .insert(monitor.id.clone(), CachedInputs::Unreadable);
+                                } else {
+                                    cache.unreadable.insert(monitor.id.clone(), capabilities);
+                                }
+                                return Err(unreadable());
                             }
                         };
                         self.capabilities
                             .input_values
-                            .insert(monitor.id.clone(), values.clone());
+                            .insert(monitor.id.clone(), CachedInputs::Readable(values.clone()));
                         values
                     }
                 };
@@ -305,9 +328,18 @@ pub struct InputReading {
 pub struct ProbeResult {
     pub monitor_id: MonitorId,
     pub capabilities: String,
-    /// The inputs the capabilities report, or `None` when they report none.
-    pub inputs: Option<Vec<Input>>,
+    pub inputs: ProbeInputs,
     pub input_source: DdcValue,
+}
+
+/// What the capabilities say about the inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProbeInputs {
+    Listed(Vec<Input>),
+    /// Well-formed capabilities without an input list.
+    NotReported,
+    /// An input list that can't be read.
+    Unreadable,
 }
 
 #[derive(Debug, Error)]

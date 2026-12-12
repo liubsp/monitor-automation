@@ -344,6 +344,14 @@ impl SettingsStorage for FakeStorage {
         self.state.borrow_mut().saved.push(config.clone());
         Ok(())
     }
+
+    fn backup_path(&self) -> std::path::PathBuf {
+        "synthetic.bak".into()
+    }
+
+    fn back_up(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 struct FakeWorkerTarget {

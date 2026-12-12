@@ -1,5 +1,5 @@
 use monitor_automation::{
-    app::{AppError, MonitorService},
+    app::{AppError, MonitorService, ProbeInputs},
     capabilities::{InputValues, input_values},
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
@@ -493,14 +493,10 @@ fn probe_returns_capabilities_the_inputs_they_report_and_the_raw_input_source() 
     let result = service.probe(&selector).expect("probe");
 
     assert_eq!(result.capabilities, CAPABILITIES);
-    assert_eq!(
-        result.inputs.as_deref().map(names),
-        Some(vec![
-            "displayport-1".to_owned(),
-            "hdmi-1".to_owned(),
-            "input-0x1b".to_owned()
-        ])
-    );
+    let ProbeInputs::Listed(inputs) = &result.inputs else {
+        panic!("the inputs are listed: {:?}", result.inputs);
+    };
+    assert_eq!(names(inputs), ["displayport-1", "hdmi-1", "input-0x1b"]);
     assert_eq!(result.input_source.current, 0x12);
 }
 
@@ -627,6 +623,37 @@ fn a_malformed_input_entry_or_unreadable_list_is_never_guessed_at() {
             InputValues::Unreadable,
             "{capabilities}"
         );
+    }
+}
+
+#[test]
+fn the_same_unreadable_capabilities_read_twice_are_kept_as_unreadable() {
+    let (monitor, state) = monitor_with(
+        identity("PANEL", "ONE"),
+        Ok("(prot(monitor)vcp(10 60(0F 1G)))".to_owned()),
+        0x0f,
+    );
+    let mut service = MonitorService::new(vec![monitor], Config::default(), no_profiles());
+
+    service.list();
+    state.lock().expect("state").capabilities = Ok("(prot(monitor)vcp(60(0F 1H)))".to_owned());
+    service.list();
+    service.list();
+    let reads_before_settling = state.lock().expect("state").capability_reads;
+    let summaries = (0..3).map(|_| service.list()).collect::<Vec<_>>();
+
+    assert_eq!(
+        reads_before_settling, 3,
+        "a changed unreadable string is read again"
+    );
+    assert_eq!(
+        state.lock().expect("state").capability_reads,
+        3,
+        "the same unreadable string twice is not read again"
+    );
+    for summary in summaries.iter().flatten() {
+        assert!(summary.inputs.is_empty());
+        assert!(summary.input_error.is_some());
     }
 }
 

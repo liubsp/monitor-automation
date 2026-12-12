@@ -282,6 +282,15 @@ impl Look {
         fonts
     }
 
+    /// `height`, made around a line of `text`-sized text, grown by as much
+    /// as that text grows at `theme`'s text scale. CPUI grows text sizes and
+    /// its own control heights with the Windows text size, but not fixed
+    /// heights.
+    #[must_use]
+    pub fn around_text(theme: &Theme, height: f32, text: f32) -> f32 {
+        height + (theme.text_size(text) - text).max(0.0)
+    }
+
     /// The palette of the appearance `theme` is in.
     #[must_use]
     pub fn palette(&self, theme: &Theme) -> &Palette {

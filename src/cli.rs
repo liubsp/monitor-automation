@@ -1,5 +1,5 @@
 use crate::{
-    app::{AppError, MonitorService},
+    app::{AppError, MonitorService, ProbeInputs},
     config::{Config, ConfigError, ConfigStore},
     identity::MonitorId,
     input::{Input, InputName},
@@ -193,7 +193,11 @@ fn run_monitor<Out: Write, ErrOut: Write>(
         }),
         Command::Probe { monitor } => service.probe(&monitor).and_then(|probe| {
             let capabilities = probe.capabilities.replace(['\r', '\n', '\t'], " ");
-            let inputs = probe.inputs.as_deref().map_or("-".to_owned(), input_names);
+            let inputs = match &probe.inputs {
+                ProbeInputs::Listed(inputs) => input_names(inputs),
+                ProbeInputs::NotReported => "-".to_owned(),
+                ProbeInputs::Unreadable => "unreadable".to_owned(),
+            };
             writeln!(
                 stdout,
                 "{}\tinput-source=0x{:04x}\tmaximum=0x{:04x}\tinputs={inputs}\tcapabilities={capabilities}",

@@ -1,0 +1,303 @@
+//! The Settings window's behavior: fresh edits from the active settings each
+//! time it opens, shortcut capture, startup, and saving. Native calls go
+//! through [`CaptureNative`], so the behavior runs without a window.
+
+use super::{
+    settings::{self, Banner, MonitorCard, SettingsAction, SettingsView, ShortcutRow, StartupView},
+    theme::Look,
+};
+use crate::{
+    config::Config,
+    tray::{
+        settings::{SettingsSaveError, SettingsUpdate, ShortcutRegistration},
+        settings_model::{CaptureInput, CaptureOutcome, SettingsModel, StartupPresentation},
+        state::PopupState,
+    },
+};
+use cpui::Ui;
+use std::path::PathBuf;
+
+/// What Settings reads and changes.
+pub trait SettingsSource {
+    fn popup(&self) -> &PopupState;
+    fn active_config(&self) -> Option<&Config>;
+    /// Why the settings file couldn't be read, when it couldn't.
+    fn load_error(&self) -> Option<&str>;
+    /// Where saving over an unreadable file first copies it.
+    fn backup_path(&self) -> PathBuf;
+    fn registrations(&self) -> &[ShortcutRegistration];
+    /// Starts a fresh generation, which brings the connected monitors.
+    fn open_popup(&mut self) -> Result<(), String>;
+    /// Reads the settings file again and makes it the active settings.
+    fn reload_settings(&mut self);
+    fn save(&mut self, candidate: Config) -> Result<SettingsUpdate, SettingsSaveError>;
+    fn read_startup(&self) -> StartupPresentation;
+    fn change_startup(
+        &mut self,
+        current: &StartupPresentation,
+        enable: bool,
+    ) -> StartupPresentation;
+    /// Unregisters every shortcut while one is captured.
+    fn suspend_shortcuts(&mut self);
+    fn resume_shortcuts(&mut self);
+}
+
+/// Takes the keys pressed in the application's windows while a shortcut is
+/// captured, before Windows or the window act on them.
+pub trait CaptureNative {
+    fn start(&mut self) -> Result<(), String>;
+    fn stop(&mut self);
+    /// The keys pressed since the last call.
+    fn take(&mut self) -> Vec<CaptureInput>;
+}
+
+#[derive(Default)]
+pub struct SettingsWindow {
+    /// The open window's edits; `None` while it is closed.
+    session: Option<Session>,
+}
+
+struct Session {
+    model: SettingsModel,
+    startup: StartupPresentation,
+    banner: Option<Banner>,
+    saved: Option<String>,
+    /// Whether capture holds the keyboard and the shortcuts are suspended.
+    capturing: bool,
+}
+
+enum After {
+    Stay,
+    Close,
+}
+
+impl SettingsWindow {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Draws Settings and runs it for one frame. Returns an error the
+    /// application can't continue after.
+    pub fn ui(
+        &mut self,
+        ui: &mut Ui<'_>,
+        look: &Look,
+        source: &mut dyn SettingsSource,
+        native: &mut dyn CaptureNative,
+    ) -> Option<String> {
+        let mut fatal = None;
+        let session = match &mut self.session {
+            Some(session) => session,
+            None => {
+                // Another program, such as the command line, may have changed
+                // the file since it was last read.
+                source.reload_settings();
+                fatal = source.open_popup().err();
+                self.session.insert(Session::open(source))
+            }
+        };
+        let monitors = source
+            .popup()
+            .monitors()
+            .iter()
+            .map(|monitor| monitor.summary.clone())
+            .collect::<Vec<_>>();
+        session
+            .model
+            .update_connected(&monitors, source.active_config());
+
+        if session.capturing {
+            if ui.window_focused() {
+                for input in native.take() {
+                    match session.model.capture(input) {
+                        CaptureOutcome::Ignored | CaptureOutcome::Rejected(_) => {}
+                        _ => {
+                            session.end_capture(source, native);
+                            break;
+                        }
+                    }
+                }
+            } else {
+                // Keys pressed in another application never reach capture.
+                session.end_capture(source, native);
+            }
+        }
+
+        let mut view = session.view(source.popup());
+        if let Some(action) = settings::show(ui, look, &mut view)
+            && let After::Close = session.act(action, &view, source, native)
+        {
+            self.close(source, native);
+            ui.close_window();
+        }
+        fatal
+    }
+
+    /// Discards the edits and ends a capture, as the window closes.
+    pub fn close(&mut self, source: &mut dyn SettingsSource, native: &mut dyn CaptureNative) {
+        if let Some(mut session) = self.session.take() {
+            session.end_capture(source, native);
+        }
+    }
+}
+
+impl Session {
+    fn open(source: &dyn SettingsSource) -> Self {
+        let mut model = SettingsModel::default();
+        model.record_registrations(source.registrations());
+        let banner = source.load_error().map(|error| Banner {
+            title: "The settings file couldn't be read".to_owned(),
+            message: format!(
+                "{error}. No shortcuts are active. Saving replaces the file and first keeps a \
+                 copy of it at {}.",
+                source.backup_path().display()
+            ),
+        });
+        Self {
+            model,
+            startup: source.read_startup(),
+            banner,
+            saved: None,
+            capturing: false,
+        }
+    }
+
+    fn view(&self, popup: &PopupState) -> SettingsView {
+        let monitors = self
+            .model
+            .sections()
+            .into_iter()
+            .map(|section| MonitorCard {
+                model: section.model,
+                monitor_id: section.monitor_id.to_string(),
+                alias: section.alias,
+                shortcuts: section
+                    .shortcuts
+                    .into_iter()
+                    .map(|row| ShortcutRow {
+                        input: row.input,
+                        label: row.label,
+                        offered: row.offered,
+                        shortcut: row.shortcut,
+                        capturing: row.capturing,
+                        error: row.status,
+                    })
+                    .collect(),
+            })
+            .collect::<Vec<_>>();
+        let no_monitors = monitors.is_empty().then(|| match popup.error() {
+            Some(error) => format!("The monitors couldn't be listed: {error}"),
+            None if popup.is_loading() => "Looking for monitors…".to_owned(),
+            None => "No monitors are connected.".to_owned(),
+        });
+        SettingsView {
+            startup: StartupView {
+                enabled: self.startup.checked,
+                status: self.startup.status.clone(),
+            },
+            banner: self.banner.clone(),
+            saved: self.saved.clone(),
+            monitors,
+            no_monitors,
+        }
+    }
+
+    fn act(
+        &mut self,
+        action: SettingsAction,
+        view: &SettingsView,
+        source: &mut dyn SettingsSource,
+        native: &mut dyn CaptureNative,
+    ) -> After {
+        // Every action but an alias edit ends a running capture.
+        if !matches!(action, SettingsAction::AliasChanged { .. }) {
+            self.end_capture(source, native);
+        }
+        let sections = self.model.sections();
+        match action {
+            SettingsAction::SetStartup(enable) => {
+                self.startup = source.change_startup(&self.startup, enable);
+            }
+            SettingsAction::AliasChanged { monitor } => {
+                self.saved = None;
+                if let (Some(section), Some(card)) =
+                    (sections.get(monitor), view.monitors.get(monitor))
+                {
+                    self.model
+                        .set_alias(&section.monitor_id, card.alias.clone());
+                }
+            }
+            SettingsAction::StartCapture { monitor, input } => {
+                let Some(section) = sections.get(monitor) else {
+                    return After::Stay;
+                };
+                self.model.begin_capture(&section.monitor_id, &input);
+                match native.start() {
+                    Ok(()) => {
+                        source.suspend_shortcuts();
+                        self.capturing = true;
+                    }
+                    Err(error) => {
+                        self.model.cancel_capture();
+                        self.banner = Some(Banner {
+                            title: "Shortcuts can't be recorded".to_owned(),
+                            message: error,
+                        });
+                    }
+                }
+            }
+            SettingsAction::CancelCapture => {}
+            SettingsAction::ClearShortcut { monitor, input } => {
+                self.saved = None;
+                if let Some(section) = sections.get(monitor) {
+                    self.model.set_shortcut(&section.monitor_id, &input, None);
+                }
+            }
+            SettingsAction::Save => self.save(source),
+            SettingsAction::Cancel => return After::Close,
+        }
+        After::Stay
+    }
+
+    fn save(&mut self, source: &mut dyn SettingsSource) {
+        let candidate = self.model.candidate(source.active_config());
+        match source.save(candidate) {
+            Ok(update) => {
+                self.model.record_save_success(&update);
+                self.banner = update.worker_error.as_ref().map(|error| Banner {
+                    title: "Settings were saved, but monitor switching didn't reload them"
+                        .to_owned(),
+                    message: error.clone(),
+                });
+                self.saved = Some(match &update.backup {
+                    // The file name only: the full path, shown in the banner
+                    // before saving, doesn't fit beside the buttons.
+                    Some(backup) => format!(
+                        "Settings saved. The unreadable file was kept as {}.",
+                        backup.file_name().unwrap_or(backup.as_os_str()).display()
+                    ),
+                    None => "Settings saved.".to_owned(),
+                });
+            }
+            Err(error) => {
+                self.model.record_save_error(&error);
+                self.saved = None;
+                self.banner = Some(Banner {
+                    title: "Settings weren't saved".to_owned(),
+                    message: error.to_string(),
+                });
+            }
+        }
+    }
+
+    /// Ends a capture and registers the shortcuts again.
+    fn end_capture(&mut self, source: &mut dyn SettingsSource, native: &mut dyn CaptureNative) {
+        self.model.cancel_capture();
+        if std::mem::take(&mut self.capturing) {
+            native.stop();
+            native.take();
+            source.resume_shortcuts();
+        }
+    }
+}

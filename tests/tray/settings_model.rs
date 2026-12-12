@@ -26,6 +26,8 @@ const KEY_CONTROL: u32 = 0x11;
 const KEY_DELETE: u32 = 0x2e;
 const KEY_ESCAPE: u32 = 0x1b;
 const KEY_F12: u32 = 0x7b;
+const KEY_F13: u32 = 0x7c;
+const KEY_F24: u32 = 0x87;
 
 #[test]
 fn connected_monitors_map_to_alias_and_verified_shortcut_fields() {
@@ -44,9 +46,9 @@ fn connected_monitors_map_to_alias_and_verified_shortcut_fields() {
         sections[0]
             .shortcuts
             .iter()
-            .map(|row| row.input)
+            .map(|row| row.input.clone())
             .collect::<Vec<_>>(),
-        vec![USB_C, DISPLAYPORT]
+        vec![USB_C.name(), DISPLAYPORT.name()]
     );
     assert!(
         sections[0]
@@ -59,9 +61,9 @@ fn connected_monitors_map_to_alias_and_verified_shortcut_fields() {
         sections[1]
             .shortcuts
             .iter()
-            .map(|row| row.input)
+            .map(|row| row.input.clone())
             .collect::<Vec<_>>(),
-        vec![HDMI_1]
+        vec![HDMI_1.name()]
     );
 }
 
@@ -89,7 +91,7 @@ fn shortcut_capture_ignores_modifiers_cancels_and_clears_without_hiding_settings
     let mut model = SettingsModel::default();
     model.update_connected(std::slice::from_ref(&monitor), Some(&Config::default()));
 
-    model.begin_capture(&monitor.id, USB_C);
+    model.begin_capture(&monitor.id, &USB_C.name());
     assert_eq!(
         model.capture(CaptureInput::key(KEY_CONTROL)),
         CaptureOutcome::Ignored
@@ -103,8 +105,12 @@ fn shortcut_capture_ignores_modifiers_cancels_and_clears_without_hiding_settings
     assert!(!model.is_capturing());
 
     for clear_key in [KEY_BACKSPACE, KEY_DELETE] {
-        model.set_shortcut(&monitor.id, USB_C, Some("Ctrl+Alt+1".parse().unwrap()));
-        model.begin_capture(&monitor.id, USB_C);
+        model.set_shortcut(
+            &monitor.id,
+            &USB_C.name(),
+            Some("Ctrl+Alt+1".parse().unwrap()),
+        );
+        model.begin_capture(&monitor.id, &USB_C.name());
 
         assert_eq!(
             model.capture(CaptureInput::key(clear_key)),
@@ -125,7 +131,7 @@ fn shortcut_capture_uses_the_existing_domain_and_rejects_f12() {
     let mut model = SettingsModel::default();
     model.update_connected(std::slice::from_ref(&monitor), Some(&Config::default()));
 
-    model.begin_capture(&monitor.id, USB_C);
+    model.begin_capture(&monitor.id, &USB_C.name());
     assert_eq!(
         model.capture(CaptureInput {
             virtual_key: u32::from(b'1'),
@@ -141,7 +147,7 @@ fn shortcut_capture_uses_the_existing_domain_and_rejects_f12() {
         Some("Ctrl+Alt+1".parse().unwrap())
     );
 
-    model.begin_capture(&monitor.id, USB_C);
+    model.begin_capture(&monitor.id, &USB_C.name());
     let rejected = model.capture(CaptureInput {
         virtual_key: KEY_F12,
         control: true,
@@ -160,6 +166,129 @@ fn shortcut_capture_uses_the_existing_domain_and_rejects_f12() {
     assert_eq!(
         model.sections()[0].shortcuts[0].shortcut,
         Some("Ctrl+Alt+1".parse().unwrap())
+    );
+}
+
+#[test]
+fn shortcut_capture_accepts_win_and_f13_to_f24_and_writes_modifiers_in_canonical_order() {
+    let monitor = summary("ONE", &[USB_C]);
+    let mut model = SettingsModel::default();
+    model.update_connected(std::slice::from_ref(&monitor), Some(&Config::default()));
+
+    for (input, expected) in [
+        (
+            CaptureInput {
+                windows: true,
+                ..CaptureInput::key(KEY_F13)
+            },
+            "Win+F13",
+        ),
+        (
+            CaptureInput {
+                control: true,
+                ..CaptureInput::key(KEY_F24)
+            },
+            "Ctrl+F24",
+        ),
+        (
+            CaptureInput {
+                virtual_key: u32::from(b'A'),
+                control: true,
+                alt: true,
+                shift: true,
+                windows: true,
+            },
+            "Ctrl+Alt+Shift+Win+A",
+        ),
+    ] {
+        model.begin_capture(&monitor.id, &USB_C.name());
+        let outcome = model.capture(input);
+
+        let CaptureOutcome::Captured(shortcut) = outcome else {
+            panic!("{expected}: {outcome:?}");
+        };
+        assert_eq!(shortcut.to_string(), expected);
+        assert_eq!(model.sections()[0].shortcuts[0].shortcut, Some(shortcut));
+        assert!(!model.is_capturing());
+    }
+}
+
+#[test]
+fn the_row_being_captured_says_so_until_capture_ends() {
+    let monitor = summary("ONE", &[USB_C, HDMI_1]);
+    let mut model = SettingsModel::default();
+    model.update_connected(std::slice::from_ref(&monitor), Some(&Config::default()));
+
+    model.begin_capture(&monitor.id, &HDMI_1.name());
+    let capturing = |model: &SettingsModel| {
+        model.sections()[0]
+            .shortcuts
+            .iter()
+            .map(|row| row.capturing)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(capturing(&model), [false, true]);
+
+    model.cancel_capture();
+    assert_eq!(capturing(&model), [false, false]);
+    assert!(!model.is_capturing());
+}
+
+#[test]
+fn a_shortcut_for_an_input_no_longer_offered_shows_by_its_stored_name_and_can_be_cleared() {
+    let monitor = summary("ONE", &[DISPLAYPORT]);
+    let config = Config {
+        version: 2,
+        monitors: BTreeMap::from([(
+            monitor.id.clone(),
+            MonitorConfig {
+                alias: None,
+                shortcuts: BTreeMap::from([
+                    (DISPLAYPORT.name(), "Ctrl+Alt+2".parse().unwrap()),
+                    (USB_C.name(), "Ctrl+Alt+1".parse().unwrap()),
+                ]),
+            },
+        )]),
+    };
+    let mut model = SettingsModel::default();
+    model.update_connected(std::slice::from_ref(&monitor), Some(&config));
+
+    let rows = model.sections()[0].shortcuts.clone();
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.label.as_str(), row.offered))
+            .collect::<Vec<_>>(),
+        [("DisplayPort 1", true), ("usb-c", false)]
+    );
+    assert_eq!(rows[1].input, USB_C.name());
+    assert_eq!(rows[1].shortcut, Some("Ctrl+Alt+1".parse().unwrap()));
+
+    model.set_shortcut(&monitor.id, &USB_C.name(), None);
+
+    let candidate = model.candidate(Some(&config));
+    assert_eq!(
+        candidate.monitors[&monitor.id].shortcuts,
+        BTreeMap::from([(DISPLAYPORT.name(), "Ctrl+Alt+2".parse().unwrap())])
+    );
+    let withdrawn = |model: &SettingsModel| {
+        model.sections()[0]
+            .shortcuts
+            .iter()
+            .filter(|row| !row.offered)
+            .map(|row| row.shortcut)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        withdrawn(&model),
+        [None],
+        "a cleared row stays until the clearing is saved"
+    );
+
+    model.update_connected(std::slice::from_ref(&monitor), Some(&candidate));
+    assert_eq!(
+        withdrawn(&model),
+        [],
+        "once saved, nothing holds the shortcut and the row goes"
     );
 }
 
@@ -195,8 +324,12 @@ fn save_passes_one_complete_candidate_to_the_settings_controller() {
     let mut model = SettingsModel::default();
     model.update_connected(std::slice::from_ref(&connected), controller.active_config());
     model.set_alias(&connected.id, "");
-    model.set_shortcut(&connected.id, USB_C, None);
-    model.set_shortcut(&connected.id, HDMI_1, Some("Ctrl+Shift+2".parse().unwrap()));
+    model.set_shortcut(&connected.id, &USB_C.name(), None);
+    model.set_shortcut(
+        &connected.id,
+        &HDMI_1.name(),
+        Some("Ctrl+Shift+2".parse().unwrap()),
+    );
 
     let candidate = model.candidate(controller.active_config());
     controller
@@ -260,8 +393,16 @@ fn registration_conflicts_are_shown_only_on_the_matching_shortcut_row() {
     let mut controller = harness.controller();
     let mut model = SettingsModel::default();
     model.update_connected(std::slice::from_ref(&connected), controller.active_config());
-    model.set_shortcut(&connected.id, USB_C, Some("Ctrl+Alt+1".parse().unwrap()));
-    model.set_shortcut(&connected.id, HDMI_1, Some("Ctrl+Alt+2".parse().unwrap()));
+    model.set_shortcut(
+        &connected.id,
+        &USB_C.name(),
+        Some("Ctrl+Alt+1".parse().unwrap()),
+    );
+    model.set_shortcut(
+        &connected.id,
+        &HDMI_1.name(),
+        Some("Ctrl+Alt+2".parse().unwrap()),
+    );
 
     let update = controller
         .save(
@@ -272,9 +413,9 @@ fn registration_conflicts_are_shown_only_on_the_matching_shortcut_row() {
     model.record_save_success(&update);
 
     let rows = &model.sections()[0].shortcuts;
-    assert_eq!(rows[0].input, USB_C);
+    assert_eq!(rows[0].input, USB_C.name());
     assert_eq!(rows[0].status, None);
-    assert_eq!(rows[1].input, HDMI_1);
+    assert_eq!(rows[1].input, HDMI_1.name());
     assert_eq!(
         rows[1].status.as_deref(),
         Some("synthetic registration conflict")
@@ -529,6 +670,14 @@ impl SettingsStorage for RecordingStorage {
             return Err(error);
         }
         self.saved.borrow_mut().push(config.clone());
+        Ok(())
+    }
+
+    fn backup_path(&self) -> std::path::PathBuf {
+        "synthetic.bak".into()
+    }
+
+    fn back_up(&mut self) -> Result<(), String> {
         Ok(())
     }
 }

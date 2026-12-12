@@ -2,7 +2,7 @@
 //! its alias and shortcuts, above an anchored Save and Cancel row.
 
 use super::{components, theme::Look};
-use crate::{input::Input, shortcut::Shortcut};
+use crate::{input::InputName, shortcut::Shortcut};
 use cpui::{IconName, Style, Ui};
 
 /// What Settings shows. The alias fields edit it in place.
@@ -11,7 +11,11 @@ pub struct SettingsView {
     pub startup: StartupView,
     /// A validation or save error for the whole form.
     pub banner: Option<Banner>,
+    /// What the last save did, beside the actions.
+    pub saved: Option<String>,
     pub monitors: Vec<MonitorCard>,
+    /// Why no monitor shows, when none does.
+    pub no_monitors: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +41,11 @@ pub struct MonitorCard {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShortcutRow {
-    pub input: Input,
+    pub input: InputName,
+    pub label: String,
+    /// Whether the monitor offers the input now; a shortcut kept for one it
+    /// no longer offers can only be cleared.
+    pub offered: bool,
     pub shortcut: Option<Shortcut>,
     /// Waiting for the user to press a shortcut.
     pub capturing: bool,
@@ -45,13 +53,13 @@ pub struct ShortcutRow {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsAction {
     SetStartup(bool),
     AliasChanged { monitor: usize },
-    StartCapture { monitor: usize, input: Input },
+    StartCapture { monitor: usize, input: InputName },
     CancelCapture,
-    ClearShortcut { monitor: usize, input: Input },
+    ClearShortcut { monitor: usize, input: InputName },
     Save,
     Cancel,
 }
@@ -81,6 +89,9 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                         action = Some(changed);
                     }
                     components::section_heading(ui, look, "Monitors");
+                    if let Some(notice) = &view.no_monitors {
+                        caption(ui, look, notice);
+                    }
                     for (index, monitor) in view.monitors.iter_mut().enumerate() {
                         let key = monitor.monitor_id.clone();
                         ui.key(key, |ui| {
@@ -91,7 +102,7 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                     }
                 });
         });
-        if let Some(changed) = action_row(ui, look) {
+        if let Some(changed) = action_row(ui, look, view.saved.as_deref()) {
             action = Some(changed);
         }
     });
@@ -221,7 +232,7 @@ fn monitor_card(
         });
         for row in &monitor.shortcuts {
             components::divider(ui, look);
-            ui.key(row.input, |ui| {
+            ui.key(row.input.clone(), |ui| {
                 if let Some(changed) = shortcut_row(ui, look, index, row) {
                     action = Some(changed);
                 }
@@ -238,14 +249,16 @@ fn shortcut_row(
     row: &ShortcutRow,
 ) -> Option<SettingsAction> {
     let palette = *look.palette(&ui.theme());
-    let input = row.input;
+    let input = &row.input;
     nested_row(ui, look, |ui| {
         labelled(ui, look, |ui| {
-            ui.text(format_args!("{} shortcut", input.label())).w_fill();
+            ui.text(format_args!("{} shortcut", row.label)).w_fill();
             if let Some(error) = &row.error {
                 components::caption_with_icon(ui, look, IconName::Error, palette.danger, error);
             } else if row.capturing {
                 caption(ui, look, "Esc cancels, Backspace clears.");
+            } else if !row.offered {
+                caption(ui, look, "This monitor doesn't offer this input now.");
             }
         });
         if row.capturing {
@@ -270,9 +283,13 @@ fn shortcut_row(
                 .icon(IconName::Edit)
                 .icon_only()
                 .ghost()
-                .tooltip("Change shortcut");
+                .tooltip("Change shortcut")
+                .disabled(!row.offered);
             if edit.clicked() {
-                action = Some(SettingsAction::StartCapture { monitor, input });
+                action = Some(SettingsAction::StartCapture {
+                    monitor,
+                    input: input.clone(),
+                });
             }
             let clear = ui
                 .button("Clear shortcut")
@@ -282,7 +299,10 @@ fn shortcut_row(
                 .tooltip("Clear shortcut")
                 .disabled(row.shortcut.is_none());
             if clear.clicked() {
-                action = Some(SettingsAction::ClearShortcut { monitor, input });
+                action = Some(SettingsAction::ClearShortcut {
+                    monitor,
+                    input: input.clone(),
+                });
             }
         });
         action
@@ -291,10 +311,11 @@ fn shortcut_row(
 
 /// The field that waits for a shortcut: focused, with the accent frame.
 fn capture_field(ui: &mut Ui<'_>, look: &Look) {
-    let palette = *look.palette(&ui.theme());
+    let theme = ui.theme();
+    let palette = *look.palette(&theme);
     let style = Style::row()
         .w(look.sizes.capture_field)
-        .h(look.sizes.control)
+        .h(theme.control_height)
         .px(look.space.m)
         .gap(look.space.s)
         .bg(palette.control)
@@ -311,9 +332,9 @@ fn capture_field(ui: &mut Ui<'_>, look: &Look) {
     });
 }
 
-fn action_row(ui: &mut Ui<'_>, look: &Look) -> Option<SettingsAction> {
-    let background = look.palette(&ui.theme()).footer;
-    ui.column().w_fill().bg(background).children(|ui| {
+fn action_row(ui: &mut Ui<'_>, look: &Look, saved: Option<&str>) -> Option<SettingsAction> {
+    let palette = *look.palette(&ui.theme());
+    ui.column().w_fill().bg(palette.footer).children(|ui| {
         components::divider(ui, look);
         ui.row()
             .w_fill()
@@ -322,6 +343,17 @@ fn action_row(ui: &mut Ui<'_>, look: &Look) -> Option<SettingsAction> {
             .gap(look.space.s)
             .justify_end()
             .children(|ui| {
+                if let Some(saved) = saved {
+                    ui.row().w_fill().children(|ui| {
+                        components::caption_with_icon(
+                            ui,
+                            look,
+                            IconName::Success,
+                            palette.success,
+                            saved,
+                        );
+                    });
+                }
                 let width = look.sizes.action_button;
                 let save = ui.button("Save").primary().w(width).clicked();
                 let cancel = ui.button("Cancel").outline().w(width).clicked();

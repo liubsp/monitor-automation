@@ -121,6 +121,22 @@ fn shortcut_input_names_that_are_not_valid_config_names_are_rejected() {
 }
 
 #[test]
+fn an_override_path_replaces_the_default_location() {
+    let temp = TempDir::new().expect("temporary directory");
+    let path = temp.path().join("override.ron");
+
+    let store = ConfigStore::located(Some(path.clone().into_os_string())).expect("override");
+    assert_eq!(store.path(), path);
+
+    let default = ConfigStore::located(None).expect("default location");
+    assert_eq!(
+        default.path(),
+        ConfigStore::from_default_location().unwrap().path()
+    );
+    assert_ne!(default.path(), path);
+}
+
+#[test]
 fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
     let target = monitor_id("ONE");
     let cases = [
@@ -138,11 +154,14 @@ fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
         let store = ConfigStore::at(path.clone());
 
         let error = store.load().expect_err("unsupported config is rejected");
+        let message = error.to_string();
         assert!(
-            error
-                .to_string()
-                .contains("expected configuration version 2"),
+            message.contains("expected configuration version 2"),
             "{contents}: {error}"
+        );
+        assert!(
+            message.contains(&path.display().to_string()),
+            "the error names the file: {contents}: {error}"
         );
         assert_eq!(
             fs::read_to_string(path).expect("read original file"),

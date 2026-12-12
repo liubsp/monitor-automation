@@ -15,6 +15,8 @@ use tempfile::TempDir;
 #[derive(Default)]
 struct FakeState {
     writes: Vec<(u8, u16)>,
+    /// Replaces the default capabilities string.
+    capabilities: Option<String>,
 }
 
 struct FakeHandle {
@@ -27,7 +29,8 @@ impl DdcHandle for FakeHandle {
     }
 
     fn capabilities(&mut self) -> Result<String, DdcError> {
-        Ok("(prot(monitor)vcp(10 60(0f 11 1b)))".to_owned())
+        let replacement = self.state.lock().expect("state").capabilities.clone();
+        Ok(replacement.unwrap_or_else(|| "(prot(monitor)vcp(10 60(0f 11 1b)))".to_owned()))
     }
 
     fn get_vcp_feature(&mut self, code: u8) -> Result<DdcValue, DdcError> {
@@ -196,6 +199,31 @@ fn get_and_probe_name_a_generic_monitor_inputs_by_their_config_names_from_the_lo
         "{}",
         probe.stdout
     );
+}
+
+#[test]
+fn probe_tells_an_unreadable_input_list_from_one_not_reported() {
+    for (capabilities, expected) in [
+        ("(prot(monitor)vcp(10 60(0F 1G)))", "\tinputs=unreadable\t"),
+        ("(prot(monitor)vcp(10 12))", "\tinputs=-\t"),
+    ] {
+        let temp = TempDir::new().expect("temp");
+        let store = config_store(&temp);
+        let (monitor, state) = fake_monitor();
+        state.lock().expect("state").capabilities = Some(capabilities.to_owned());
+        let id = monitor.id.to_string();
+        let mut monitor = Some(monitor);
+        let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+
+        let probe = invoke(
+            ["monitor-automation", "probe", id.as_str()],
+            &store,
+            &mut enumerate,
+        );
+
+        assert_eq!(probe.code, 0, "{}", probe.stderr);
+        assert!(probe.stdout.contains(expected), "{}", probe.stdout);
+    }
 }
 
 #[test]

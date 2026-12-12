@@ -4,6 +4,7 @@ use ron::{extensions::Extensions, ser::PrettyConfig};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -12,6 +13,8 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 
 pub const CONFIG_VERSION: u32 = 2;
+/// Names a config file to use instead of the default location.
+pub const CONFIG_VARIABLE: &str = "MONITOR_AUTOMATION_CONFIG";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Config {
@@ -121,7 +124,7 @@ impl Config {
         connected_ids: &[MonitorId],
     ) -> Result<(), ConfigError> {
         if self.version != CONFIG_VERSION {
-            return Err(ConfigError::UnsupportedVersion(self.version));
+            return Err(ConfigError::InvalidVersion(self.version));
         }
 
         let mut aliases = BTreeSet::new();
@@ -188,6 +191,20 @@ impl ConfigStore {
         Self { path }
     }
 
+    /// The file named by `MONITOR_AUTOMATION_CONFIG`, for development runs,
+    /// or else the default location.
+    pub fn from_environment() -> Result<Self, ConfigError> {
+        Self::located(std::env::var_os(CONFIG_VARIABLE))
+    }
+
+    /// The `override_path` if given, or else the default location.
+    pub fn located(override_path: Option<OsString>) -> Result<Self, ConfigError> {
+        match override_path {
+            Some(path) => Ok(Self::at(path.into())),
+            None => Self::from_default_location(),
+        }
+    }
+
     pub fn from_default_location() -> Result<Self, ConfigError> {
         let project_dirs = ProjectDirs::from("", "", "monitor-automation")
             .ok_or(ConfigError::NoConfigDirectory)?;
@@ -197,6 +214,25 @@ impl ConfigStore {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The file's path with `.bak` added.
+    #[must_use]
+    pub fn backup_path(&self) -> PathBuf {
+        let mut path = self.path.clone().into_os_string();
+        path.push(".bak");
+        path.into()
+    }
+
+    /// Copies the file to [`Self::backup_path`], replacing an older copy.
+    pub fn back_up(&self) -> Result<(), ConfigError> {
+        let backup = self.backup_path();
+        fs::copy(&self.path, &backup)
+            .map(drop)
+            .map_err(|source| ConfigError::Io {
+                path: backup,
+                source,
+            })
     }
 
     pub fn load(&self) -> Result<Config, ConfigError> {
@@ -218,7 +254,10 @@ impl ConfigStore {
             match version {
                 None => return Err(ConfigError::MissingVersion(self.path.clone())),
                 Some(version) if version != CONFIG_VERSION => {
-                    return Err(ConfigError::UnsupportedVersion(version));
+                    return Err(ConfigError::UnsupportedVersion {
+                        path: self.path.clone(),
+                        version,
+                    });
                 }
                 Some(_) => {}
             }
@@ -266,7 +305,11 @@ pub enum ConfigError {
     #[error(
         "configuration version {0} is unsupported; expected configuration version {CONFIG_VERSION}"
     )]
-    UnsupportedVersion(u32),
+    InvalidVersion(u32),
+    #[error(
+        "configuration file {path} has unsupported version {version}; expected configuration version {CONFIG_VERSION}"
+    )]
+    UnsupportedVersion { path: PathBuf, version: u32 },
     #[error(
         "configuration file {0} has no version; expected configuration version {CONFIG_VERSION}"
     )]

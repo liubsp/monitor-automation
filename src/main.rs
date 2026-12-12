@@ -2,7 +2,7 @@ use monitor_automation::{backend, cli::run, config::ConfigStore, profile::Profil
 use std::{io, process::ExitCode};
 
 fn main() -> ExitCode {
-    let store = match ConfigStore::from_default_location() {
+    let store = match ConfigStore::from_environment() {
         Ok(store) => store,
         Err(error) => {
             eprintln!("{error}");

@@ -478,7 +478,7 @@ pub fn start(
         unsafe { ChangeWindowMessageFilterEx(window.hwnd, taskbar_created, MSGFLT_ALLOW, None) };
     let hotkeys = HotkeyRegistrarHandle::new(WindowsHotkeyApi::new(window.hwnd));
     let icon = NotifyIcon::new(window.hwnd, ICON_ID, ICON_CALLBACK);
-    let store = ConfigStore::from_default_location()
+    let store = ConfigStore::from_environment()
         .map_err(|error| format!("failed to locate the settings file: {error}"))?;
     let startup = current_startup()?;
     let worker = Worker::spawn(

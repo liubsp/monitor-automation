@@ -124,6 +124,21 @@ where
         self.settings.save(candidate, &connected_ids)
     }
 
+    /// Reads the settings file again, so that edits another program made
+    /// become active: the worker and the shortcuts follow it.
+    pub fn reload_settings(&mut self) {
+        self.settings.reload();
+    }
+
+    /// Unregisters every shortcut while one is being captured.
+    pub fn suspend_shortcuts(&mut self) {
+        self.settings.suspend_shortcuts();
+    }
+
+    pub fn resume_shortcuts(&mut self) {
+        self.settings.resume_shortcuts();
+    }
+
     #[must_use]
     pub fn read_startup(&self) -> StartupPresentation {
         read_startup(&self.startup)
