@@ -61,15 +61,26 @@ impl MonitorService {
 
     /// Summarizes every monitor, reading the capabilities of those not read before.
     pub fn list(&mut self) -> Vec<MonitorSummary> {
+        self.list_until(|| false)
+            .expect("a list that never stops is complete")
+    }
+
+    /// Like [`Self::list`], but asks `stop` before each monitor, since
+    /// reading capabilities can take seconds per monitor. `None` once it
+    /// says to stop.
+    pub fn list_until(&mut self, mut stop: impl FnMut() -> bool) -> Option<Vec<MonitorSummary>> {
         (0..self.monitors.len())
             .map(|index| {
+                if stop() {
+                    return None;
+                }
                 let (inputs, input_error) = match self.inputs(index) {
                     Ok(inputs) => (inputs, None),
                     Err(InputsError::DdcUnavailable(_)) => (Vec::new(), None),
                     Err(InputsError::Capabilities(error)) => (Vec::new(), Some(error.to_string())),
                 };
                 let monitor = &self.monitors[index];
-                MonitorSummary {
+                Some(MonitorSummary {
                     id: monitor.id.clone(),
                     identity: monitor.identity.clone(),
                     description: monitor.ddc.description().to_owned(),
@@ -79,7 +90,7 @@ impl MonitorService {
                     inputs,
                     input_error,
                     ddc_error: monitor.ddc.error().map(ToString::to_string),
-                }
+                })
             })
             .collect()
     }

@@ -14,7 +14,7 @@ use monitor_automation::{
             instance::{InstanceState, StartupAction, startup_action},
             runtime::{
                 Activation, EventQueue, HotkeyBindings, ICON_CALLBACK, ICON_ID, Log, NativeEvent,
-                Runtime, RuntimeRequest, TrayIcon, WindowState, guarded, launch,
+                REOPEN_MESSAGE, Runtime, RuntimeRequest, TrayIcon, WindowState, guarded, launch,
             },
         },
         worker::{WorkerCommand, WorkerEvent},
@@ -286,6 +286,28 @@ fn failed_icon_add_or_restore_keeps_running_and_retries_on_taskbar_created() {
 }
 
 #[test]
+fn a_second_launch_restores_a_missing_icon_and_opens_the_popup() {
+    let queue = EventQueue::new(|| {});
+    let mut window = window_state(&queue);
+    assert!(window.handle(REOPEN_MESSAGE, WPARAM(0), LPARAM(0), Instant::now()));
+    assert_eq!(drain(&queue), vec![NativeEvent::Reopen]);
+
+    let harness = Harness::new(Ok(Config::default()));
+    harness
+        .icon
+        .borrow_mut()
+        .results
+        .extend([Err("synthetic add failure at sign-in".to_owned()), Ok(())]);
+    let mut runtime = harness.runtime();
+    assert!(!harness.icon.borrow().present);
+
+    harness.queue.push(NativeEvent::Reopen);
+
+    assert_eq!(runtime.drain(), vec![RuntimeRequest::Reopen { icon: None }]);
+    assert!(harness.icon.borrow().present);
+}
+
+#[test]
 fn window_procedure_errors_and_panics_become_fatal_events_without_a_quit_message() {
     let queue = EventQueue::new(|| {});
 
@@ -322,7 +344,7 @@ fn a_fatal_event_reaches_the_ui_as_a_fatal_request() {
 }
 
 #[test]
-fn second_instance_exits_before_ui_and_the_first_releases_its_mutex_after_the_ui_ends() {
+fn a_second_instance_asks_the_first_to_show_itself_and_exits_before_any_ui() {
     assert_eq!(
         startup_action(InstanceState::AlreadyRunning),
         StartupAction::Exit
@@ -336,12 +358,20 @@ fn second_instance_exits_before_ui_and_the_first_releases_its_mutex_after_the_ui
     let second = launch(
         || Ok((InstanceState::AlreadyRunning, None::<Guard>)),
         || {
+            log.borrow_mut().push("first instance asked to show itself");
+            Ok(())
+        },
+        || {
             log.borrow_mut().push("ui");
             Ok(())
         },
     );
     assert_eq!(second, Ok(()));
-    assert!(log.borrow().is_empty());
+    assert_eq!(
+        log.borrow().as_slice(),
+        ["first instance asked to show itself"]
+    );
+    log.borrow_mut().clear();
 
     let first = launch(
         || {
@@ -351,6 +381,10 @@ fn second_instance_exits_before_ui_and_the_first_releases_its_mutex_after_the_ui
                     log: Rc::clone(&log),
                 }),
             ))
+        },
+        || {
+            log.borrow_mut().push("first instance asked to show itself");
+            Ok(())
         },
         || {
             log.borrow_mut().push("ui");

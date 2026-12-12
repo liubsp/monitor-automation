@@ -13,7 +13,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
-        mpsc::{self, TryRecvError},
+        mpsc::{self, RecvTimeoutError, TryRecvError},
     },
     thread::{self, ThreadId},
     time::Duration,
@@ -320,6 +320,75 @@ fn enumeration_error_is_reported_without_crossing_thread_boundaries() {
             ref error,
         } if error == "synthetic enumeration failure"
     ));
+}
+
+#[test]
+fn a_panic_while_running_a_command_is_reported_and_the_worker_keeps_going() {
+    let mut calls = 0;
+    let worker = Worker::spawn(
+        Config::default(),
+        registry(),
+        move || {
+            calls += 1;
+            match calls {
+                1 => panic!("synthetic enumeration panic"),
+                2 => panic!("synthetic set panic"),
+                _ => Ok::<_, String>(Vec::<DetectedMonitor>::new()),
+            }
+        },
+        || {},
+    );
+    worker.send(refresh(5)).expect("refresh");
+    worker
+        .send(WorkerCommand::SetInput {
+            generation: 5,
+            operation: 2,
+            monitor_id: monitor_id("ONE"),
+            input: name("input-0x0f"),
+        })
+        .expect("set");
+    worker.send(refresh(6)).expect("later refresh");
+
+    let next = || worker.recv_timeout(Duration::from_secs(2)).expect("event");
+    assert!(matches!(
+        next(),
+        WorkerEvent::EnumerationError { generation: 5, ref error }
+            if error.contains("synthetic enumeration panic")
+    ));
+    assert!(matches!(
+        next(),
+        WorkerEvent::SetReadBack { generation: 5, operation: 2, result: Err(ref error), .. }
+            if error.contains("synthetic set panic")
+    ));
+    assert!(matches!(
+        next(),
+        WorkerEvent::Structure { generation: 6, .. }
+    ));
+}
+
+#[test]
+fn stop_ends_a_refresh_between_two_monitors_capabilities() {
+    let gate = Arc::new(ReadGate::closed());
+    let devices = devices([0x0f, 0x11]);
+    devices[0].lock().expect("device").capabilities_gate = Some(Arc::clone(&gate));
+    let worker = Worker::spawn(
+        Config::default(),
+        registry(),
+        enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
+        || {},
+    );
+    worker.send(refresh(1)).expect("refresh");
+    worker.send(WorkerCommand::Stop).expect("stop");
+    gate.open();
+
+    assert!(
+        matches!(
+            worker.recv_timeout(Duration::from_secs(2)),
+            Err(RecvTimeoutError::Disconnected)
+        ),
+        "the worker stops without finishing the refresh"
+    );
+    assert_eq!(devices[1].lock().expect("device").capability_reads, 0);
 }
 
 #[test]
@@ -637,6 +706,7 @@ fn devices(values: impl IntoIterator<Item = u16>) -> Arc<Vec<Mutex<Device>>> {
                 Mutex::new(Device {
                     capabilities: Ok("(prot(monitor)vcp(10 60(1a 0f 11)))".to_owned()),
                     capability_reads: 0,
+                    capabilities_gate: None,
                     current,
                     read_after_write: None,
                     read_error: None,
@@ -652,6 +722,8 @@ fn devices(values: impl IntoIterator<Item = u16>) -> Arc<Vec<Mutex<Device>>> {
 struct Device {
     capabilities: Result<String, DdcError>,
     capability_reads: usize,
+    /// Holds the next capabilities read until it opens.
+    capabilities_gate: Option<Arc<ReadGate>>,
     current: u16,
     read_after_write: Option<u16>,
     read_error: Option<DdcError>,
@@ -674,6 +746,14 @@ impl DdcHandle for FakeHandle {
     }
 
     fn capabilities(&mut self) -> Result<String, DdcError> {
+        let gate = self.devices[self.index]
+            .lock()
+            .expect("device")
+            .capabilities_gate
+            .take();
+        if let Some(gate) = gate {
+            gate.wait();
+        }
         let mut device = self.devices[self.index].lock().expect("device");
         device.capability_reads += 1;
         device.capabilities.clone()

@@ -9,6 +9,7 @@ use crate::{
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt,
+    panic::{self, AssertUnwindSafe},
     sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, SendError, Sender, TryRecvError},
     thread::{self, JoinHandle, ThreadId},
     time::Duration,
@@ -136,6 +137,10 @@ impl Worker {
     }
 
     pub fn shutdown(&mut self) {
+        // shortcut: joining waits for the DDC/CI call in progress, which the
+        // worker can't interrupt; a capabilities read can take seconds. Stop is
+        // checked between monitors, so the wait is at most one call. Leaving
+        // the thread to finish on its own would matter if Exit feels slow.
         let _ = self.commands.send(WorkerCommand::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -172,17 +177,28 @@ fn run_worker<E, EnumerateError, Wake>(
                 generation,
                 operations,
             } => {
-                if !refresh(
-                    generation,
-                    &operations,
-                    &config,
-                    &profiles,
-                    &mut capabilities,
-                    enumerate,
-                    &mut queue,
-                    &events,
-                    &wake,
-                ) {
+                let refreshed = caught(|| {
+                    refresh(
+                        generation,
+                        &operations,
+                        &config,
+                        &profiles,
+                        &mut capabilities,
+                        enumerate,
+                        &mut queue,
+                        &events,
+                        &wake,
+                    )
+                });
+                let running = match refreshed {
+                    Ok(running) => running,
+                    Err(error) => send_event(
+                        &events,
+                        &wake,
+                        WorkerEvent::EnumerationError { generation, error },
+                    ),
+                };
+                if !running {
                     return;
                 }
             }
@@ -192,20 +208,23 @@ fn run_worker<E, EnumerateError, Wake>(
                 monitor_id,
                 input,
             } => {
-                let result = enumerate()
-                    .map_err(|error| error.to_string())
-                    .and_then(|monitors| {
-                        let mut service =
-                            MonitorService::new(monitors, config.clone(), profiles.clone())
-                                .with_capability_cache(capabilities.clone());
-                        let set = service.set_input(monitor_id.as_str(), &input);
-                        capabilities = service.capability_cache().clone();
-                        set.map_err(|error| error.to_string())?;
-                        service
-                            .get_input(monitor_id.as_str())
-                            .map(|reading| reading.input)
-                            .map_err(|error| error.to_string())
-                    });
+                let result = caught(|| {
+                    enumerate()
+                        .map_err(|error| error.to_string())
+                        .and_then(|monitors| {
+                            let mut service =
+                                MonitorService::new(monitors, config.clone(), profiles.clone())
+                                    .with_capability_cache(capabilities.clone());
+                            let set = service.set_input(monitor_id.as_str(), &input);
+                            capabilities = service.capability_cache().clone();
+                            set.map_err(|error| error.to_string())?;
+                            service
+                                .get_input(monitor_id.as_str())
+                                .map(|reading| reading.input)
+                                .map_err(|error| error.to_string())
+                        })
+                })
+                .and_then(|result| result);
                 if !send_event(
                     &events,
                     &wake,
@@ -256,7 +275,9 @@ where
     };
     let mut service = MonitorService::new(monitors, config.clone(), profiles.clone())
         .with_capability_cache(capabilities.clone());
-    let summaries = service.list();
+    let Some(summaries) = service.list_until(|| queue.stop_requested()) else {
+        return false;
+    };
     *capabilities = service.capability_cache().clone();
     if !send_event(
         events,
@@ -385,12 +406,20 @@ impl CommandQueue {
         }
     }
 
+    /// Whether `Stop` was sent, so that a long refresh ends early.
+    pub fn stop_requested(&mut self) -> bool {
+        self.pending.extend(self.commands.try_iter());
+        self.pending
+            .iter()
+            .any(|command| matches!(command, WorkerCommand::Stop))
+    }
+
     /// Takes the commands sent during a read of refresh `current_generation`.
+    /// The queued commands count too: [`Self::stop_requested`] moves what was
+    /// sent while capabilities were read into the queue.
     pub fn between_reads(&mut self, current_generation: u64) -> BetweenReads {
-        let mut drained = Vec::new();
-        while let Ok(command) = self.commands.try_recv() {
-            drained.push(command);
-        }
+        let mut drained = self.pending.drain(..).collect::<Vec<_>>();
+        drained.extend(self.commands.try_iter());
 
         if drained
             .iter()
@@ -426,6 +455,19 @@ impl CommandQueue {
             BetweenReads::Continue
         }
     }
+}
+
+/// Runs `run`, turning a panic into an error naming it, so that one failing
+/// command can't stop the worker and leave the tray waiting for an answer.
+fn caught<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+    panic::catch_unwind(AssertUnwindSafe(run)).map_err(|payload| {
+        let message = payload
+            .downcast_ref::<&str>()
+            .map(ToString::to_string)
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown cause".to_owned());
+        format!("the monitor worker failed: {message}")
+    })
 }
 
 fn send_event<Wake: Fn()>(events: &Sender<WorkerEvent>, wake: &Wake, event: WorkerEvent) -> bool {

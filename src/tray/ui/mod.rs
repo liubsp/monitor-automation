@@ -1,6 +1,6 @@
 //! The CPUI application shell. It owns the event loop, starts the native
-//! runtime on its own thread in the first `update`, and presents the popup and
-//! Settings windows.
+//! runtime on the UI thread in the first `update`, and presents the popup and
+//! Settings windows. Only the monitor worker runs on a thread of its own.
 
 pub mod components;
 pub mod placement;
@@ -24,7 +24,7 @@ use crate::{
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Screen, WindowFrame},
-        popup_policy::PopupToggleAction,
+        popup_policy::{PopupToggleAction, Trigger},
         settings::{
             HotkeyRegistrar, SettingsSaveError, SettingsStorage, SettingsUpdate,
             ShortcutRegistration,
@@ -296,6 +296,21 @@ impl App for TrayApp {
                         TrayActivation {
                             anchor,
                             trigger: activation.trigger,
+                        },
+                    );
+                }
+                // Like a double click on the icon: the popup shows and stays.
+                RuntimeRequest::Reopen { icon } => {
+                    (self.log)("reopened by a second launch");
+                    self.activate(
+                        app,
+                        TrayActivation {
+                            anchor: Anchor {
+                                icon,
+                                point: None,
+                                cursor: cursor(),
+                            },
+                            trigger: Trigger::DoubleClick,
                         },
                     );
                 }

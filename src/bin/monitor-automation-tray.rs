@@ -13,6 +13,7 @@ fn main() -> std::process::ExitCode {
             InstanceMutex::claim()
                 .map_err(|error| format!("failed to claim tray instance: {error}"))
         },
+        runtime::notify_running_instance,
         || ui::run(log),
     );
     match result {

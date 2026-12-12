@@ -39,12 +39,13 @@ use windows::{
         UI::{
             Shell::NIN_SELECT,
             WindowsAndMessaging::{
-                CREATESTRUCTW, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
-                DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, MB_ICONERROR, MB_OK, MSGFLT_ALLOW,
-                MessageBoxW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-                SetWindowLongPtrW, UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-                WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_MOUSEMOVE, WM_NCCREATE,
-                WM_SETTINGCHANGE, WNDCLASSW,
+                AllowSetForegroundWindow, CREATESTRUCTW, ChangeWindowMessageFilterEx,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GWLP_USERDATA,
+                GetWindowLongPtrW, GetWindowThreadProcessId, MB_ICONERROR, MB_OK, MSGFLT_ALLOW,
+                MessageBoxW, PostMessageW, RegisterClassW, RegisterWindowMessageW,
+                SetForegroundWindow, SetWindowLongPtrW, UnregisterClassW, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONDBLCLK,
+                WM_MOUSEMOVE, WM_NCCREATE, WM_SETTINGCHANGE, WNDCLASSW,
             },
         },
     },
@@ -53,6 +54,8 @@ use windows::{
 
 pub const ICON_ID: u32 = 1;
 pub const ICON_CALLBACK: u32 = WM_APP + 1;
+/// Posted by a second launch: show the icon if it is missing, and the popup.
+pub const REOPEN_MESSAGE: u32 = WM_APP + 2;
 
 const WINDOW_CLASS: &str = "MonitorAutomationTrayWindow";
 const WINDOW_TITLE: &str = "Monitor Automation Tray";
@@ -75,6 +78,8 @@ pub enum NativeEvent {
     Activate(Activation),
     Hotkey(usize),
     TaskbarCreated,
+    /// The app was launched again while running.
+    Reopen,
     /// A system setting changed, such as the theme or the accent color.
     SettingsChanged,
     Exit,
@@ -211,6 +216,7 @@ impl WindowState {
             }
             WM_HOTKEY => NativeEvent::Hotkey(wparam.0),
             WM_CLOSE => NativeEvent::Exit,
+            REOPEN_MESSAGE => NativeEvent::Reopen,
             WM_SETTINGCHANGE => NativeEvent::SettingsChanged,
             message if message == self.taskbar_created => NativeEvent::TaskbarCreated,
             _ => return false,
@@ -268,6 +274,11 @@ pub enum RuntimeRequest {
     /// A tray activation, with where the icon was when it was handled.
     Activate {
         activation: Activation,
+        icon: Option<Rect>,
+    },
+    /// The app was launched again: the popup shows, by the icon if the shell
+    /// says where it is.
+    Reopen {
         icon: Option<Rect>,
     },
     /// A system setting changed; the look may follow it.
@@ -354,6 +365,14 @@ where
                     }
                 }
                 NativeEvent::TaskbarCreated => self.restore_icon(),
+                NativeEvent::Reopen => {
+                    // The icon may have failed to show, as at sign-in, leaving
+                    // no way to the popup but launching the app again.
+                    self.restore_icon();
+                    requests.push(RuntimeRequest::Reopen {
+                        icon: self.icon.as_ref().and_then(TrayIcon::rect),
+                    });
+                }
                 NativeEvent::SettingsChanged => {
                     if let Some(icon) = self.icon.as_mut() {
                         icon.refresh();
@@ -420,15 +439,17 @@ where
     }
 }
 
-/// Exits for a second instance before any UI resource exists; otherwise runs
-/// the UI and releases the instance guard only after it returns.
+/// Exits for a second instance before any UI resource exists, after asking
+/// the running one to show itself; otherwise runs the UI and releases the
+/// instance guard only after it returns.
 pub fn launch<Guard>(
     claim: impl FnOnce() -> Result<(InstanceState, Option<Guard>), String>,
+    notify_running: impl FnOnce() -> Result<(), String>,
     run_ui: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let (state, guard) = claim()?;
     if startup_action(state) == StartupAction::Exit {
-        return Ok(());
+        return notify_running();
     }
     let result = run_ui();
     drop(guard);
@@ -501,6 +522,22 @@ pub fn log_from_environment() -> Log {
             let _ = writeln!(file, "[{:>8} ms] {line}", started.elapsed().as_millis());
         }
     })
+}
+
+/// Asks the running instance to show itself. Nothing happens when its window
+/// isn't there, as while it starts or exits.
+pub fn notify_running_instance() -> Result<(), String> {
+    let class_name = nul_terminated(WINDOW_CLASS);
+    let Ok(hwnd) = (unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR::null()) }) else {
+        return Ok(());
+    };
+    let mut process_id = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process_id)) };
+    // The user just launched this process, so it may pass the foreground on:
+    // the running instance's popup then takes the focus.
+    let _ = unsafe { AllowSetForegroundWindow(process_id) };
+    unsafe { PostMessageW(Some(hwnd), REOPEN_MESSAGE, WPARAM(0), LPARAM(0)) }
+        .map_err(|error| format!("failed to reach the running tray app: {error}"))
 }
 
 pub fn show_error(message: &str) {
