@@ -23,6 +23,7 @@ ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"
+unicode-width = "0.2"
 
 [target."cfg(windows)".dependencies]
 cpui = "=0.3.0"

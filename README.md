@@ -34,7 +34,11 @@ The command line does the same from a new terminal:
 
 ```text
 monitor-automation list
-monitor-automation set <monitor> hdmi-1
+MONITOR  MODEL        CONNECTION   INPUTS
+Desk     Example 27Q  DisplayPort  displayport-1 (current), hdmi-1, usb-c
+
+monitor-automation set desk hdmi-1
+Desk: switched to hdmi-1
 ```
 
 ## Documentation

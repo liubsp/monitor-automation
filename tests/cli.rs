@@ -18,6 +18,8 @@ struct FakeState {
     capabilities: Option<String>,
     /// Makes every DDC/CI call fail.
     error: Option<DdcError>,
+    /// Makes reading the current input fail.
+    read_error: Option<DdcError>,
 }
 
 struct FakeHandle {
@@ -38,6 +40,9 @@ impl DdcHandle for FakeHandle {
     fn get_vcp_feature(&mut self, code: u8) -> Result<DdcValue, DdcError> {
         assert_eq!(code, 0x60);
         self.fail()?;
+        if let Some(error) = self.state.lock().expect("state").read_error.clone() {
+            return Err(error);
+        }
         Ok(DdcValue {
             current: 0x010f,
             maximum: 0x1b,
@@ -117,7 +122,7 @@ fn a_duplicated_display_is_listed_and_says_why_it_cant_switch_while_others_still
         )
     };
 
-    let listed = run(&["list"]);
+    let listed = run(&["list", "--porcelain"]);
     assert_eq!(listed.code, 0, "{}", listed.stderr);
     let line = |id: &str| {
         listed
@@ -237,7 +242,7 @@ fn alias_commands_persist_list_and_remove_an_alias_without_enumerating() {
     assert!(set.stderr.is_empty());
 
     let listed = invoke(
-        ["monitor-automation", "alias", "list"],
+        ["monitor-automation", "--porcelain", "alias", "list"],
         &store,
         &mut never_enumerate,
     );
@@ -266,7 +271,11 @@ fn list_prints_a_row_for_each_detected_monitor() {
     let mut monitor = Some(fake_monitor().0);
     let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
 
-    let result = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+    let result = invoke(
+        ["monitor-automation", "list", "--porcelain"],
+        &store,
+        &mut enumerate,
+    );
 
     assert_eq!(result.code, 0);
     assert!(result.stderr.is_empty());
@@ -290,12 +299,12 @@ fn get_and_probe_name_a_generic_monitor_inputs_by_their_config_names_from_the_lo
     let mut enumerate = || Ok::<_, String>(vec![monitors.pop().expect("one per command")]);
 
     let get = invoke(
-        ["monitor-automation", "get", id.as_str()],
+        ["monitor-automation", "get", id.as_str(), "--porcelain"],
         &store,
         &mut enumerate,
     );
     let probe = invoke(
-        ["monitor-automation", "probe", id.as_str()],
+        ["monitor-automation", "--porcelain", "probe", id.as_str()],
         &store,
         &mut enumerate,
     );
@@ -330,7 +339,7 @@ fn probe_tells_an_unreadable_input_list_from_one_not_reported() {
         let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
 
         let probe = invoke(
-            ["monitor-automation", "probe", id.as_str()],
+            ["monitor-automation", "probe", id.as_str(), "--porcelain"],
             &store,
             &mut enumerate,
         );
@@ -350,7 +359,7 @@ fn probe_prints_everything_a_profile_entry_needs() {
     let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
 
     let probe = invoke(
-        ["monitor-automation", "probe", id.as_str()],
+        ["monitor-automation", "probe", id.as_str(), "--porcelain"],
         &store,
         &mut enumerate,
     );
@@ -375,7 +384,7 @@ fn a_display_that_doesnt_answer_ddc_ci_is_explained_before_the_raw_error() {
     let id = fake_monitor().0.id.to_string();
 
     for (args, code) in [
-        (vec!["list"], 0),
+        (vec!["list", "--porcelain"], 0),
         (vec!["get", id.as_str()], 1),
         (vec!["set", id.as_str(), "hdmi-1"], 1),
     ] {
@@ -413,7 +422,11 @@ fn list_names_a_failed_input_read_in_plain_words() {
     ];
     let mut enumerate = || Ok::<_, String>(std::mem::take(&mut monitors));
 
-    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+    let listed = invoke(
+        ["monitor-automation", "list", "--porcelain"],
+        &store,
+        &mut enumerate,
+    );
 
     assert_eq!(listed.code, 0, "{}", listed.stderr);
     let rows = listed.stdout.lines().collect::<Vec<_>>();
@@ -444,7 +457,7 @@ fn probe_of_a_display_that_doesnt_answer_still_prints_its_identity() {
     let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
 
     let probe = invoke(
-        ["monitor-automation", "probe", id.as_str()],
+        ["monitor-automation", "probe", id.as_str(), "--porcelain"],
         &store,
         &mut enumerate,
     );
@@ -483,7 +496,7 @@ fn a_display_windows_isnt_using_is_listed_and_commands_on_it_say_why_they_cant()
         )
     };
 
-    let listed = run(&["list"]);
+    let listed = run(&["list", "--porcelain"]);
     assert_eq!(listed.code, 0, "{}", listed.stderr);
     assert!(
         listed
@@ -503,7 +516,7 @@ fn a_display_windows_isnt_using_is_listed_and_commands_on_it_say_why_they_cant()
         );
     }
 
-    let probe = run(&["probe", id.as_str()]);
+    let probe = run(&["probe", id.as_str(), "--porcelain"]);
     for field in [
         "\tmanufacturer=SYN\t",
         "\tproduct=0x0001\t",
@@ -534,7 +547,11 @@ fn a_user_profiles_file_beside_the_config_names_the_monitor_inputs() {
     let mut monitors = vec![monitor, fake_monitor().0];
     let mut enumerate = || Ok::<_, String>(vec![monitors.pop().expect("one per command")]);
 
-    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+    let listed = invoke(
+        ["monitor-automation", "list", "--porcelain"],
+        &store,
+        &mut enumerate,
+    );
     let set = invoke(
         ["monitor-automation", "set", id.as_str(), "usb-c"],
         &store,
@@ -564,7 +581,11 @@ fn a_bad_user_profiles_file_is_reported_without_failing_commands() {
         panic!("alias commands must not enumerate monitors")
     };
 
-    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+    let listed = invoke(
+        ["monitor-automation", "list", "--porcelain"],
+        &store,
+        &mut enumerate,
+    );
     let aliased = invoke(
         [
             "monitor-automation",
@@ -607,7 +628,11 @@ fn list_uses_the_alias_as_the_monitor_label_when_present() {
 
     let mut monitor = Some(detected);
     let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
-    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+    let listed = invoke(
+        ["monitor-automation", "list", "--porcelain"],
+        &store,
+        &mut enumerate,
+    );
 
     assert_eq!(listed.code, 0);
     assert!(
@@ -658,7 +683,13 @@ fn set_uses_the_explicit_monitor_id() {
     let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
 
     let result = invoke(
-        ["monitor-automation", "set", id.as_str(), "input-0x1b"],
+        [
+            "monitor-automation",
+            "set",
+            id.as_str(),
+            "input-0x1b",
+            "--porcelain",
+        ],
         &store,
         &mut enumerate,
     );
@@ -771,6 +802,239 @@ fn enumeration_failure_is_a_runtime_error() {
 
     assert_eq!(result.code, 1);
     assert!(result.stderr.contains("enumeration failed"));
+}
+
+/// `monitor` as a different display, with its own stable ID.
+fn with_serial(mut monitor: DetectedMonitor, serial: &str) -> DetectedMonitor {
+    monitor.identity.serial_number = Some(serial.to_owned());
+    monitor.id = MonitorId::from_identity(&monitor.identity);
+    monitor
+}
+
+fn set_alias(store: &ConfigStore, id: &MonitorId, alias: &str) {
+    let mut never_enumerate = || -> Result<Vec<DetectedMonitor>, String> {
+        panic!("alias commands must not enumerate monitors")
+    };
+    let set = invoke(
+        ["monitor-automation", "alias", "set", id.as_str(), alias],
+        store,
+        &mut never_enumerate,
+    );
+    assert_eq!(set.code, 0, "{}", set.stderr);
+}
+
+/// Runs `args` against a fresh enumeration of `monitors`.
+fn invoke_with(
+    store: &ConfigStore,
+    monitors: impl FnOnce() -> Vec<DetectedMonitor>,
+    args: &[&str],
+) -> Invocation {
+    let mut monitors = Some(monitors());
+    let mut enumerate = || Ok::<_, String>(monitors.take().expect("one enumeration"));
+    invoke(
+        std::iter::once("monitor-automation").chain(args.iter().copied()),
+        store,
+        &mut enumerate,
+    )
+}
+
+#[test]
+fn list_is_a_table_aligned_by_display_width_with_the_current_input_marked() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let desk = fake_monitor().0;
+    let side = with_serial(silent_monitor(), "SIDE");
+    // Three characters two columns wide each, so wider than they are long.
+    set_alias(&store, &desk.id, "デスク");
+    set_alias(&store, &side.id, "Side");
+
+    let listed = invoke_with(
+        &store,
+        || vec![fake_monitor().0, with_serial(silent_monitor(), "SIDE")],
+        &["list"],
+    );
+
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert_eq!(
+        listed.stdout,
+        "MONITOR  MODEL  CONNECTION   INPUTS\n\
+         デスク   PANEL  DisplayPort  displayport-1 (current), hdmi-1, input-0x1b\n\
+         Side     PANEL  DisplayPort  doesn't respond to DDC/CI\n"
+    );
+    assert!(listed.stderr.is_empty(), "no detail: {}", listed.stderr);
+}
+
+#[test]
+fn list_leaves_the_current_input_unmarked_when_reading_it_fails() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+
+    let listed = invoke_with(
+        &store,
+        || {
+            let (monitor, state) = fake_monitor();
+            state.lock().expect("state").read_error = Some(DdcError::new("synthetic read failure"));
+            vec![monitor]
+        },
+        &["list"],
+    );
+
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert!(
+        listed
+            .stdout
+            .ends_with("  displayport-1, hdmi-1, input-0x1b\n"),
+        "{}",
+        listed.stdout
+    );
+    assert!(!listed.stdout.contains("(current)"), "{}", listed.stdout);
+    assert!(listed.stderr.is_empty(), "{}", listed.stderr);
+}
+
+#[test]
+fn list_gives_a_short_reason_for_each_monitor_that_cant_switch() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let no_list = || {
+        let (monitor, state) = fake_monitor();
+        state.lock().expect("state").capabilities = Some("(prot(monitor)vcp(10 12))".to_owned());
+        with_serial(monitor, "NOLIST")
+    };
+    let ambiguous = || {
+        let mut monitor = with_serial(fake_monitor().0, "AMBIGUOUS");
+        monitor.ddc = DdcAccess::Ambiguous {
+            description: "PANEL".to_owned(),
+        };
+        monitor
+    };
+    let no_handle = || {
+        let mut monitor = with_serial(fake_monitor().0, "NOHANDLE");
+        monitor.ddc = DdcAccess::Unavailable {
+            description: "PANEL".to_owned(),
+            error: DdcError::new("synthetic: no physical monitor"),
+        };
+        monitor
+    };
+    let broken = || {
+        with_serial(
+            failing_monitor(DdcError::with_code("synthetic bus failure", 0x8000_4005)),
+            "BROKEN",
+        )
+    };
+    let monitors = || {
+        vec![
+            idle_monitor(),
+            mirrored_monitor(),
+            ambiguous(),
+            no_handle(),
+            with_serial(silent_monitor(), "SILENT"),
+            broken(),
+            no_list(),
+        ]
+    };
+    let ids = monitors()
+        .iter()
+        .map(|monitor| monitor.id.to_string())
+        .collect::<Vec<_>>();
+
+    let listed = invoke_with(&store, monitors, &["list"]);
+
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert!(listed.stderr.is_empty(), "{}", listed.stderr);
+    let reasons = ids
+        .iter()
+        .map(|id| {
+            let row = listed
+                .stdout
+                .lines()
+                .find(|row| row.starts_with(id.as_str()))
+                .unwrap_or_else(|| panic!("{id} is listed: {}", listed.stdout));
+            row.rsplit("  ")
+                .next()
+                .expect("an INPUTS column")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        [
+            "not in use by Windows",
+            "duplicated by Windows",
+            "Windows can't tell which connection is its own",
+            "doesn't respond to DDC/CI",
+            "doesn't respond to DDC/CI",
+            "This monitor's inputs couldn't be read.",
+            "no input list",
+        ]
+    );
+}
+
+#[test]
+fn get_and_set_name_the_monitor_by_its_alias_or_else_its_stable_id() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let id = fake_monitor().0.id.to_string();
+
+    let get = invoke_with(&store, || vec![fake_monitor().0], &["get", id.as_str()]);
+    assert_eq!(get.code, 0, "{}", get.stderr);
+    assert_eq!(get.stdout, format!("{id}: displayport-1\n"));
+
+    set_alias(&store, &fake_monitor().0.id, "Asus");
+    let get = invoke_with(&store, || vec![fake_monitor().0], &["get", id.as_str()]);
+    let set = invoke_with(
+        &store,
+        || vec![fake_monitor().0],
+        &["set", "asus", "hdmi-1"],
+    );
+
+    assert_eq!(get.stdout, "Asus: displayport-1\n");
+    assert_eq!(set.code, 0, "{}", set.stderr);
+    assert_eq!(set.stdout, "Asus: switched to hdmi-1\n");
+}
+
+#[test]
+fn probe_prints_one_aligned_field_per_line() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let id = fake_monitor().0.id.to_string();
+
+    let probe = invoke_with(&store, || vec![fake_monitor().0], &["probe", id.as_str()]);
+
+    assert_eq!(probe.code, 0, "{}", probe.stderr);
+    let lines = probe.stdout.lines().collect::<Vec<_>>();
+    for expected in [
+        format!("monitor:      {id}"),
+        "manufacturer: SYN".to_owned(),
+        "product:      0x0001".to_owned(),
+        "model:        PANEL".to_owned(),
+        "connection:   DisplayPort".to_owned(),
+        "reported:     0x0F, 0x11, 0x1B".to_owned(),
+        "current:      0x0F".to_owned(),
+        "input-source: 0x010f".to_owned(),
+        "maximum:      0x001b".to_owned(),
+        "inputs:       displayport-1, hdmi-1, input-0x1b".to_owned(),
+        "capabilities: (prot(monitor)vcp(10 60(0f 11 1b)))".to_owned(),
+    ] {
+        assert!(
+            lines.contains(&expected.as_str()),
+            "{expected}: {}",
+            probe.stdout
+        );
+    }
+    assert_eq!(lines.len(), 11, "{}", probe.stdout);
+}
+
+#[test]
+fn alias_list_is_a_table() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let id = fake_monitor().0.id;
+    set_alias(&store, &id, "Asus");
+
+    let listed = invoke_with(&store, Vec::new, &["alias", "list"]);
+
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert_eq!(listed.stdout, format!("ALIAS  MONITOR ID\nAsus   {id}\n"));
 }
 
 struct Invocation {

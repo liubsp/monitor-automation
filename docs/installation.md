@@ -102,8 +102,9 @@ Check the command-line tool in a new terminal:
 monitor-automation list
 ```
 
-It prints one line per connected monitor, with the inputs you can switch
-to. When a monitor has no inputs, its `inputs` and `ddc` fields say why; see
+It prints a table of the connected monitors, with the inputs you can switch
+to and the current one marked `(current)`. When a monitor's input can't be
+switched, the table says why in place of its inputs; see
 [Command line](cli.md#list) and
 [Monitor support](monitor-support.md#which-monitors-work).
 

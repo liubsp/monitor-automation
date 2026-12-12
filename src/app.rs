@@ -370,6 +370,17 @@ impl MonitorService {
             .collect())
     }
 
+    /// The stable ID of the monitor `selector` names.
+    pub fn resolve(&self, selector: &str) -> Result<MonitorId, AppError> {
+        self.resolve_index(selector)
+            .map(|index| self.monitors[index].id.clone())
+    }
+
+    #[must_use]
+    pub fn alias_for(&self, monitor_id: &MonitorId) -> Option<&str> {
+        self.config.alias_for(monitor_id)
+    }
+
     fn input(&self, index: usize, value: u8) -> Input {
         self.profiles.input(&self.monitors[index].identity, value)
     }
