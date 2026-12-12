@@ -5,12 +5,7 @@ use monitor_automation::{
     shortcut::Shortcut,
     tray::{
         settings::{HotkeyRegistrar, RegistrationState, ShortcutBinding, ShortcutRegistration},
-        state::PopupState,
-        windows::{
-            hotkeys::{HotkeyApi, HotkeyRegistrarHandle, dispatch_hotkey},
-            runtime::initial_hotkey_registrations,
-        },
-        worker::WorkerCommand,
+        windows::hotkeys::{HotkeyApi, HotkeyRegistrarHandle},
     },
 };
 use std::{
@@ -164,46 +159,6 @@ fn exhausted_native_ids_remain_exhausted_after_clear() {
         .expect_err("native IDs must not wrap or restart");
 
     assert_eq!(error, "no native hotkey IDs remain available");
-}
-
-#[test]
-fn malformed_initial_configuration_clears_all_hotkeys() {
-    let (mut registrar, runtime_handle, api) = hotkeys();
-    registrar
-        .register(&binding(Input::UsbC, "Ctrl+Alt+1"))
-        .unwrap();
-    let native_id = api.borrow().registrations[0].id;
-
-    let registrations = initial_hotkey_registrations(&mut registrar, None);
-
-    assert!(registrations.is_empty());
-    assert_eq!(
-        runtime_handle.binding_for_message(WPARAM(native_id as usize)),
-        None
-    );
-    assert_eq!(api.borrow().unregistrations, vec![native_id]);
-}
-
-#[test]
-fn hotkey_dispatch_uses_popup_states_set_operation_path() {
-    let (mut registrar, runtime_handle, api) = hotkeys();
-    let target = binding(Input::UsbC, "Ctrl+Alt+1");
-    registrar.register(&target).unwrap();
-    let native_id = api.borrow().registrations[0].id;
-    let mut hotkey_state = PopupState::default();
-    let mut click_state = PopupState::default();
-    assert_eq!(hotkey_state.open(), click_state.open());
-
-    let hotkey_command = dispatch_hotkey(
-        &mut hotkey_state,
-        &runtime_handle,
-        WPARAM(native_id as usize),
-    )
-    .expect("known hotkey");
-    let click_command = click_state.request_set(target.monitor_id, target.input);
-
-    assert_eq!(hotkey_command, click_command);
-    assert!(matches!(hotkey_command, WorkerCommand::SetInput { .. }));
 }
 
 #[derive(Clone, Copy)]

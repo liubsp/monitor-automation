@@ -5,7 +5,7 @@ use crate::{
     profile::Input,
     shortcut::Shortcut,
     tray::{
-        settings::{RegistrationState, SettingsSaveError, SettingsUpdate},
+        settings::{RegistrationState, SettingsSaveError, SettingsUpdate, ShortcutRegistration},
         startup::{StartupState, StartupTarget},
     },
 };
@@ -232,10 +232,7 @@ impl SettingsModel {
         });
     }
 
-    pub fn record_registrations(
-        &mut self,
-        registrations: &[crate::tray::settings::ShortcutRegistration],
-    ) {
+    pub fn record_registrations(&mut self, registrations: &[ShortcutRegistration]) {
         self.row_statuses.clear();
         for registration in registrations {
             if let RegistrationState::Failed(error) = &registration.state {

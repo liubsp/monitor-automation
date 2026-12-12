@@ -2,9 +2,25 @@
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
-    match monitor_automation::tray::windows::runtime::run() {
+    use monitor_automation::tray::{
+        ui,
+        windows::{instance::InstanceMutex, runtime},
+    };
+
+    let log = runtime::log_from_environment();
+    let result = runtime::launch(
+        || {
+            InstanceMutex::claim()
+                .map_err(|error| format!("failed to claim tray instance: {error}"))
+        },
+        || ui::run(log),
+    );
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(_) => std::process::ExitCode::FAILURE,
+        Err(error) => {
+            runtime::show_error(&error);
+            std::process::ExitCode::FAILURE
+        }
     }
 }
 

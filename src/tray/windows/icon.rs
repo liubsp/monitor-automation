@@ -1,9 +1,6 @@
-use super::wide::nul_terminated;
+use super::{runtime::TrayIcon, wide::nul_terminated};
 use std::mem;
-use windows::Win32::UI::{
-    Shell::{NIN_SELECT, NINF_KEY},
-    WindowsAndMessaging::{WM_CONTEXTMENU, WM_LBUTTONUP, WM_RBUTTONUP},
-};
+use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::{
     Win32::{
         Foundation::{HWND, POINT, RECT, WPARAM},
@@ -20,11 +17,6 @@ use windows::{
 };
 
 pub const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotifyAction {
-    OpenPopup,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActivationAnchor {
@@ -50,15 +42,6 @@ pub struct NotifyCallback {
 }
 
 #[must_use]
-pub fn notify_action(event: u32) -> Option<NotifyAction> {
-    matches!(
-        event,
-        WM_LBUTTONUP | WM_RBUTTONUP | NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU
-    )
-    .then_some(NotifyAction::OpenPopup)
-}
-
-#[must_use]
 pub fn decode_notify_callback(lparam: isize) -> NotifyCallback {
     let value = lparam as u32;
     NotifyCallback {
@@ -73,23 +56,15 @@ pub struct NotifyIcon {
 }
 
 impl NotifyIcon {
-    pub fn add(hwnd: HWND, id: u32, callback_message: u32) -> Result<Self> {
-        let icon = unsafe { LoadIconW(None, IDI_APPLICATION) }?;
-        let mut data = make_data(hwnd, id, callback_message, icon);
-        add_version_four(&mut data)?;
-        Ok(Self {
-            data,
-            present: true,
-        })
+    /// Prepares the icon without showing it; `TrayIcon::restore` adds it.
+    #[must_use]
+    pub fn new(hwnd: HWND, id: u32, callback_message: u32) -> Self {
+        let icon = unsafe { LoadIconW(None, IDI_APPLICATION) }.unwrap_or_default();
+        Self {
+            data: make_data(hwnd, id, callback_message, icon),
+            present: false,
+        }
     }
-
-    pub fn restore(&mut self) -> Result<()> {
-        self.present = false;
-        add_version_four(&mut self.data)?;
-        self.present = true;
-        Ok(())
-    }
-
     pub fn activation_point(&self, event: u32, callback: WPARAM) -> Result<POINT> {
         match ActivationAnchor::for_event(event) {
             ActivationAnchor::CallbackCoordinates => Ok(callback_point(callback)),
@@ -107,9 +82,19 @@ impl NotifyIcon {
     }
 }
 
-impl Drop for NotifyIcon {
-    fn drop(&mut self) {
-        if self.present {
+impl TrayIcon for NotifyIcon {
+    fn restore(&mut self) -> std::result::Result<(), String> {
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &self.data);
+        }
+        self.present = false;
+        add_version_four(&mut self.data).map_err(|error| error.to_string())?;
+        self.present = true;
+        Ok(())
+    }
+
+    fn remove(&mut self) {
+        if std::mem::take(&mut self.present) {
             unsafe {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &self.data);
             }
@@ -117,6 +102,11 @@ impl Drop for NotifyIcon {
     }
 }
 
+impl Drop for NotifyIcon {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
 fn make_data(hwnd: HWND, id: u32, callback_message: u32, icon: HICON) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: mem::size_of::<NOTIFYICONDATAW>() as u32,

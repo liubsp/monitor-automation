@@ -1,10 +1,8 @@
 use crate::{
     config::Config,
     shortcut::{Shortcut, ShortcutKey},
-    tray::{
-        settings::{HotkeyRegistrar, ShortcutBinding, ShortcutRegistration, replace_registrations},
-        state::PopupState,
-        worker::WorkerCommand,
+    tray::settings::{
+        HotkeyRegistrar, ShortcutBinding, ShortcutRegistration, replace_registrations,
     },
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
@@ -145,18 +143,6 @@ impl HotkeyApi for WindowsHotkeyApi {
     fn unregister(&mut self, id: i32) {
         let _ = unsafe { UnregisterHotKey(Some(self.hwnd), id) };
     }
-}
-
-pub fn dispatch_hotkey<Api>(
-    popup: &mut PopupState,
-    hotkeys: &HotkeyRegistrarHandle<Api>,
-    wparam: WPARAM,
-) -> Option<WorkerCommand>
-where
-    Api: HotkeyApi,
-{
-    let binding = hotkeys.binding_for_message(wparam)?;
-    Some(popup.request_set(binding.monitor_id, binding.input))
 }
 
 fn registration_parameters(shortcut: Shortcut) -> (HOT_KEY_MODIFIERS, u32) {

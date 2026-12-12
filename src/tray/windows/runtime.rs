@@ -1,7 +1,12 @@
+//! The native half of the tray process: a hidden window on CPUI's UI thread
+//! whose procedure turns tray, hotkey, and Explorer messages into queued plain
+//! events, and the runtime that drains them into the coordinator.
+
 use super::{
-    hotkeys::{HotkeyApi, HotkeyRegistrarHandle, WindowsHotkeyApi, dispatch_hotkey},
-    icon::NotifyIcon,
-    instance::{InstanceMutex, StartupAction, startup_action},
+    hotkeys::{HotkeyApi, HotkeyRegistrarHandle, WindowsHotkeyApi},
+    icon::{NIN_KEYSELECT, NotifyIcon, decode_notify_callback},
+    instance::{InstanceState, StartupAction, startup_action},
+    startup::{Startup, WindowsRunStore, current_startup},
     wide::nul_terminated,
 };
 use crate::{
@@ -9,310 +14,463 @@ use crate::{
     config::{Config, ConfigStore},
     profile::ProfileRegistry,
     tray::{
-        settings::{HotkeyRegistrar, ShortcutRegistration},
-        state::PopupState,
+        coordinator::{Coordinator, CoordinatorWorker},
+        settings::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
+        startup::StartupTarget,
         worker::Worker,
     },
 };
 use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    fs::OpenOptions,
+    io::Write,
     panic::{AssertUnwindSafe, catch_unwind},
-    ptr,
+    rc::Rc,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
-        Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
-        UI::WindowsAndMessaging::{
-            CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-            GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, MSG, PostMessageW, PostQuitMessage,
-            RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW, TranslateMessage,
-            UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DESTROY,
-            WM_HOTKEY, WM_NCCREATE, WNDCLASSW,
+        UI::{
+            Input::KeyboardAndMouse::GetDoubleClickTime,
+            Shell::NIN_SELECT,
+            WindowsAndMessaging::{
+                CREATESTRUCTW, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
+                DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, MB_ICONERROR, MB_OK, MSGFLT_ALLOW,
+                MessageBoxW, RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW,
+                UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+                WM_HOTKEY, WM_LBUTTONDBLCLK, WM_MOUSEMOVE, WM_NCCREATE, WNDCLASSW,
+            },
         },
     },
-    core::{Error, PCWSTR, Result as WindowsResult},
+    core::{Error, PCWSTR},
 };
+
+pub const ICON_ID: u32 = 1;
+pub const ICON_CALLBACK: u32 = WM_APP + 1;
 
 const WINDOW_CLASS: &str = "MonitorAutomationTrayWindow";
 const WINDOW_TITLE: &str = "Monitor Automation Tray";
 const TASKBAR_CREATED: &str = "TaskbarCreated";
-const ICON_ID: u32 = 1;
-const ICON_CALLBACK: u32 = WM_APP + 1;
-const WORKER_WAKE: u32 = WM_APP + 2;
+const LOG_VARIABLE: &str = "MONITOR_AUTOMATION_TRAY_LOG";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowAction {
-    RestoreIcon,
-    Dispatch,
+pub type Log = Rc<dyn Fn(&str)>;
+
+/// A plain event queued by the hidden window's procedure for `App::update`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeEvent {
+    Activate,
+    Hotkey(usize),
+    TaskbarCreated,
+    Exit,
+    Fatal(String),
 }
 
-#[must_use]
-pub fn window_action(message: u32, taskbar_created: u32) -> WindowAction {
-    if message == taskbar_created {
-        WindowAction::RestoreIcon
-    } else {
-        WindowAction::Dispatch
-    }
+/// Events from the window procedure to `App::update`, on the one UI thread.
+///
+/// Every borrow ends inside `push` or `pop`, so a Win32 call that re-enters
+/// the window procedure can always queue.
+#[derive(Clone)]
+pub struct EventQueue {
+    events: Rc<RefCell<VecDeque<NativeEvent>>>,
+    wake: Rc<dyn Fn()>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CleanupResource {
-    InstanceMutex,
-    MessageWindow,
-    Worker,
-    NotifyIcon,
-    Hotkeys,
-}
-
-#[derive(Debug, Default)]
-pub struct Lifecycle {
-    resources: Vec<CleanupResource>,
-}
-
-#[derive(Debug)]
-pub struct StartupConfig {
-    pub config: Config,
-    pub load_error: Option<String>,
-}
-
-#[must_use]
-pub fn startup_config(result: Result<Config, String>) -> StartupConfig {
-    match result {
-        Ok(config) => StartupConfig {
-            config,
-            load_error: None,
-        },
-        Err(error) => StartupConfig {
-            config: Config::default(),
-            load_error: Some(error),
-        },
-    }
-}
-
-impl Lifecycle {
-    pub fn acquire(&mut self, resource: CleanupResource) {
-        self.resources.push(resource);
-    }
-
-    pub fn shutdown_order(&mut self) -> Vec<CleanupResource> {
-        self.resources.drain(..).rev().collect()
-    }
-}
-
-pub fn run() -> Result<(), String> {
-    let (instance_state, instance) = InstanceMutex::claim()
-        .map_err(|error| format!("failed to claim tray instance: {error}"))?;
-    if startup_action(instance_state) == StartupAction::Exit {
-        return Ok(());
-    }
-    let instance = instance.expect("acquired state includes the mutex");
-
-    let startup = startup_config(
-        ConfigStore::from_default_location()
-            .and_then(|store| store.load())
-            .map_err(|error| error.to_string()),
-    );
-    let hotkey_config = startup.load_error.is_none().then(|| startup.config.clone());
-    let taskbar_created = register_taskbar_created()
-        .map_err(|error| format!("failed to register TaskbarCreated: {error}"))?;
-    let mut state = Box::new(RuntimeState::new(taskbar_created, startup.load_error));
-    let window = MessageWindow::create(ptr::addr_of_mut!(*state))
-        .map_err(|error| format!("failed to create tray message window: {error}"))?;
-    state.hwnd = window.hwnd;
-
-    let mut runtime = Runtime {
-        state,
-        window: Some(window),
-        instance: Some(instance),
-        lifecycle: Lifecycle {
-            resources: vec![
-                CleanupResource::InstanceMutex,
-                CleanupResource::MessageWindow,
-            ],
-        },
-    };
-    let hwnd = runtime.state.hwnd.0 as isize;
-    runtime.state.worker = Some(Worker::spawn(
-        startup.config,
-        ProfileRegistry::default(),
-        backend::enumerate,
-        move || {
-            let hwnd = HWND(hwnd as *mut _);
-            let _ = unsafe { PostMessageW(Some(hwnd), WORKER_WAKE, WPARAM(0), LPARAM(0)) };
-        },
-    ));
-    runtime.lifecycle.acquire(CleanupResource::Worker);
-    runtime.state.icon = Some(
-        NotifyIcon::add(runtime.state.hwnd, ICON_ID, ICON_CALLBACK)
-            .map_err(|error| format!("failed to add tray icon: {error}"))?,
-    );
-    runtime.lifecycle.acquire(CleanupResource::NotifyIcon);
-    let mut hotkeys = HotkeyRegistrarHandle::new(WindowsHotkeyApi::new(runtime.state.hwnd));
-    runtime.state._hotkey_registrations =
-        initial_hotkey_registrations(&mut hotkeys, hotkey_config.as_ref());
-    runtime.state.hotkeys = Some(hotkeys);
-    runtime.lifecycle.acquire(CleanupResource::Hotkeys);
-
-    let initial_refresh = runtime.state.popup.open();
-    runtime
-        .state
-        .worker
-        .as_ref()
-        .expect("worker is initialized")
-        .send(initial_refresh)
-        .map_err(|_| "tray worker is no longer available".to_owned())?;
-
-    message_loop().map_err(|error| format!("tray message loop failed: {error}"))
-}
-
-struct Runtime {
-    state: Box<RuntimeState>,
-    window: Option<MessageWindow>,
-    instance: Option<InstanceMutex>,
-    lifecycle: Lifecycle,
-}
-
-impl Drop for Runtime {
-    fn drop(&mut self) {
-        for resource in self.lifecycle.shutdown_order() {
-            match resource {
-                CleanupResource::Hotkeys => {
-                    if let Some(hotkeys) = &mut self.state.hotkeys {
-                        hotkeys.clear();
-                    }
-                    self.state.hotkeys.take();
-                }
-                CleanupResource::NotifyIcon => {
-                    self.state.icon.take();
-                }
-                CleanupResource::Worker => {
-                    if let Some(worker) = self.state.worker.take() {
-                        drop(worker);
-                    }
-                }
-                CleanupResource::MessageWindow => {
-                    if let Some(mut window) = self.window.take() {
-                        window.destroy();
-                    }
-                }
-                CleanupResource::InstanceMutex => {
-                    self.instance.take();
-                }
-            }
-        }
-    }
-}
-
-struct RuntimeState {
-    hwnd: HWND,
-    taskbar_created: u32,
-    icon: Option<NotifyIcon>,
-    worker: Option<Worker>,
-    hotkeys: Option<HotkeyRegistrarHandle<WindowsHotkeyApi>>,
-    popup: PopupState,
-    _hotkey_registrations: Vec<ShortcutRegistration>,
-    _startup_error: Option<String>,
-}
-
-impl RuntimeState {
-    fn new(taskbar_created: u32, startup_error: Option<String>) -> Self {
+impl EventQueue {
+    pub fn new(wake: impl Fn() + 'static) -> Self {
         Self {
-            hwnd: HWND::default(),
-            taskbar_created,
-            icon: None,
-            worker: None,
-            hotkeys: None,
-            popup: PopupState::default(),
-            _hotkey_registrations: Vec::new(),
-            _startup_error: startup_error,
+            events: Rc::new(RefCell::new(VecDeque::new())),
+            wake: Rc::new(wake),
         }
     }
 
-    fn process_message(
-        &mut self,
-        message: u32,
-        wparam: WPARAM,
-        _lparam: LPARAM,
-    ) -> WindowsResult<Option<LRESULT>> {
-        if window_action(message, self.taskbar_created) == WindowAction::RestoreIcon {
-            if let Some(icon) = &mut self.icon {
-                icon.restore()?;
-            }
-            return Ok(Some(LRESULT(0)));
-        }
-        match message {
-            WM_HOTKEY => {
-                self.handle_hotkey(wparam)?;
-                Ok(Some(LRESULT(0)))
-            }
-            WORKER_WAKE => {
-                self.drain_worker();
-                Ok(Some(LRESULT(0)))
-            }
-            // shortcut: tray-icon activation opens nothing, so the resident process
-            // has no popup or Exit action until the CPUI presentation is wired in.
-            ICON_CALLBACK => Ok(Some(LRESULT(0))),
-            WM_CLOSE => {
-                unsafe { PostQuitMessage(0) };
-                Ok(Some(LRESULT(0)))
-            }
-            WM_DESTROY => {
-                unsafe { PostQuitMessage(0) };
-                Ok(Some(LRESULT(0)))
-            }
-            _ => Ok(None),
-        }
+    pub fn push(&self, event: NativeEvent) {
+        self.events.borrow_mut().push_back(event);
+        (self.wake)();
     }
 
-    fn drain_worker(&mut self) {
-        let Some(worker) = &self.worker else {
-            return;
-        };
-        while let Ok(event) = worker.try_recv() {
-            self.popup.apply(event);
-        }
-    }
-
-    fn handle_hotkey(&mut self, wparam: WPARAM) -> WindowsResult<()> {
-        let Some(hotkeys) = &self.hotkeys else {
-            return Ok(());
-        };
-        let Some(command) = dispatch_hotkey(&mut self.popup, hotkeys, wparam) else {
-            return Ok(());
-        };
-        if let Some(worker) = &self.worker {
-            worker
-                .send(command)
-                .map_err(|_| Error::new(E_FAIL, "tray worker is no longer available"))?;
-        }
-        Ok(())
+    #[must_use]
+    pub fn pop(&self) -> Option<NativeEvent> {
+        self.events.borrow_mut().pop_front()
     }
 }
 
-pub fn initial_hotkey_registrations<Api>(
-    hotkeys: &mut HotkeyRegistrarHandle<Api>,
-    config: Option<&Config>,
-) -> Vec<ShortcutRegistration>
+/// Turns the shell's tray callbacks into one activation per user action.
+///
+/// Only `NIN_SELECT`, `NIN_KEYSELECT`, and `WM_CONTEXTMENU` activate. A double
+/// click suppresses its trailing `NIN_SELECT`, and an activation within the
+/// repeat window of the previous one is a repeat of it.
+struct ActivationFilter {
+    repeat: Duration,
+    last: Option<Instant>,
+    suppress_select_until: Option<Instant>,
+}
+
+impl ActivationFilter {
+    fn accept(&mut self, event: u32, now: Instant) -> bool {
+        match event {
+            WM_LBUTTONDBLCLK => {
+                self.suppress_select_until = Some(now + self.repeat);
+                false
+            }
+            NIN_SELECT
+                if self
+                    .suppress_select_until
+                    .take()
+                    .is_some_and(|until| now <= until) =>
+            {
+                false
+            }
+            NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => {
+                if self
+                    .last
+                    .is_some_and(|last| now.saturating_duration_since(last) <= self.repeat)
+                {
+                    return false;
+                }
+                self.last = Some(now);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// What the hidden window's procedure owns: it maps messages to events.
+pub struct WindowState {
+    queue: EventQueue,
+    taskbar_created: u32,
+    filter: ActivationFilter,
+    log: Log,
+}
+
+impl WindowState {
+    #[must_use]
+    pub fn new(queue: EventQueue, taskbar_created: u32, repeat: Duration, log: Log) -> Self {
+        Self {
+            queue,
+            taskbar_created,
+            filter: ActivationFilter {
+                repeat,
+                last: None,
+                suppress_select_until: None,
+            },
+            log,
+        }
+    }
+
+    /// Queues the event for a message and reports whether the message was
+    /// consumed; unconsumed messages go to `DefWindowProcW`.
+    pub fn handle(&mut self, message: u32, wparam: WPARAM, lparam: LPARAM, now: Instant) -> bool {
+        let event = match message {
+            ICON_CALLBACK => {
+                let callback = decode_notify_callback(lparam.0);
+                if callback.icon_id != ICON_ID {
+                    return true;
+                }
+                let accepted = self.filter.accept(callback.event, now);
+                if callback.event != WM_MOUSEMOVE {
+                    (self.log)(&format!(
+                        "tray callback {:#06x}{}",
+                        callback.event,
+                        if accepted {
+                            " -> activation"
+                        } else {
+                            " ignored"
+                        }
+                    ));
+                }
+                if !accepted {
+                    return true;
+                }
+                NativeEvent::Activate
+            }
+            WM_HOTKEY => NativeEvent::Hotkey(wparam.0),
+            WM_CLOSE => NativeEvent::Exit,
+            message if message == self.taskbar_created => NativeEvent::TaskbarCreated,
+            _ => return false,
+        };
+        self.queue.push(event);
+        true
+    }
+}
+
+/// Runs a window-procedure body so that no error or panic leaves it: either
+/// becomes a queued `Fatal` event and the procedure returns `fallback`.
+pub fn guarded<T>(queue: &EventQueue, fallback: T, body: impl FnOnce() -> Result<T, String>) -> T {
+    let error = match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(Ok(value)) => return value,
+        Ok(Err(error)) => error,
+        Err(payload) => {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_owned());
+            format!("tray window procedure panicked: {detail}")
+        }
+    };
+    queue.push(NativeEvent::Fatal(error));
+    fallback
+}
+
+pub trait TrayIcon {
+    /// Shows the icon, replacing any copy the shell still holds.
+    fn restore(&mut self) -> Result<(), String>;
+    fn remove(&mut self);
+}
+
+pub trait HotkeyBindings: HotkeyRegistrar + Clone {
+    fn binding(&self, native_id: usize) -> Option<ShortcutBinding>;
+}
+
+impl<Api> HotkeyBindings for HotkeyRegistrarHandle<Api>
 where
     Api: HotkeyApi,
 {
-    match config {
-        Some(config) => hotkeys.replace_config(config),
-        None => {
-            hotkeys.clear();
-            Vec::new()
+    fn binding(&self, native_id: usize) -> Option<ShortcutBinding> {
+        self.binding_for_message(WPARAM(native_id))
+    }
+}
+
+/// What the presentation must do after a drain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuntimeRequest {
+    TogglePopup,
+    Exit,
+    Fatal(String),
+}
+
+/// Owns the native resources and the coordinator, and tears them down in
+/// Exit order: hotkeys, tray icon, worker, then the hidden window.
+pub struct Runtime<Icon, Window, Storage, Worker, Registrar, Startup>
+where
+    Icon: TrayIcon,
+    Storage: SettingsStorage,
+    Worker: CoordinatorWorker,
+    Registrar: HotkeyBindings,
+    Startup: StartupTarget,
+{
+    queue: EventQueue,
+    log: Log,
+    hotkeys: Option<Registrar>,
+    icon: Option<Icon>,
+    coordinator: Option<Coordinator<Storage, Worker, Registrar, Startup>>,
+    window: Option<Window>,
+}
+
+impl<Icon, Window, Storage, Worker, Registrar, Startup>
+    Runtime<Icon, Window, Storage, Worker, Registrar, Startup>
+where
+    Icon: TrayIcon,
+    Storage: SettingsStorage,
+    Worker: CoordinatorWorker,
+    Registrar: HotkeyBindings,
+    Startup: StartupTarget,
+{
+    /// Adds the tray icon; a failure leaves the runtime running without one
+    /// until the next `TaskbarCreated`.
+    pub fn new(
+        queue: EventQueue,
+        log: Log,
+        window: Window,
+        icon: Icon,
+        hotkeys: Registrar,
+        coordinator: Coordinator<Storage, Worker, Registrar, Startup>,
+    ) -> Self {
+        let mut runtime = Self {
+            queue,
+            log,
+            hotkeys: Some(hotkeys),
+            icon: Some(icon),
+            coordinator: Some(coordinator),
+            window: Some(window),
+        };
+        runtime.restore_icon();
+        runtime
+    }
+
+    pub fn coordinator_mut(&mut self) -> &mut Coordinator<Storage, Worker, Registrar, Startup> {
+        self.coordinator
+            .as_mut()
+            .expect("coordinator lives until exit")
+    }
+
+    /// Handles every queued event, including those queued while handling,
+    /// then applies pending worker results.
+    pub fn drain(&mut self) -> Vec<RuntimeRequest> {
+        let mut requests = Vec::new();
+        while let Some(event) = self.queue.pop() {
+            match event {
+                NativeEvent::Activate => requests.push(RuntimeRequest::TogglePopup),
+                NativeEvent::Hotkey(native_id) => {
+                    if let Err(error) = self.hotkey(native_id) {
+                        requests.push(RuntimeRequest::Fatal(error));
+                    }
+                }
+                NativeEvent::TaskbarCreated => self.restore_icon(),
+                NativeEvent::Exit => requests.push(RuntimeRequest::Exit),
+                NativeEvent::Fatal(error) => requests.push(RuntimeRequest::Fatal(error)),
+            }
+        }
+        self.coordinator_mut().drain_worker_events();
+        requests
+    }
+
+    pub fn exit(self) {
+        drop(self);
+    }
+
+    fn hotkey(&mut self, native_id: usize) -> Result<(), String> {
+        let binding = self
+            .hotkeys
+            .as_ref()
+            .and_then(|hotkeys| hotkeys.binding(native_id));
+        let Some(binding) = binding else {
+            (self.log)(&format!("hotkey {native_id} has no binding"));
+            return Ok(());
+        };
+        (self.log)(&format!("hotkey {native_id} -> {:?}", binding.input));
+        self.coordinator_mut()
+            .set_input(binding.monitor_id, binding.input)
+    }
+
+    fn restore_icon(&mut self) {
+        let Some(icon) = self.icon.as_mut() else {
+            return;
+        };
+        match icon.restore() {
+            Ok(()) => (self.log)("tray icon shown"),
+            Err(error) => (self.log)(&format!("tray icon unavailable: {error}")),
         }
     }
 }
 
-struct MessageWindow {
+impl<Icon, Window, Storage, Worker, Registrar, Startup> Drop
+    for Runtime<Icon, Window, Storage, Worker, Registrar, Startup>
+where
+    Icon: TrayIcon,
+    Storage: SettingsStorage,
+    Worker: CoordinatorWorker,
+    Registrar: HotkeyBindings,
+    Startup: StartupTarget,
+{
+    fn drop(&mut self) {
+        if let Some(mut hotkeys) = self.hotkeys.take() {
+            hotkeys.clear();
+        }
+        if let Some(mut icon) = self.icon.take() {
+            icon.remove();
+        }
+        if let Some(coordinator) = self.coordinator.take() {
+            coordinator.shutdown();
+        }
+        self.window.take();
+    }
+}
+
+/// Exits for a second instance before any UI resource exists; otherwise runs
+/// the UI and releases the instance guard only after it returns.
+pub fn launch<Guard>(
+    claim: impl FnOnce() -> Result<(InstanceState, Option<Guard>), String>,
+    run_ui: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let (state, guard) = claim()?;
+    if startup_action(state) == StartupAction::Exit {
+        return Ok(());
+    }
+    let result = run_ui();
+    drop(guard);
+    result
+}
+
+pub type NativeRuntime = Runtime<
+    NotifyIcon,
+    HiddenWindow,
+    ConfigStore,
+    Worker,
+    HotkeyRegistrarHandle<WindowsHotkeyApi>,
+    Startup<WindowsRunStore>,
+>;
+
+/// Creates the native resources on the calling (CPUI) thread. `wake` must
+/// make the UI thread drain the runtime.
+pub fn start(
+    wake: impl Fn() + Send + Sync + Clone + 'static,
+    log: Log,
+) -> Result<NativeRuntime, String> {
+    let queue = EventQueue::new({
+        let wake = wake.clone();
+        move || wake()
+    });
+    let taskbar_created = register_taskbar_created()
+        .map_err(|error| format!("failed to register TaskbarCreated: {error}"))?;
+    let repeat = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
+    let window = HiddenWindow::create(Box::new(WindowState::new(
+        queue.clone(),
+        taskbar_created,
+        repeat,
+        Rc::clone(&log),
+    )))
+    .map_err(|error| format!("failed to create the tray window: {error}"))?;
+    let _ =
+        unsafe { ChangeWindowMessageFilterEx(window.hwnd, taskbar_created, MSGFLT_ALLOW, None) };
+    let hotkeys = HotkeyRegistrarHandle::new(WindowsHotkeyApi::new(window.hwnd));
+    let icon = NotifyIcon::new(window.hwnd, ICON_ID, ICON_CALLBACK);
+    let store = ConfigStore::from_default_location()
+        .map_err(|error| format!("failed to locate the settings file: {error}"))?;
+    let startup = current_startup()?;
+    let worker = Worker::spawn(
+        Config::default(),
+        ProfileRegistry::default(),
+        backend::enumerate,
+        wake,
+    );
+    let coordinator = Coordinator::new(store, worker, hotkeys.clone(), startup)?;
+    Ok(Runtime::new(queue, log, window, icon, hotkeys, coordinator))
+}
+
+/// Appends lines to the file named by `MONITOR_AUTOMATION_TRAY_LOG`; without
+/// it, logging does nothing.
+#[must_use]
+pub fn log_from_environment() -> Log {
+    let Some(path) = std::env::var_os(LOG_VARIABLE) else {
+        return Rc::new(|_: &str| {});
+    };
+    let started = Instant::now();
+    Rc::new(move |line: &str| {
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(file, "[{:>8} ms] {line}", started.elapsed().as_millis());
+        }
+    })
+}
+
+pub fn show_error(message: &str) {
+    let text = nul_terminated(message);
+    let caption = nul_terminated(WINDOW_TITLE);
+    unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(text.as_ptr()),
+            PCWSTR(caption.as_ptr()),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+/// A hidden top-level window, not `HWND_MESSAGE`, so it receives the
+/// `TaskbarCreated` broadcast.
+pub struct HiddenWindow {
     hwnd: HWND,
     instance: HINSTANCE,
     class_name: Vec<u16>,
+    _state: Box<WindowState>,
 }
 
-impl MessageWindow {
-    fn create(state: *mut RuntimeState) -> WindowsResult<Self> {
+impl HiddenWindow {
+    fn create(mut state: Box<WindowState>) -> windows::core::Result<Self> {
         let class_name = nul_terminated(WINDOW_CLASS);
         let title = nul_terminated(WINDOW_TITLE);
         let module = unsafe { GetModuleHandleW(None) }?;
@@ -326,6 +484,7 @@ impl MessageWindow {
         if unsafe { RegisterClassW(&window_class) } == 0 {
             return Err(Error::from_thread());
         }
+        let state_pointer: *mut WindowState = &mut *state;
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -339,7 +498,7 @@ impl MessageWindow {
                 None,
                 None,
                 Some(instance),
-                Some(state.cast()),
+                Some(state_pointer.cast()),
             )
         };
         match hwnd {
@@ -347,6 +506,7 @@ impl MessageWindow {
                 hwnd,
                 instance,
                 class_name,
+                _state: state,
             }),
             Err(error) => {
                 let _ = unsafe { UnregisterClassW(PCWSTR(class_name.as_ptr()), Some(instance)) };
@@ -354,23 +514,16 @@ impl MessageWindow {
             }
         }
     }
+}
 
-    fn destroy(&mut self) {
-        if !self.hwnd.is_invalid() {
-            let _ = unsafe { DestroyWindow(self.hwnd) };
-            self.hwnd = HWND::default();
-        }
+impl Drop for HiddenWindow {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyWindow(self.hwnd) };
         let _ = unsafe { UnregisterClassW(PCWSTR(self.class_name.as_ptr()), Some(self.instance)) };
     }
 }
 
-impl Drop for MessageWindow {
-    fn drop(&mut self) {
-        self.destroy();
-    }
-}
-
-fn register_taskbar_created() -> WindowsResult<u32> {
+fn register_taskbar_created() -> windows::core::Result<u32> {
     let name = nul_terminated(TASKBAR_CREATED);
     let message = unsafe { RegisterWindowMessageW(PCWSTR(name.as_ptr())) };
     if message == 0 {
@@ -380,66 +533,29 @@ fn register_taskbar_created() -> WindowsResult<u32> {
     }
 }
 
-fn message_loop() -> WindowsResult<()> {
-    let mut message = MSG::default();
-    loop {
-        let result = unsafe { GetMessageW(&mut message, None, 0, 0) };
-        if result.0 == -1 {
-            return Err(Error::from_thread());
-        }
-        if !result.as_bool() {
-            return quit_result(message.wParam.0);
-        }
-        unsafe {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
-}
-
-pub fn quit_result(code: usize) -> WindowsResult<()> {
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(Error::new(
-            E_FAIL,
-            format!("tray message loop quit with code {code}"),
-        ))
-    }
-}
-
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    match catch_unwind(AssertUnwindSafe(|| {
-        window_proc_inner(hwnd, message, wparam, lparam)
-    })) {
-        Ok(Ok(result)) => result,
-        Ok(Err(_)) | Err(_) => {
-            unsafe { PostQuitMessage(1) };
-            LRESULT(0)
-        }
-    }
-}
-
-fn window_proc_inner(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> WindowsResult<LRESULT> {
     if message == WM_NCCREATE {
         let create = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
     }
-    let state = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut RuntimeState;
-    if let Some(state) = unsafe { state.as_mut() }
-        && let Some(result) = state.process_message(message, wparam, lparam)?
-    {
-        return Ok(result);
+    let state = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowState;
+    // SAFETY: the pointer is the `HiddenWindow`'s boxed state, which outlives
+    // the window, and the procedure runs only on the window's own thread.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    };
+    let queue = state.queue.clone();
+    let handled = guarded(&queue, true, || {
+        Ok(state.handle(message, wparam, lparam, Instant::now()))
+    });
+    if handled {
+        LRESULT(0)
+    } else {
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
     }
-    Ok(unsafe { DefWindowProcW(hwnd, message, wparam, lparam) })
 }
