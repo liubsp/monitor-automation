@@ -17,7 +17,7 @@ use self::{
 };
 use crate::{
     identity::MonitorId,
-    profile::Input,
+    input::InputName,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Screen, WindowFrame},
@@ -303,7 +303,7 @@ where
         Coordinator::open_popup(self)
     }
 
-    fn set_input(&mut self, monitor_id: MonitorId, input: Input) -> Result<(), String> {
+    fn set_input(&mut self, monitor_id: MonitorId, input: InputName) -> Result<(), String> {
         Coordinator::set_input(self, monitor_id, input)
     }
 }
@@ -358,12 +358,12 @@ fn settings_view(runtime: &NativeRuntime) -> SettingsView {
         .map(|monitor| {
             let summary = &monitor.summary;
             let shortcuts = summary
-                .verified_inputs
+                .inputs
                 .iter()
                 .map(|&input| {
                     let registration = registrations.iter().find(|registration| {
                         registration.binding.monitor_id == summary.id
-                            && registration.binding.input == input
+                            && registration.binding.input == input.name()
                     });
                     ShortcutRow {
                         input,

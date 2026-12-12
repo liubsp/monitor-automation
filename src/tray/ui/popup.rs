@@ -4,7 +4,7 @@
 use super::{components, theme::Look};
 use crate::{
     identity::MonitorId,
-    profile::Input,
+    input::Input,
     tray::popup_view::{InputRow, MessageKind, MonitorSection, PopupContent, SectionBody},
 };
 use cpui::{Color, IconName, Response, Style, Ui};
@@ -192,7 +192,7 @@ fn input_row(ui: &mut Ui<'_>, look: &Look, row: &InputRow) -> Response {
         // The item's own selection state only adds the fill; the stack draws
         // the marker over it.
         let mut current = row.current;
-        let item = ui.sidebar_item(&mut current, true, row.input.native_label());
+        let item = ui.sidebar_item(&mut current, true, &*row.input.label());
         let response = match &row.shortcut {
             Some(shortcut) => item.badge(shortcut).response(),
             None => item.response(),

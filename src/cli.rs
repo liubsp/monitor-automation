@@ -2,8 +2,9 @@ use crate::{
     app::{AppError, MonitorService},
     config::{Config, ConfigError, ConfigStore},
     identity::MonitorId,
+    input::{Input, InputName},
     monitor::DetectedMonitor,
-    profile::{Input, ProfileRegistry},
+    profile::ProfileRegistry,
 };
 use clap::{Parser, Subcommand};
 use std::{ffi::OsString, fmt::Display, io::Write, str::FromStr};
@@ -23,7 +24,7 @@ pub enum Command {
     },
     Set {
         monitor: String,
-        input: Input,
+        input: InputName,
     },
     Probe {
         monitor: String,
@@ -143,17 +144,15 @@ fn run_monitor<Out: Write, ErrOut: Write>(
         Command::List => {
             for monitor in service.list() {
                 let label = monitor.alias.as_deref().unwrap_or(monitor.id.as_str());
-                let inputs = if monitor.verified_inputs.is_empty() {
-                    "-".to_owned()
-                } else {
-                    monitor
-                        .verified_inputs
-                        .iter()
-                        .map(|input| input.native_label())
-                        .collect::<Vec<_>>()
-                        .join(",")
+                let inputs = match &monitor.input_error {
+                    Some(error) => format!("error:{error}"),
+                    None => input_names(&monitor.inputs),
                 };
-                let supported = if monitor.supported { "yes" } else { "no" };
+                let supported = if monitor.inputs.is_empty() {
+                    "no"
+                } else {
+                    "yes"
+                };
                 let connection = monitor
                     .target_name
                     .as_deref()
@@ -179,23 +178,25 @@ fn run_monitor<Out: Write, ErrOut: Write>(
             Ok(())
         }
         Command::Get { monitor } => service.get_input(&monitor).and_then(|reading| {
-            let input = reading.input.map_or("unknown", Input::as_str);
             writeln!(
                 stdout,
-                "{}\tinput={input}\traw=0x{:04x}",
-                reading.monitor_id, reading.raw_value
+                "{}\tinput={}\traw=0x{:04x}",
+                reading.monitor_id,
+                reading.input.name(),
+                reading.raw_value
             )
             .map_err(|error| AppError::Output(error.to_string()))
         }),
-        Command::Set { monitor, input } => service.set_input(&monitor, input).and_then(|()| {
+        Command::Set { monitor, input } => service.set_input(&monitor, &input).and_then(|()| {
             writeln!(stdout, "{monitor}\tinput={input}")
                 .map_err(|error| AppError::Output(error.to_string()))
         }),
         Command::Probe { monitor } => service.probe(&monitor).and_then(|probe| {
             let capabilities = probe.capabilities.replace(['\r', '\n', '\t'], " ");
+            let inputs = probe.inputs.as_deref().map_or("-".to_owned(), input_names);
             writeln!(
                 stdout,
-                "{}\tinput-source=0x{:04x}\tmaximum=0x{:04x}\tcapabilities={capabilities}",
+                "{}\tinput-source=0x{:04x}\tmaximum=0x{:04x}\tinputs={inputs}\tcapabilities={capabilities}",
                 probe.monitor_id, probe.input_source.current, probe.input_source.maximum
             )
             .map_err(|error| AppError::Output(error.to_string()))
@@ -211,6 +212,18 @@ fn run_monitor<Out: Write, ErrOut: Write>(
             code
         }
     }
+}
+
+/// The inputs' config names, comma-separated, or `-` when there are none.
+fn input_names(inputs: &[Input]) -> String {
+    if inputs.is_empty() {
+        return "-".to_owned();
+    }
+    inputs
+        .iter()
+        .map(|input| input.name().to_string())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn save_config<ErrOut: Write>(store: &ConfigStore, config: &Config, stderr: &mut ErrOut) -> i32 {
@@ -235,8 +248,8 @@ fn app_error_code(error: &AppError) -> i32 {
         AppError::UnknownMonitor(_)
         | AppError::AmbiguousMonitor(_)
         | AppError::DisconnectedAlias { .. }
-        | AppError::UnsupportedMonitor { .. }
-        | AppError::UnverifiedInput { .. } => 2,
+        | AppError::NoInputSwitching { .. }
+        | AppError::UnknownInput { .. } => 2,
         AppError::DdcUnavailable { .. } | AppError::Ddc { .. } | AppError::Output(_) => 1,
     }
 }

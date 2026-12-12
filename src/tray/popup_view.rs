@@ -3,7 +3,7 @@
 
 use crate::{
     identity::MonitorId,
-    profile::Input,
+    input::Input,
     tray::{
         settings::{RegistrationState, ShortcutRegistration},
         state::{MonitorState, PopupState},
@@ -83,10 +83,10 @@ pub fn popup_content(state: &PopupState, shortcuts: &[ShortcutRegistration]) -> 
 fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> MonitorSection {
     let summary = &monitor.summary;
     let body = match notice(monitor) {
-        Some(text) => SectionBody::Notice(text.to_owned()),
+        Some(text) => SectionBody::Notice(text),
         None => SectionBody::Inputs(
             summary
-                .verified_inputs
+                .inputs
                 .iter()
                 .map(|&input| InputRow {
                     input,
@@ -116,14 +116,14 @@ fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> Monito
 }
 
 /// Why `monitor` offers no inputs, if it offers none.
-fn notice(monitor: &MonitorState) -> Option<&'static str> {
+fn notice(monitor: &MonitorState) -> Option<String> {
     let summary = &monitor.summary;
-    if !summary.supported {
-        Some("This monitor doesn't report input switching.")
-    } else if summary.ddc_error.is_some() {
-        Some("This monitor does not answer DDC/CI.")
-    } else if summary.verified_inputs.is_empty() {
-        Some("This monitor reports no inputs to switch to.")
+    if summary.ddc_error.is_some() {
+        Some("This monitor doesn't answer DDC/CI.".to_owned())
+    } else if let Some(error) = &summary.input_error {
+        Some(format!("Couldn't read this monitor's inputs: {error}"))
+    } else if summary.inputs.is_empty() {
+        Some("This monitor doesn't report input switching.".to_owned())
     } else {
         None
     }
@@ -134,12 +134,13 @@ fn shortcut_for(
     monitor_id: &MonitorId,
     input: Input,
 ) -> Option<String> {
+    let name = input.name();
     shortcuts
         .iter()
         .find(|registration| {
             registration.state == RegistrationState::Active
                 && registration.binding.monitor_id == *monitor_id
-                && registration.binding.input == input
+                && registration.binding.input == name
         })
         .map(|registration| registration.binding.shortcut.to_string())
 }

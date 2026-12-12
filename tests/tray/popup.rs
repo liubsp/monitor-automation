@@ -3,7 +3,7 @@ use cpui_test::{Harness, Role, Setup};
 use monitor_automation::{
     app::MonitorSummary,
     identity::{MonitorId, MonitorIdentity},
-    profile::Input,
+    input::{Input, InputName},
     tray::{
         geometry::{Point, Rect, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, Trigger},
@@ -103,7 +103,7 @@ fn each_tray_activation_opens_the_popup_and_starts_exactly_one_fresh_generation(
 fn cached_sections_show_at_once_unmarked_until_a_matching_fresh_read() {
     let mut source = FakeSource::connected(vec![summary("ONE"), summary("TWO")]);
     let generation = source.popup().generation();
-    source.apply(read("ONE", generation, Input::DisplayPort));
+    source.apply(read("ONE", generation, DISPLAYPORT));
     let mut harness = popup(source);
     show(&mut harness, false);
 
@@ -115,25 +115,19 @@ fn cached_sections_show_at_once_unmarked_until_a_matching_fresh_read() {
     assert_eq!(current_links(&harness), Vec::<String>::new());
 
     let fresh = harness.app.source.popup().generation();
-    harness
-        .app
-        .source
-        .apply(read("ONE", fresh, Input::DisplayPort));
+    harness.app.source.apply(read("ONE", fresh, DISPLAYPORT));
     harness.frame();
-    assert_eq!(current_links(&harness), ["DisplayPort"]);
+    assert_eq!(current_links(&harness), ["DisplayPort 1"]);
 
-    harness
-        .app
-        .source
-        .apply(read("TWO", fresh - 1, Input::UsbC));
+    harness.app.source.apply(read("TWO", fresh - 1, USB_C));
     harness.frame();
-    assert_eq!(current_links(&harness), ["DisplayPort"]);
+    assert_eq!(current_links(&harness), ["DisplayPort 1"]);
 }
 
 #[test]
 fn unknown_and_failed_reads_keep_inputs_enabled_and_unusable_monitors_only_explain() {
     let mut unsupported = summary("THREE");
-    unsupported.supported = false;
+    unsupported.inputs.clear();
     let mut no_ddc = summary("FOUR");
     no_ddc.ddc_error = Some("synthetic DDC failure".to_owned());
     let mut harness = popup(FakeSource::connected(vec![
@@ -148,7 +142,7 @@ fn unknown_and_failed_reads_keep_inputs_enabled_and_unusable_monitors_only_expla
         generation,
         operation: 2,
         monitor_id: monitor_id("ONE"),
-        result: Ok(None),
+        result: Ok(Input::standard(0x99)),
     });
     harness.app.source.apply(WorkerEvent::InputRead {
         generation,
@@ -174,7 +168,7 @@ fn an_input_click_keeps_the_popup_open_clears_the_marker_and_sets_by_stable_id()
     harness
         .app
         .source
-        .apply(read("ONE", generation, Input::DisplayPort));
+        .apply(read("ONE", generation, DISPLAYPORT));
     harness.frame();
 
     let output = harness.click(Role::Link, "USB-C");
@@ -183,7 +177,7 @@ fn an_input_click_keeps_the_popup_open_clears_the_marker_and_sets_by_stable_id()
     assert_eq!(current_links(&harness), Vec::<String>::new());
     assert_eq!(
         harness.app.source.sets(),
-        [(monitor_id("ONE"), Input::UsbC)]
+        [(monitor_id("ONE"), USB_C.name())]
     );
 }
 
@@ -895,13 +889,13 @@ impl FakeSource {
             .collect()
     }
 
-    fn sets(&self) -> Vec<(MonitorId, Input)> {
+    fn sets(&self) -> Vec<(MonitorId, InputName)> {
         self.commands
             .iter()
             .filter_map(|command| match command {
                 WorkerCommand::SetInput {
                     monitor_id, input, ..
-                } => Some((monitor_id.clone(), *input)),
+                } => Some((monitor_id.clone(), input.clone())),
                 _ => None,
             })
             .collect()
@@ -923,7 +917,7 @@ impl PopupSource for FakeSource {
         Ok(())
     }
 
-    fn set_input(&mut self, monitor_id: MonitorId, input: Input) -> Result<(), String> {
+    fn set_input(&mut self, monitor_id: MonitorId, input: InputName) -> Result<(), String> {
         let command = self.state.request_set(monitor_id, input);
         self.commands.push(command);
         Ok(())
@@ -936,7 +930,7 @@ fn read(serial: &str, generation: u64, input: Input) -> WorkerEvent {
         generation,
         operation: 2,
         monitor_id: monitor_id(serial),
-        result: Ok(Some(input)),
+        result: Ok(input),
     }
 }
 
@@ -949,8 +943,8 @@ fn summary(serial: &str) -> MonitorSummary {
         source_name: "SYNTHETIC".to_owned(),
         target_name: None,
         alias: None,
-        verified_inputs: vec![Input::DisplayPort, Input::UsbC, Input::Hdmi1],
-        supported: true,
+        inputs: vec![DISPLAYPORT, USB_C, HDMI_1],
+        input_error: None,
         ddc_error: None,
     }
 }
@@ -969,3 +963,7 @@ fn identity(serial: &str) -> MonitorIdentity {
         os_instance_id: None,
     }
 }
+
+const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");
+const DISPLAYPORT: Input = Input::standard(0x0f);
+const HDMI_1: Input = Input::standard(0x11);

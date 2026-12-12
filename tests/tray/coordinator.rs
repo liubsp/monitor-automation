@@ -2,7 +2,7 @@ use monitor_automation::{
     app::MonitorSummary,
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
-    profile::Input,
+    input::Input,
     shortcut::Shortcut,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
@@ -22,7 +22,7 @@ use std::{
 
 #[test]
 fn startup_returns_valid_settings_and_bindings_or_a_retained_parse_error_without_writes() {
-    let saved = configured("desk", &[(Input::UsbC, "Ctrl+Alt+1")]);
+    let saved = configured("desk", &[(USB_C, "Ctrl+Alt+1")]);
     let valid = Harness::new(Ok(saved.clone()));
     let coordinator = valid.coordinator();
     let settings = coordinator.settings();
@@ -36,15 +36,11 @@ fn startup_returns_valid_settings_and_bindings_or_a_retained_parse_error_without
     assert!(!settings.should_open_settings());
     assert_eq!(
         settings.registrations(),
-        &[registration(
-            Input::UsbC,
-            "Ctrl+Alt+1",
-            RegistrationState::Active
-        )]
+        &[registration(USB_C, "Ctrl+Alt+1", RegistrationState::Active)]
     );
     assert_eq!(
         valid.hotkeys.borrow().active,
-        BTreeSet::from([binding(Input::UsbC, "Ctrl+Alt+1")])
+        BTreeSet::from([binding(USB_C, "Ctrl+Alt+1")])
     );
 
     let malformed = Harness::new(Err("synthetic parse error".to_owned()));
@@ -68,7 +64,7 @@ fn startup_returns_valid_settings_and_bindings_or_a_retained_parse_error_without
 
 #[test]
 fn save_rejects_an_alias_matching_a_connected_stable_id_in_any_case_without_side_effects() {
-    let original = configured("desk", &[(Input::UsbC, "Ctrl+Alt+1")]);
+    let original = configured("desk", &[(USB_C, "Ctrl+Alt+1")]);
     let harness = Harness::new(Ok(original.clone()));
     let mut coordinator = harness.coordinator();
     harness.connect(&mut coordinator, &["ONE", "TWO"]);
@@ -101,7 +97,7 @@ fn save_rejects_an_alias_matching_a_connected_stable_id_in_any_case_without_side
     assert_eq!(harness.commands.borrow().as_slice(), commands_before);
     assert_eq!(
         harness.hotkeys.borrow().active,
-        BTreeSet::from([binding(Input::UsbC, "Ctrl+Alt+1")])
+        BTreeSet::from([binding(USB_C, "Ctrl+Alt+1")])
     );
 }
 
@@ -116,10 +112,7 @@ fn save_persists_then_reloads_the_worker_then_replaces_registrations_and_conflic
         .borrow_mut()
         .conflicts
         .insert(shortcut("Ctrl+Alt+2"));
-    let candidate = configured(
-        "desk",
-        &[(Input::UsbC, "Ctrl+Alt+1"), (Input::Hdmi1, "Ctrl+Alt+2")],
-    );
+    let candidate = configured("desk", &[(USB_C, "Ctrl+Alt+1"), (HDMI_1, "Ctrl+Alt+2")]);
 
     let update = coordinator
         .save(candidate.clone())
@@ -131,17 +124,17 @@ fn save_persists_then_reloads_the_worker_then_replaces_registrations_and_conflic
             Event::Save(candidate.clone()),
             Event::Reload(candidate.clone()),
             Event::ClearHotkeys,
-            Event::Register(binding(Input::UsbC, "Ctrl+Alt+1")),
-            Event::Register(binding(Input::Hdmi1, "Ctrl+Alt+2")),
+            Event::Register(binding(HDMI_1, "Ctrl+Alt+2")),
+            Event::Register(binding(USB_C, "Ctrl+Alt+1")),
         ]
     );
     let expected = vec![
-        registration(Input::UsbC, "Ctrl+Alt+1", RegistrationState::Active),
         registration(
-            Input::Hdmi1,
+            HDMI_1,
             "Ctrl+Alt+2",
             RegistrationState::Failed("synthetic registration conflict".to_owned()),
         ),
+        registration(USB_C, "Ctrl+Alt+1", RegistrationState::Active),
     ];
     assert_eq!(update.registrations, expected);
     assert_eq!(coordinator.settings().registrations(), expected);
@@ -166,7 +159,7 @@ fn opening_keeps_cached_structure_with_cleared_markers_and_schedules_one_generat
             generation: 1,
             operation: 1,
             monitor_id: monitor_id("ONE"),
-            result: Ok(Some(Input::DisplayPort)),
+            result: Ok(DISPLAYPORT),
         },
     ]);
     assert!(coordinator.drain_worker_events());
@@ -196,13 +189,13 @@ fn worker_events_change_state_only_for_the_matching_generation_and_operation() {
             generation: 1,
             operation: 1,
             monitor_id: monitor_id("ONE"),
-            result: Ok(Some(Input::UsbC)),
+            result: Ok(USB_C),
         },
         WorkerEvent::InputRead {
             generation: 2,
             operation: 1,
             monitor_id: monitor_id("ONE"),
-            result: Ok(Some(Input::UsbC)),
+            result: Ok(USB_C),
         },
     ]);
     assert!(!coordinator.drain_worker_events());
@@ -214,12 +207,12 @@ fn worker_events_change_state_only_for_the_matching_generation_and_operation() {
             generation: 2,
             operation: 2,
             monitor_id: monitor_id("ONE"),
-            result: Ok(Some(Input::DisplayPort)),
+            result: Ok(DISPLAYPORT),
         });
     assert!(coordinator.drain_worker_events());
     assert_eq!(
         coordinator.popup().monitors()[0].current_input,
-        Some(Input::DisplayPort)
+        Some(DISPLAYPORT)
     );
 }
 
@@ -231,7 +224,7 @@ fn set_input_targets_a_stable_id_and_applies_the_matching_read_back() {
     coordinator.open_popup().unwrap();
 
     coordinator
-        .set_input(monitor_id("ONE"), Input::UsbC)
+        .set_input(monitor_id("ONE"), USB_C.name())
         .expect("set input");
     assert_eq!(coordinator.popup().monitors()[0].current_input, None);
     let (generation, operation) = match harness.commands.borrow().last().unwrap() {
@@ -239,8 +232,8 @@ fn set_input_targets_a_stable_id_and_applies_the_matching_read_back() {
             generation,
             operation,
             monitor_id: target,
-            input: Input::UsbC,
-        } if target == &monitor_id("ONE") => (*generation, *operation),
+            input,
+        } if target == &monitor_id("ONE") && *input == USB_C.name() => (*generation, *operation),
         command => panic!("unexpected command: {command:?}"),
     };
 
@@ -251,13 +244,10 @@ fn set_input_targets_a_stable_id_and_applies_the_matching_read_back() {
             generation,
             operation,
             monitor_id: monitor_id("ONE"),
-            result: Ok(Some(Input::UsbC)),
+            result: Ok(USB_C),
         });
     assert!(coordinator.drain_worker_events());
-    assert_eq!(
-        coordinator.popup().monitors()[0].current_input,
-        Some(Input::UsbC)
-    );
+    assert_eq!(coordinator.popup().monitors()[0].current_input, Some(USB_C));
 }
 
 #[test]
@@ -449,7 +439,7 @@ fn configured(alias: &str, shortcuts: &[(Input, &str)]) -> Config {
                 alias: Some(alias.to_owned()),
                 shortcuts: shortcuts
                     .iter()
-                    .map(|(input, value)| (*input, shortcut(value)))
+                    .map(|(input, value)| (input.name(), shortcut(value)))
                     .collect(),
             },
         )]),
@@ -466,7 +456,7 @@ fn registration(input: Input, value: &str, state: RegistrationState) -> Shortcut
 fn binding(input: Input, value: &str) -> ShortcutBinding {
     ShortcutBinding {
         monitor_id: monitor_id("ONE"),
-        input,
+        input: input.name(),
         shortcut: shortcut(value),
     }
 }
@@ -484,8 +474,8 @@ fn summary(serial: &str) -> MonitorSummary {
         source_name: "SYNTHETIC".to_owned(),
         target_name: Some("Synthetic target".to_owned()),
         alias: None,
-        verified_inputs: vec![Input::UsbC, Input::DisplayPort, Input::Hdmi1],
-        supported: true,
+        inputs: vec![USB_C, DISPLAYPORT, HDMI_1],
+        input_error: None,
         ddc_error: None,
     }
 }
@@ -504,3 +494,7 @@ fn identity(serial: &str) -> MonitorIdentity {
         os_instance_id: None,
     }
 }
+
+const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");
+const DISPLAYPORT: Input = Input::standard(0x0f);
+const HDMI_1: Input = Input::standard(0x11);

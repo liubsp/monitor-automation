@@ -1,9 +1,10 @@
 use crate::{
-    app::{MonitorService, MonitorSummary},
+    app::{CapabilityCache, MonitorService, MonitorSummary},
     config::Config,
     identity::MonitorId,
+    input::{Input, InputName},
     monitor::DetectedMonitor,
-    profile::{Input, ProfileRegistry},
+    profile::ProfileRegistry,
 };
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -24,7 +25,7 @@ pub enum WorkerCommand {
         generation: u64,
         operation: u64,
         monitor_id: MonitorId,
-        input: Input,
+        input: InputName,
     },
     Stop,
 }
@@ -39,13 +40,13 @@ pub enum WorkerEvent {
         generation: u64,
         operation: u64,
         monitor_id: MonitorId,
-        result: Result<Option<Input>, String>,
+        result: Result<Input, String>,
     },
     SetReadBack {
         generation: u64,
         operation: u64,
         monitor_id: MonitorId,
-        result: Result<Option<Input>, String>,
+        result: Result<Input, String>,
     },
     EnumerationError {
         generation: u64,
@@ -161,6 +162,9 @@ fn run_worker<E, EnumerateError, Wake>(
     Wake: Fn(),
 {
     let mut pending = VecDeque::new();
+    // Capabilities are slow to read, so each monitor's are read once per
+    // process; a failed read is not cached and is tried again.
+    let mut capabilities = CapabilityCache::default();
     while let Some(command) = next_command(&commands, &mut pending) {
         match command {
             WorkerCommand::ReloadConfig(replacement) => config = replacement,
@@ -175,6 +179,7 @@ fn run_worker<E, EnumerateError, Wake>(
                     &operations,
                     &config,
                     &profiles,
+                    &mut capabilities,
                     enumerate,
                     &commands,
                     &mut pending,
@@ -194,10 +199,11 @@ fn run_worker<E, EnumerateError, Wake>(
                     .map_err(|error| error.to_string())
                     .and_then(|monitors| {
                         let mut service =
-                            MonitorService::new(monitors, config.clone(), profiles.clone());
-                        service
-                            .set_input(monitor_id.as_str(), input)
-                            .map_err(|error| error.to_string())?;
+                            MonitorService::new(monitors, config.clone(), profiles.clone())
+                                .with_capability_cache(capabilities.clone());
+                        let set = service.set_input(monitor_id.as_str(), &input);
+                        capabilities = service.capability_cache().clone();
+                        set.map_err(|error| error.to_string())?;
                         service
                             .get_input(monitor_id.as_str())
                             .map(|reading| reading.input)
@@ -227,6 +233,7 @@ fn refresh<E, EnumerateError, Wake>(
     operations: &BTreeMap<MonitorId, u64>,
     config: &Config,
     profiles: &ProfileRegistry,
+    capabilities: &mut CapabilityCache,
     enumerate: &mut E,
     commands: &Receiver<WorkerCommand>,
     pending: &mut VecDeque<WorkerCommand>,
@@ -251,8 +258,10 @@ where
             );
         }
     };
-    let mut service = MonitorService::new(monitors, config.clone(), profiles.clone());
+    let mut service = MonitorService::new(monitors, config.clone(), profiles.clone())
+        .with_capability_cache(capabilities.clone());
     let summaries = service.list();
+    *capabilities = service.capability_cache().clone();
     if !send_event(
         events,
         wake,
@@ -266,9 +275,7 @@ where
 
     let readable = summaries
         .into_iter()
-        .filter(|summary| {
-            summary.supported && summary.ddc_error.is_none() && !summary.verified_inputs.is_empty()
-        })
+        .filter(|summary| summary.ddc_error.is_none() && !summary.inputs.is_empty())
         .collect::<Vec<_>>();
 
     for (index, summary) in readable.into_iter().enumerate() {

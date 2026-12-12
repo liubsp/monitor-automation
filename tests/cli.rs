@@ -4,10 +4,9 @@ use monitor_automation::{
     config::ConfigStore,
     identity::{MonitorId, MonitorIdentity},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
-    profile::{Input, MonitorProfile, ProfileRegistry},
+    profile::ProfileRegistry,
 };
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
     sync::{Arc, Mutex},
 };
@@ -24,17 +23,17 @@ struct FakeHandle {
 
 impl DdcHandle for FakeHandle {
     fn description(&self) -> &str {
-        "XG32UCWMG"
+        "PANEL"
     }
 
     fn capabilities(&mut self) -> Result<String, DdcError> {
-        Ok("(prot(monitor) vcp(60(0f 11 12 1b)))".to_owned())
+        Ok("(prot(monitor)vcp(10 60(0f 11 1b)))".to_owned())
     }
 
     fn get_vcp_feature(&mut self, code: u8) -> Result<DdcValue, DdcError> {
         assert_eq!(code, 0x60);
         Ok(DdcValue {
-            current: 0x0f,
+            current: 0x010f,
             maximum: 0x1b,
         })
     }
@@ -47,9 +46,9 @@ impl DdcHandle for FakeHandle {
 
 fn fake_monitor() -> (DetectedMonitor, Arc<Mutex<FakeState>>) {
     let identity = MonitorIdentity {
-        manufacturer_id: "AUS".to_owned(),
-        product_code: 0xAA06,
-        model_name: Some("XG32UCWMG".to_owned()),
+        manufacturer_id: "SYN".to_owned(),
+        product_code: 0x0001,
+        model_name: Some("PANEL".to_owned()),
         serial_number: Some("SYNTHETIC".to_owned()),
         numeric_serial: None,
         os_instance_id: None,
@@ -154,9 +153,49 @@ fn list_prints_a_row_for_each_detected_monitor() {
 
     assert_eq!(result.code, 0);
     assert!(result.stderr.is_empty());
-    assert!(result.stdout.contains("AUS-XG32UCWMG-SYNTHETIC"));
-    assert!(result.stdout.contains("supported=yes"));
+    assert!(result.stdout.contains("SYN-PANEL-SYNTHETIC"));
+    assert!(
+        result
+            .stdout
+            .contains("\tinputs=displayport-1,hdmi-1,input-0x1b\tsupported=yes\t"),
+        "{}",
+        result.stdout
+    );
     assert!(result.stdout.contains("connection=DisplayPort"));
+}
+
+#[test]
+fn get_and_probe_name_a_generic_monitor_inputs_by_their_config_names_from_the_low_byte() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let mut monitors = vec![fake_monitor().0, fake_monitor().0];
+    let id = monitors[0].id.to_string();
+    let mut enumerate = || Ok::<_, String>(vec![monitors.pop().expect("one per command")]);
+
+    let get = invoke(
+        ["monitor-automation", "get", id.as_str()],
+        &store,
+        &mut enumerate,
+    );
+    let probe = invoke(
+        ["monitor-automation", "probe", id.as_str()],
+        &store,
+        &mut enumerate,
+    );
+
+    assert_eq!(get.code, 0, "{}", get.stderr);
+    assert_eq!(
+        get.stdout,
+        format!("{id}\tinput=displayport-1\traw=0x010f\n")
+    );
+    assert_eq!(probe.code, 0, "{}", probe.stderr);
+    assert!(
+        probe
+            .stdout
+            .contains("\tinputs=displayport-1,hdmi-1,input-0x1b\t"),
+        "{}",
+        probe.stdout
+    );
 }
 
 #[test]
@@ -196,20 +235,45 @@ fn set_uses_the_explicit_monitor_id() {
     let mut monitor = Some(monitor);
     let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
 
-    let result = invoke_with_profiles(
-        ["monitor-automation", "set", id.as_str(), "displayport"],
+    let result = invoke(
+        ["monitor-automation", "set", id.as_str(), "input-0x1b"],
         &store,
         &mut enumerate,
-        verified_registry(),
     );
 
-    assert_eq!(result.code, 0);
-    assert_eq!(state.lock().expect("state").writes, vec![(0x60, 0x0f)]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert_eq!(state.lock().expect("state").writes, vec![(0x60, 0x1b)]);
+    assert_eq!(result.stdout, format!("{id}\tinput=input-0x1b\n"));
     assert!(result.stderr.is_empty());
 }
 
 #[test]
-fn invalid_input_is_a_usage_error_without_enumeration() {
+fn an_input_the_monitor_does_not_report_is_a_usage_error_naming_its_inputs() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let (monitor, state) = fake_monitor();
+    let id = monitor.id.to_string();
+    let mut monitor = Some(monitor);
+    let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+
+    let result = invoke(
+        ["monitor-automation", "set", id.as_str(), "hdmi-2"],
+        &store,
+        &mut enumerate,
+    );
+
+    assert_eq!(result.code, 2);
+    assert!(result.stderr.contains("'hdmi-2'"), "{}", result.stderr);
+    assert!(
+        result.stderr.contains("displayport-1, hdmi-1, input-0x1b"),
+        "{}",
+        result.stderr
+    );
+    assert!(state.lock().expect("state").writes.is_empty());
+}
+
+#[test]
+fn malformed_input_name_is_a_usage_error_without_enumeration() {
     let temp = TempDir::new().expect("temp");
     let store = config_store(&temp);
     let mut never_enumerate = || -> Result<Vec<DetectedMonitor>, String> {
@@ -217,19 +281,14 @@ fn invalid_input_is_a_usage_error_without_enumeration() {
     };
 
     let result = invoke(
-        [
-            "monitor-automation",
-            "set",
-            "AUS-XG32UCWMG-SYNTHETIC",
-            "vga",
-        ],
+        ["monitor-automation", "set", "SYN-PANEL-SYNTHETIC", "HDMI 1"],
         &store,
         &mut never_enumerate,
     );
 
     assert_eq!(result.code, 2);
     assert!(result.stdout.is_empty());
-    assert!(result.stderr.contains("unknown input 'vga'"));
+    assert!(result.stderr.contains("invalid input name 'HDMI 1'"));
 }
 
 #[test]
@@ -305,42 +364,19 @@ where
     F: FnMut() -> Result<Vec<DetectedMonitor>, E>,
     E: std::fmt::Display,
 {
-    invoke_with_profiles(args, store, enumerate, ProfileRegistry::default())
-}
-
-fn invoke_with_profiles<I, S, F, E>(
-    args: I,
-    store: &ConfigStore,
-    enumerate: &mut F,
-    profiles: ProfileRegistry,
-) -> Invocation
-where
-    I: IntoIterator<Item = S>,
-    S: Into<OsString> + Clone,
-    F: FnMut() -> Result<Vec<DetectedMonitor>, E>,
-    E: std::fmt::Display,
-{
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let code = run(args, store, enumerate, profiles, &mut stdout, &mut stderr);
+    let code = run(
+        args,
+        store,
+        enumerate,
+        ProfileRegistry::default(),
+        &mut stdout,
+        &mut stderr,
+    );
     Invocation {
         code,
         stdout: String::from_utf8(stdout).expect("stdout UTF-8"),
         stderr: String::from_utf8(stderr).expect("stderr UTF-8"),
     }
-}
-
-fn verified_registry() -> ProfileRegistry {
-    ProfileRegistry::new(vec![MonitorProfile::new(
-        "Test ASUS",
-        "AUS",
-        0xAA06,
-        "XG32UCWMG",
-        BTreeMap::from([
-            (Input::DisplayPort, 0x0f),
-            (Input::UsbC, 0x1b),
-            (Input::Hdmi1, 0x11),
-            (Input::Hdmi2, 0x12),
-        ]),
-    )])
 }

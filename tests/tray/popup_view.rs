@@ -1,7 +1,7 @@
 use monitor_automation::{
     app::MonitorSummary,
     identity::{MonitorId, MonitorIdentity},
-    profile::Input,
+    input::Input,
     tray::{
         popup_view::{InputRow, MessageKind, PopupContent, SectionBody, popup_content},
         settings::{RegistrationState, ShortcutBinding, ShortcutRegistration},
@@ -57,18 +57,14 @@ fn only_a_matching_fresh_read_marks_one_input_current() {
     let mut state = connected(vec![summary("ONE"), summary("TWO")]);
     assert_eq!(current_inputs(&state), [None, None]);
 
-    state.apply(read(
-        "ONE",
-        state.generation(),
-        Ok(Some(Input::DisplayPort)),
-    ));
-    assert_eq!(current_inputs(&state), [Some(Input::DisplayPort), None]);
+    state.apply(read("ONE", state.generation(), Ok(DISPLAYPORT)));
+    assert_eq!(current_inputs(&state), [Some(DISPLAYPORT), None]);
 
-    state.apply(read("TWO", state.generation() - 1, Ok(Some(Input::UsbC))));
-    state.apply(read("TWO", state.generation(), Ok(Some(Input::Hdmi2))));
+    state.apply(read("TWO", state.generation() - 1, Ok(VENDOR)));
+    state.apply(read("TWO", state.generation(), Ok(Input::standard(0x12))));
     assert_eq!(
         current_inputs(&state),
-        [Some(Input::DisplayPort), None],
+        [Some(DISPLAYPORT), None],
         "stale results and inputs that are not verified mark nothing"
     );
 }
@@ -76,7 +72,7 @@ fn only_a_matching_fresh_read_marks_one_input_current() {
 #[test]
 fn unknown_and_failed_reads_keep_every_verified_input_and_show_the_failure() {
     let mut state = connected(vec![summary("ONE"), summary("TWO")]);
-    state.apply(read("ONE", state.generation(), Ok(None)));
+    state.apply(read("ONE", state.generation(), Ok(Input::standard(0x99))));
     state.apply(read(
         "TWO",
         state.generation(),
@@ -89,7 +85,7 @@ fn unknown_and_failed_reads_keep_every_verified_input_and_show_the_failure() {
                 .iter()
                 .map(|row| row.input)
                 .collect::<Vec<_>>(),
-            [Input::UsbC, Input::DisplayPort, Input::Hdmi1]
+            [VENDOR, DISPLAYPORT, HDMI]
         );
     }
     assert_eq!(sections(&state)[0].error, None);
@@ -98,36 +94,47 @@ fn unknown_and_failed_reads_keep_every_verified_input_and_show_the_failure() {
 }
 
 #[test]
-fn unsupported_ddc_unavailable_and_unverified_monitors_each_explain_and_offer_no_inputs() {
-    let mut unsupported = summary("ONE");
-    unsupported.supported = false;
-    unsupported.verified_inputs.clear();
+fn monitors_without_ddc_or_input_switching_each_show_one_message_and_no_inputs() {
+    let mut no_switching = summary("ONE");
+    no_switching.inputs.clear();
     let mut no_ddc = summary("TWO");
+    no_ddc.inputs.clear();
     no_ddc.ddc_error = Some("synthetic DDC failure".to_owned());
-    let mut unverified = summary("THREE");
-    unverified.verified_inputs.clear();
-    let state = connected(vec![unsupported, no_ddc, unverified]);
+    let mut unreadable = summary("THREE");
+    unreadable.inputs.clear();
+    unreadable.input_error = Some("synthetic capabilities failure".to_owned());
+    let state = connected(vec![no_switching, no_ddc, unreadable, summary("FOUR")]);
 
-    let notices = sections(&state)
-        .into_iter()
-        .map(|section| match section.body {
-            SectionBody::Notice(text) => text,
+    let sections = sections(&state);
+    let notices = sections[..3]
+        .iter()
+        .map(|section| match &section.body {
+            SectionBody::Notice(text) => text.clone(),
             SectionBody::Inputs(rows) => panic!("expected a notice, got {rows:?}"),
         })
         .collect::<Vec<_>>();
-    assert!(notices.iter().all(|text| !text.is_empty()));
-    assert_ne!(notices[0], notices[1]);
-    assert_ne!(notices[1], notices[2]);
-    assert_ne!(notices[0], notices[2]);
+    assert_eq!(notices[0], "This monitor doesn't report input switching.");
+    assert!(notices[1].contains("DDC/CI"), "{}", notices[1]);
+    assert!(
+        notices[2].contains("synthetic capabilities failure"),
+        "{}",
+        notices[2]
+    );
+    assert!(sections[..3].iter().all(|section| section.error.is_none()));
+    assert_eq!(
+        rows(&sections[3].body).len(),
+        3,
+        "other monitors keep their inputs"
+    );
 }
 
 #[test]
 fn only_active_shortcuts_appear_as_input_hints() {
     let state = connected(vec![summary("ONE")]);
     let shortcuts = [
-        registration(Input::UsbC, "Ctrl+Alt+1", RegistrationState::Active),
+        registration(VENDOR, "Ctrl+Alt+1", RegistrationState::Active),
         registration(
-            Input::Hdmi1,
+            HDMI,
             "Ctrl+Alt+3",
             RegistrationState::Failed("synthetic conflict".to_owned()),
         ),
@@ -142,6 +149,10 @@ fn only_active_shortcuts_appear_as_input_hints() {
         .collect::<Vec<_>>();
     assert_eq!(hints, [Some("Ctrl+Alt+1".to_owned()), None, None]);
 }
+
+const VENDOR: Input = Input::named(0x1a, "usb-c", "USB-C");
+const DISPLAYPORT: Input = Input::standard(0x0f);
+const HDMI: Input = Input::standard(0x11);
 
 fn message(state: &PopupState) -> (MessageKind, String) {
     match popup_content(state, &[]) {
@@ -189,7 +200,7 @@ fn connected(monitors: Vec<MonitorSummary>) -> PopupState {
     state
 }
 
-fn read(serial: &str, generation: u64, result: Result<Option<Input>, String>) -> WorkerEvent {
+fn read(serial: &str, generation: u64, result: Result<Input, String>) -> WorkerEvent {
     WorkerEvent::InputRead {
         generation,
         operation: 1,
@@ -202,7 +213,7 @@ fn registration(input: Input, shortcut: &str, state: RegistrationState) -> Short
     ShortcutRegistration {
         binding: ShortcutBinding {
             monitor_id: monitor_id("ONE"),
-            input,
+            input: input.name(),
             shortcut: shortcut.parse().expect("synthetic shortcut"),
         },
         state,
@@ -218,8 +229,8 @@ fn summary(serial: &str) -> MonitorSummary {
         source_name: "SYNTHETIC".to_owned(),
         target_name: None,
         alias: None,
-        verified_inputs: vec![Input::UsbC, Input::DisplayPort, Input::Hdmi1],
-        supported: true,
+        inputs: vec![VENDOR, DISPLAYPORT, HDMI],
+        input_error: None,
         ddc_error: None,
     }
 }

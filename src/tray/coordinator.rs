@@ -3,7 +3,7 @@
 use crate::{
     config::Config,
     identity::MonitorId,
-    profile::Input,
+    input::InputName,
     tray::{
         settings::{
             HotkeyRegistrar, SettingsController, SettingsSaveError, SettingsStorage,
@@ -106,7 +106,7 @@ where
         changed
     }
 
-    pub fn set_input(&mut self, monitor_id: MonitorId, input: Input) -> Result<(), String> {
+    pub fn set_input(&mut self, monitor_id: MonitorId, input: InputName) -> Result<(), String> {
         let command = self.popup.request_set(monitor_id, input);
         self.worker.send(command)
     }

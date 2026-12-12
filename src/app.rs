@@ -1,17 +1,29 @@
 use crate::{
+    capabilities::{self, InputValues},
     config::Config,
     identity::{MonitorId, MonitorIdentity},
+    input::{Input, InputName},
     monitor::{DdcError, DdcValue, DetectedMonitor},
-    profile::{Input, ProfileRegistry},
+    profile::ProfileRegistry,
 };
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 const INPUT_SOURCE_VCP_CODE: u8 = 0x60;
+
+/// The input values each monitor's capabilities report, by stable ID. `None`
+/// records a monitor that doesn't report input switching. Failed reads are
+/// not kept, so they are tried again.
+#[derive(Clone, Debug, Default)]
+pub struct CapabilityCache {
+    input_values: BTreeMap<MonitorId, Option<Vec<u8>>>,
+}
 
 pub struct MonitorService {
     monitors: Vec<DetectedMonitor>,
     config: Config,
     profiles: ProfileRegistry,
+    capabilities: CapabilityCache,
 }
 
 impl MonitorService {
@@ -21,15 +33,33 @@ impl MonitorService {
             monitors,
             config,
             profiles,
+            capabilities: CapabilityCache::default(),
         }
     }
 
+    /// Reuses capabilities an earlier service read, since reading them is slow.
     #[must_use]
-    pub fn list(&self) -> Vec<MonitorSummary> {
-        self.monitors
-            .iter()
-            .map(|monitor| {
-                let profile = self.profiles.profile_for(&monitor.identity);
+    pub fn with_capability_cache(mut self, cache: CapabilityCache) -> Self {
+        self.capabilities = cache;
+        self
+    }
+
+    /// The capabilities read so far, to hand to a later service.
+    #[must_use]
+    pub fn capability_cache(&self) -> &CapabilityCache {
+        &self.capabilities
+    }
+
+    /// Summarizes every monitor, reading the capabilities of those not read before.
+    pub fn list(&mut self) -> Vec<MonitorSummary> {
+        (0..self.monitors.len())
+            .map(|index| {
+                let (inputs, input_error) = match self.inputs(index) {
+                    Ok(inputs) => (inputs, None),
+                    Err(InputsError::DdcUnavailable(_)) => (Vec::new(), None),
+                    Err(InputsError::Capabilities(error)) => (Vec::new(), Some(error.to_string())),
+                };
+                let monitor = &self.monitors[index];
                 MonitorSummary {
                     id: monitor.id.clone(),
                     identity: monitor.identity.clone(),
@@ -37,10 +67,8 @@ impl MonitorService {
                     source_name: monitor.connection.source_name.clone(),
                     target_name: monitor.connection.target_name.clone(),
                     alias: self.config.alias_for(&monitor.id).map(ToOwned::to_owned),
-                    verified_inputs: profile
-                        .map(|profile| profile.inputs().collect())
-                        .unwrap_or_default(),
-                    supported: profile.is_some(),
+                    inputs,
+                    input_error,
                     ddc_error: monitor.ddc.error().map(ToString::to_string),
                 }
             })
@@ -64,34 +92,43 @@ impl MonitorService {
                 source,
             })?
             .current;
-        let input = self
-            .profiles
-            .profile_for(&self.monitors[index].identity)
-            .and_then(|profile| profile.input_for(raw_value));
 
         Ok(InputReading {
+            input: self.input(index, input_value(raw_value)),
             monitor_id,
-            input,
             raw_value,
         })
     }
 
-    pub fn set_input(&mut self, selector: &str, input: Input) -> Result<(), AppError> {
+    /// Switches to the input called `name`, which must be one the monitor offers.
+    pub fn set_input(&mut self, selector: &str, name: &InputName) -> Result<(), AppError> {
         let index = self.resolve_index(selector)?;
-        let monitor = &self.monitors[index];
-        let monitor_id = monitor.id.clone();
-        let profile = self
-            .profiles
-            .profile_for(&monitor.identity)
-            .ok_or_else(|| AppError::UnsupportedMonitor {
+        let monitor_id = self.monitors[index].id.clone();
+        let inputs = self.inputs(index).map_err(|error| match error {
+            InputsError::DdcUnavailable(source) => AppError::DdcUnavailable {
                 monitor_id: monitor_id.clone(),
-            })?;
-        let value = profile
-            .value_for(input)
-            .ok_or_else(|| AppError::UnverifiedInput {
+                source,
+            },
+            InputsError::Capabilities(source) => AppError::Ddc {
                 monitor_id: monitor_id.clone(),
-                input,
-            })?;
+                operation: "read capabilities",
+                source,
+            },
+        })?;
+        if inputs.is_empty() {
+            return Err(AppError::NoInputSwitching { monitor_id });
+        }
+        let Some(input) = inputs.iter().find(|input| input.name() == *name) else {
+            return Err(AppError::UnknownInput {
+                monitor_id,
+                input: name.clone(),
+                available: inputs
+                    .iter()
+                    .map(|input| input.name().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            });
+        };
 
         self.monitors[index]
             .ddc
@@ -100,7 +137,7 @@ impl MonitorService {
                 monitor_id: monitor_id.clone(),
                 source: source.clone(),
             })?
-            .set_vcp_feature(INPUT_SOURCE_VCP_CODE, value)
+            .set_vcp_feature(INPUT_SOURCE_VCP_CODE, u16::from(input.value()))
             .map_err(|source| AppError::Ddc {
                 monitor_id,
                 operation: "write VCP 0x60",
@@ -131,12 +168,73 @@ impl MonitorService {
                 operation: "read VCP 0x60",
                 source,
             })?;
+        let inputs = match capabilities::input_values(&capabilities) {
+            InputValues::Listed(values) => Some(
+                values
+                    .into_iter()
+                    .map(|value| self.input(index, value))
+                    .collect(),
+            ),
+            InputValues::NotReported | InputValues::Unreadable => None,
+        };
 
         Ok(ProbeResult {
             monitor_id,
             capabilities,
+            inputs,
             input_source,
         })
+    }
+
+    /// The inputs the monitor at `index` offers: its profile's list, or else
+    /// the list its capabilities report. Empty when it reports none.
+    fn inputs(&mut self, index: usize) -> Result<Vec<Input>, InputsError> {
+        let monitor = &mut self.monitors[index];
+        let profile_values = self
+            .profiles
+            .profile_for(&monitor.identity)
+            .and_then(|profile| profile.inputs())
+            .map(<[u8]>::to_vec);
+        let values = match profile_values {
+            Some(values) => values,
+            None => {
+                let cached = self.capabilities.input_values.get(&monitor.id).cloned();
+                let values = match cached {
+                    Some(values) => values,
+                    None => {
+                        let handle = monitor
+                            .ddc
+                            .handle_mut()
+                            .map_err(|error| InputsError::DdcUnavailable(error.clone()))?;
+                        let capabilities =
+                            handle.capabilities().map_err(InputsError::Capabilities)?;
+                        let values = match capabilities::input_values(&capabilities) {
+                            InputValues::Listed(values) => Some(values),
+                            InputValues::NotReported => None,
+                            // Not cached, so the next enumeration reads them again.
+                            InputValues::Unreadable => {
+                                return Err(InputsError::Capabilities(DdcError::new(
+                                    "the capabilities have no readable input list",
+                                )));
+                            }
+                        };
+                        self.capabilities
+                            .input_values
+                            .insert(monitor.id.clone(), values.clone());
+                        values
+                    }
+                };
+                values.unwrap_or_default()
+            }
+        };
+        Ok(values
+            .into_iter()
+            .map(|value| self.input(index, value))
+            .collect())
+    }
+
+    fn input(&self, index: usize, value: u8) -> Input {
+        self.profiles.input(&self.monitors[index].identity, value)
     }
 
     fn resolve_index(&self, selector: &str) -> Result<usize, AppError> {
@@ -169,6 +267,17 @@ impl MonitorService {
     }
 }
 
+/// The input source value in a VCP `0x60` reading. MCCS puts a non-continuous
+/// value in the low byte, and some monitors fill the high byte.
+fn input_value(raw_value: u16) -> u8 {
+    raw_value.to_le_bytes()[0]
+}
+
+enum InputsError {
+    DdcUnavailable(DdcError),
+    Capabilities(DdcError),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonitorSummary {
     pub id: MonitorId,
@@ -177,15 +286,18 @@ pub struct MonitorSummary {
     pub source_name: String,
     pub target_name: Option<String>,
     pub alias: Option<String>,
-    pub verified_inputs: Vec<Input>,
-    pub supported: bool,
+    /// The inputs the monitor can switch to, in its order. Empty when it has
+    /// no DDC/CI, doesn't report input switching, or its capabilities failed.
+    pub inputs: Vec<Input>,
+    /// Why the capabilities couldn't be read.
+    pub input_error: Option<String>,
     pub ddc_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputReading {
     pub monitor_id: MonitorId,
-    pub input: Option<Input>,
+    pub input: Input,
     pub raw_value: u16,
 }
 
@@ -193,6 +305,8 @@ pub struct InputReading {
 pub struct ProbeResult {
     pub monitor_id: MonitorId,
     pub capabilities: String,
+    /// The inputs the capabilities report, or `None` when they report none.
+    pub inputs: Option<Vec<Input>>,
     pub input_source: DdcValue,
 }
 
@@ -207,10 +321,14 @@ pub enum AppError {
         alias: String,
         monitor_id: MonitorId,
     },
-    #[error("monitor {monitor_id} has no supported input profile")]
-    UnsupportedMonitor { monitor_id: MonitorId },
-    #[error("input {input} has not been verified for monitor {monitor_id}")]
-    UnverifiedInput { monitor_id: MonitorId, input: Input },
+    #[error("monitor {monitor_id} doesn't report input switching")]
+    NoInputSwitching { monitor_id: MonitorId },
+    #[error("monitor {monitor_id} has no input '{input}'; its inputs are {available}")]
+    UnknownInput {
+        monitor_id: MonitorId,
+        input: InputName,
+        available: String,
+    },
     #[error("DDC/CI is unavailable for monitor {monitor_id}: {source}")]
     DdcUnavailable {
         monitor_id: MonitorId,

@@ -1,7 +1,7 @@
 use crate::{
     app::MonitorSummary,
     identity::MonitorId,
-    profile::Input,
+    input::{Input, InputName},
     tray::worker::{WorkerCommand, WorkerEvent},
 };
 use std::collections::BTreeMap;
@@ -59,7 +59,7 @@ impl PopupState {
         }
     }
 
-    pub fn request_set(&mut self, monitor_id: MonitorId, input: Input) -> WorkerCommand {
+    pub fn request_set(&mut self, monitor_id: MonitorId, input: InputName) -> WorkerCommand {
         let operation = self.operations.entry(monitor_id.clone()).or_insert(1);
         *operation = operation.wrapping_add(1);
 
@@ -132,7 +132,7 @@ impl PopupState {
         generation: u64,
         operation: u64,
         monitor_id: &MonitorId,
-        result: Result<Option<Input>, String>,
+        result: Result<Input, String>,
     ) -> bool {
         if generation != self.generation {
             return false;
@@ -147,7 +147,7 @@ impl PopupState {
 
         match result {
             Ok(input) => {
-                monitor.current_input = input;
+                monitor.current_input = Some(input);
                 monitor.error = None;
             }
             Err(error) => {
@@ -170,8 +170,6 @@ pub struct MonitorState {
 impl MonitorState {
     #[must_use]
     pub fn write_actions_enabled(&self) -> bool {
-        self.summary.supported
-            && self.summary.ddc_error.is_none()
-            && !self.summary.verified_inputs.is_empty()
+        self.summary.ddc_error.is_none() && !self.summary.inputs.is_empty()
     }
 }

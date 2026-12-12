@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     identity::MonitorId,
-    profile::Input,
+    input::InputName,
     tray::{
         geometry::{Point, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, RecentDeactivation, Trigger, popup_toggle_action},
@@ -27,7 +27,7 @@ pub trait PopupSource {
     fn shortcuts(&self) -> &[ShortcutRegistration];
     /// Starts a fresh generation of monitor results.
     fn open_popup(&mut self) -> Result<(), String>;
-    fn set_input(&mut self, monitor_id: MonitorId, input: Input) -> Result<(), String>;
+    fn set_input(&mut self, monitor_id: MonitorId, input: InputName) -> Result<(), String>;
 }
 
 /// The native operations on the popup window, which is identified by its
@@ -149,7 +149,7 @@ impl PopupWindow {
         let mut request = None;
         match output.action {
             Some(PopupAction::SelectInput { monitor, input }) => {
-                if let Err(error) = source.set_input(monitor, input) {
+                if let Err(error) = source.set_input(monitor, input.name()) {
                     request = Some(PopupRequest::Fatal(error));
                 }
             }

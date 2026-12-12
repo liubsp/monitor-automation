@@ -1,6 +1,6 @@
-use crate::{identity::MonitorId, profile::Input, shortcut::Shortcut};
+use crate::{identity::MonitorId, input::InputName, shortcut::Shortcut};
 use directories_next::ProjectDirs;
-use ron::ser::PrettyConfig;
+use ron::{extensions::Extensions, ser::PrettyConfig};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -32,7 +32,7 @@ impl Default for Config {
 #[serde(deny_unknown_fields)]
 pub struct MonitorConfig {
     pub alias: Option<String>,
-    pub shortcuts: BTreeMap<Input, Shortcut>,
+    pub shortcuts: BTreeMap<InputName, Shortcut>,
 }
 
 impl Config {
@@ -92,7 +92,7 @@ impl Config {
     pub fn set_shortcut(
         &mut self,
         monitor_id: MonitorId,
-        input: Input,
+        input: InputName,
         shortcut: Shortcut,
     ) -> Result<Option<Shortcut>, ConfigError> {
         let duplicate = self.monitors.iter().any(|(candidate_id, monitor)| {
@@ -171,6 +171,12 @@ impl<'de> Deserialize<'de> for Config {
     }
 }
 
+/// Only the version of a configuration file, whatever its other fields.
+#[derive(Deserialize)]
+struct VersionOnly {
+    version: Option<u32>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ConfigStore {
     path: PathBuf,
@@ -205,6 +211,18 @@ impl ConfigStore {
             }
         };
 
+        // Name the version first, so a file in an older format isn't reported
+        // as a field-by-field mismatch.
+        let peek = ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME);
+        if let Ok(VersionOnly { version }) = peek.from_str(&contents) {
+            match version {
+                None => return Err(ConfigError::MissingVersion(self.path.clone())),
+                Some(version) if version != CONFIG_VERSION => {
+                    return Err(ConfigError::UnsupportedVersion(version));
+                }
+                Some(_) => {}
+            }
+        }
         ron::from_str(&contents).map_err(|source| ConfigError::Parse {
             path: self.path.clone(),
             source: Box::new(source),
@@ -245,8 +263,14 @@ impl ConfigStore {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error("configuration version {0} is unsupported; expected version {CONFIG_VERSION}")]
+    #[error(
+        "configuration version {0} is unsupported; expected configuration version {CONFIG_VERSION}"
+    )]
     UnsupportedVersion(u32),
+    #[error(
+        "configuration file {0} has no version; expected configuration version {CONFIG_VERSION}"
+    )]
+    MissingVersion(PathBuf),
     #[error("alias must contain only lowercase ASCII letters, digits, '-' or '_': {0}")]
     InvalidAlias(String),
     #[error("alias matches a connected monitor ID: {0}")]

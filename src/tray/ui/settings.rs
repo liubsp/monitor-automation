@@ -2,7 +2,7 @@
 //! its alias and shortcuts, above an anchored Save and Cancel row.
 
 use super::{components, theme::Look};
-use crate::{profile::Input, shortcut::Shortcut};
+use crate::{input::Input, shortcut::Shortcut};
 use cpui::{IconName, Style, Ui};
 
 /// What Settings shows. The alias fields edit it in place.
@@ -241,8 +241,7 @@ fn shortcut_row(
     let input = row.input;
     nested_row(ui, look, |ui| {
         labelled(ui, look, |ui| {
-            ui.text(format_args!("{} shortcut", input.native_label()))
-                .w_fill();
+            ui.text(format_args!("{} shortcut", input.label())).w_fill();
             if let Some(error) = &row.error {
                 components::caption_with_icon(ui, look, IconName::Error, palette.danger, error);
             } else if row.capturing {

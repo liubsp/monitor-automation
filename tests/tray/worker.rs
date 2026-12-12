@@ -1,8 +1,9 @@
 use monitor_automation::{
     config::Config,
     identity::{MonitorId, MonitorIdentity},
+    input::{Input, InputName},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
-    profile::{Input, MonitorProfile, ProfileRegistry},
+    profile::ProfileRegistry,
     tray::settings::WorkerTarget,
     tray::worker::{Worker, WorkerCommand, WorkerEvent},
 };
@@ -68,8 +69,8 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
             generation: 7,
             operation: 3,
             monitor_id: ref reported_id,
-            result: Ok(Some(Input::DisplayPort)),
-        } if reported_id == &monitor_id("ONE")
+            result: Ok(ref input),
+        } if *input == Input::standard(0x0f) && reported_id == &monitor_id("ONE")
     ));
     assert!(matches!(
         worker.recv_timeout(Duration::from_secs(2)).expect("second read"),
@@ -77,8 +78,8 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
             generation: 7,
             operation: 8,
             monitor_id: ref reported_id,
-            result: Ok(Some(Input::Hdmi1)),
-        } if reported_id == &monitor_id("TWO")
+            result: Ok(ref input),
+        } if *input == Input::standard(0x11) && reported_id == &monitor_id("TWO")
     ));
     assert!(matches!(worker.try_recv(), Err(TryRecvError::Empty)));
     // The worker wakes after it sends; stopping it waits for the last wake.
@@ -173,7 +174,7 @@ fn coalescing_keeps_the_latest_refresh_after_an_interleaved_set() {
             generation: 2,
             operation: 2,
             monitor_id: monitor_id("ONE"),
-            input: Input::UsbC,
+            input: name("input-0x1a"),
         })
         .expect("interleaved set");
     worker.send(refresh(3)).expect("final refresh");
@@ -191,9 +192,9 @@ fn coalescing_keeps_the_latest_refresh_after_an_interleaved_set() {
             .expect("set before final refresh"),
         WorkerEvent::SetReadBack {
             generation: 2,
-            result: Ok(Some(Input::UsbC)),
+            result: Ok(ref input),
             ..
-        }
+        } if *input == Input::standard(0x1a)
     ));
     assert!(matches!(
         worker
@@ -208,9 +209,9 @@ fn coalescing_keeps_the_latest_refresh_after_an_interleaved_set() {
         WorkerEvent::InputRead {
             generation: 3,
             monitor_id: ref reported_id,
-            result: Ok(Some(Input::UsbC)),
+            result: Ok(ref input),
             ..
-        } if reported_id == &monitor_id("ONE")
+        } if *input == Input::standard(0x1a) && reported_id == &monitor_id("ONE")
     ));
 }
 
@@ -231,7 +232,7 @@ fn set_reenumerates_and_reports_the_actual_read_back_input() {
             generation: 4,
             operation: 9,
             monitor_id: monitor_id("ONE"),
-            input: Input::UsbC,
+            input: name("input-0x1a"),
         })
         .expect("set command");
 
@@ -242,9 +243,9 @@ fn set_reenumerates_and_reports_the_actual_read_back_input() {
         WorkerEvent::SetReadBack {
             generation: 4,
             operation: 9,
-            result: Ok(Some(Input::Hdmi1)),
+            result: Ok(ref input),
             ..
-        }
+        } if *input == Input::standard(0x11)
     ));
     assert_eq!(
         devices[0].lock().expect("device").writes,
@@ -285,7 +286,7 @@ fn read_and_write_errors_are_plain_per_monitor_results() {
             generation: 1,
             operation: 2,
             monitor_id: monitor_id("ONE"),
-            input: Input::UsbC,
+            input: name("input-0x1a"),
         })
         .expect("set");
 
@@ -408,6 +409,94 @@ fn cloneable_command_targets_reload_the_owned_worker_without_taking_its_events_o
     let _work_read = worker.recv_timeout(Duration::from_secs(2)).unwrap();
 }
 
+#[test]
+fn capabilities_are_read_once_per_monitor_and_reused_by_later_refreshes_and_sets() {
+    let devices = devices([0x0f, 0x11]);
+    let worker = Worker::spawn(
+        Config::default(),
+        registry(),
+        enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
+        || {},
+    );
+
+    for generation in 1..=3 {
+        worker.send(refresh(generation)).expect("refresh");
+        assert!(matches!(
+            worker.recv_timeout(Duration::from_secs(2)).expect("structure"),
+            WorkerEvent::Structure { ref monitors, .. }
+                if monitors.iter().all(|monitor| monitor.inputs.len() == 3)
+        ));
+        for _ in 0..2 {
+            assert!(matches!(
+                worker.recv_timeout(Duration::from_secs(2)).expect("read"),
+                WorkerEvent::InputRead { result: Ok(_), .. }
+            ));
+        }
+    }
+    worker
+        .send(WorkerCommand::SetInput {
+            generation: 3,
+            operation: 2,
+            monitor_id: monitor_id("TWO"),
+            input: name("displayport-1"),
+        })
+        .expect("set");
+    assert!(matches!(
+        worker.recv_timeout(Duration::from_secs(2)).expect("set result"),
+        WorkerEvent::SetReadBack { result: Ok(ref input), .. } if *input == Input::standard(0x0f)
+    ));
+
+    for device in devices.iter() {
+        assert_eq!(device.lock().expect("device").capability_reads, 1);
+    }
+}
+
+#[test]
+fn a_failed_capabilities_read_is_retried_at_the_next_enumeration() {
+    let devices = devices([0x0f]);
+    devices[0].lock().expect("device").capabilities =
+        Err(DdcError::new("synthetic capabilities failure"));
+    let worker = Worker::spawn(
+        Config::default(),
+        registry(),
+        enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
+        || {},
+    );
+
+    worker.send(refresh(1)).expect("first refresh");
+    assert!(matches!(
+        worker.recv_timeout(Duration::from_secs(2)).expect("first structure"),
+        WorkerEvent::Structure { generation: 1, ref monitors }
+            if monitors[0].inputs.is_empty()
+                && monitors[0]
+                    .input_error
+                    .as_deref()
+                    .is_some_and(|error| error.contains("synthetic capabilities failure"))
+    ));
+
+    devices[0].lock().expect("device").capabilities =
+        Ok("(prot(monitor)vcp(60(0f 11)))".to_owned());
+    worker.send(refresh(2)).expect("second refresh");
+    assert!(
+        matches!(
+            worker.recv_timeout(Duration::from_secs(2)).expect("second structure"),
+            WorkerEvent::Structure { generation: 2, ref monitors }
+                if monitors[0].inputs == [Input::standard(0x0f), Input::standard(0x11)]
+                    && monitors[0].input_error.is_none()
+        ),
+        "a monitor without inputs is not read, so the next event is the new structure"
+    );
+    assert!(matches!(
+        worker.recv_timeout(Duration::from_secs(2)).expect("read"),
+        WorkerEvent::InputRead {
+            generation: 2,
+            result: Ok(_),
+            ..
+        }
+    ));
+    assert_eq!(devices[0].lock().expect("device").capability_reads, 2);
+}
+
 fn refresh(generation: u64) -> WorkerCommand {
     WorkerCommand::Refresh {
         generation,
@@ -416,17 +505,11 @@ fn refresh(generation: u64) -> WorkerCommand {
 }
 
 fn registry() -> ProfileRegistry {
-    ProfileRegistry::new(vec![MonitorProfile::new(
-        "Synthetic panel",
-        "TST",
-        0x1234,
-        "PANEL",
-        BTreeMap::from([
-            (Input::UsbC, 0x1a),
-            (Input::DisplayPort, 0x0f),
-            (Input::Hdmi1, 0x11),
-        ]),
-    )])
+    ProfileRegistry::new(Vec::new())
+}
+
+fn name(text: &str) -> InputName {
+    text.parse().expect("input name")
 }
 
 fn enumerator(
@@ -488,6 +571,8 @@ fn devices(values: impl IntoIterator<Item = u16>) -> Arc<Vec<Mutex<Device>>> {
             .into_iter()
             .map(|current| {
                 Mutex::new(Device {
+                    capabilities: Ok("(prot(monitor)vcp(10 60(1a 0f 11)))".to_owned()),
+                    capability_reads: 0,
                     current,
                     read_after_write: None,
                     read_error: None,
@@ -501,6 +586,8 @@ fn devices(values: impl IntoIterator<Item = u16>) -> Arc<Vec<Mutex<Device>>> {
 }
 
 struct Device {
+    capabilities: Result<String, DdcError>,
+    capability_reads: usize,
     current: u16,
     read_after_write: Option<u16>,
     read_error: Option<DdcError>,
@@ -523,7 +610,9 @@ impl DdcHandle for FakeHandle {
     }
 
     fn capabilities(&mut self) -> Result<String, DdcError> {
-        Ok(String::new())
+        let mut device = self.devices[self.index].lock().expect("device");
+        device.capability_reads += 1;
+        device.capabilities.clone()
     }
 
     fn get_vcp_feature(&mut self, code: u8) -> Result<DdcValue, DdcError> {

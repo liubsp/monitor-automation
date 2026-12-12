@@ -1,7 +1,7 @@
 use monitor_automation::{
     app::MonitorSummary,
     identity::{MonitorId, MonitorIdentity},
-    profile::Input,
+    input::Input,
     tray::{
         state::PopupState,
         worker::{WorkerCommand, WorkerEvent},
@@ -29,11 +29,11 @@ fn opening_advances_generation_clears_markers_and_stops_loading_at_structure() {
         generation: 1,
         operation: 1,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::DisplayPort)),
+        result: Ok(DISPLAYPORT),
     });
 
     assert!(!state.is_loading());
-    assert_eq!(state.monitors()[0].current_input, Some(Input::DisplayPort));
+    assert_eq!(state.monitors()[0].current_input, Some(DISPLAYPORT));
 
     let second_refresh = state.open();
 
@@ -58,7 +58,7 @@ fn only_fresh_generation_and_operation_results_change_a_monitor() {
         generation: 0,
         operation: 1,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::UsbC)),
+        result: Ok(USB_C),
     });
     assert_eq!(state.monitors()[0].current_input, None);
 
@@ -66,20 +66,20 @@ fn only_fresh_generation_and_operation_results_change_a_monitor() {
         generation: 1,
         operation: 1,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::DisplayPort)),
+        result: Ok(DISPLAYPORT),
     });
-    assert_eq!(state.monitors()[0].current_input, Some(Input::DisplayPort));
+    assert_eq!(state.monitors()[0].current_input, Some(DISPLAYPORT));
     assert_eq!(state.monitors()[1].current_input, None);
 
-    let command = state.request_set(monitor_id("ONE"), Input::UsbC);
+    let command = state.request_set(monitor_id("ONE"), USB_C.name());
     assert!(matches!(
         command,
         WorkerCommand::SetInput {
             generation: 1,
             operation: 2,
-            input: Input::UsbC,
+            ref input,
             ..
-        }
+        } if *input == USB_C.name()
     ));
     assert_eq!(state.monitors()[0].current_input, None);
 
@@ -87,7 +87,7 @@ fn only_fresh_generation_and_operation_results_change_a_monitor() {
         generation: 1,
         operation: 1,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::UsbC)),
+        result: Ok(USB_C),
     });
     assert_eq!(state.monitors()[0].current_input, None);
 
@@ -95,9 +95,9 @@ fn only_fresh_generation_and_operation_results_change_a_monitor() {
         generation: 1,
         operation: 2,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::Hdmi1)),
+        result: Ok(HDMI_1),
     });
-    assert_eq!(state.monitors()[0].current_input, Some(Input::Hdmi1));
+    assert_eq!(state.monitors()[0].current_input, Some(HDMI_1));
 }
 
 #[test]
@@ -107,11 +107,11 @@ fn hotkey_uses_the_same_counter_and_supersedes_older_results() {
         generation: 1,
         operation: 1,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::DisplayPort)),
+        result: Ok(DISPLAYPORT),
     });
 
-    let click = state.request_set(monitor_id("ONE"), Input::Hdmi1);
-    let hotkey = state.request_set(monitor_id("ONE"), Input::UsbC);
+    let click = state.request_set(monitor_id("ONE"), HDMI_1.name());
+    let hotkey = state.request_set(monitor_id("ONE"), USB_C.name());
 
     assert!(matches!(
         click,
@@ -128,13 +128,13 @@ fn hotkey_uses_the_same_counter_and_supersedes_older_results() {
             generation: 1,
             operation: 1,
             monitor_id: monitor_id("ONE"),
-            result: Ok(Some(Input::DisplayPort)),
+            result: Ok(DISPLAYPORT),
         },
         WorkerEvent::SetReadBack {
             generation: 1,
             operation: 2,
             monitor_id: monitor_id("ONE"),
-            result: Ok(Some(Input::Hdmi1)),
+            result: Ok(HDMI_1),
         },
     ] {
         state.apply(stale);
@@ -145,16 +145,16 @@ fn hotkey_uses_the_same_counter_and_supersedes_older_results() {
         generation: 1,
         operation: 3,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::UsbC)),
+        result: Ok(USB_C),
     });
-    assert_eq!(state.monitors()[0].current_input, Some(Input::UsbC));
+    assert_eq!(state.monitors()[0].current_input, Some(USB_C));
 }
 
 #[test]
 fn hotkey_before_structure_supersedes_the_opening_refresh_result() {
     let mut state = PopupState::default();
     state.open();
-    let set_operation = match state.request_set(monitor_id("ONE"), Input::UsbC) {
+    let set_operation = match state.request_set(monitor_id("ONE"), USB_C.name()) {
         WorkerCommand::SetInput { operation, .. } => operation,
         command => panic!("unexpected command: {command:?}"),
     };
@@ -167,7 +167,7 @@ fn hotkey_before_structure_supersedes_the_opening_refresh_result() {
         generation: 1,
         operation: 1,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::DisplayPort)),
+        result: Ok(DISPLAYPORT),
     });
 
     assert_eq!(state.monitors()[0].current_input, None);
@@ -176,9 +176,9 @@ fn hotkey_before_structure_supersedes_the_opening_refresh_result() {
         generation: 1,
         operation: set_operation,
         monitor_id: monitor_id("ONE"),
-        result: Ok(Some(Input::UsbC)),
+        result: Ok(USB_C),
     });
-    assert_eq!(state.monitors()[0].current_input, Some(Input::UsbC));
+    assert_eq!(state.monitors()[0].current_input, Some(USB_C));
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn read_or_write_failure_unmarks_only_the_matching_monitor() {
             generation: 1,
             operation: 1,
             monitor_id: monitor_id(serial),
-            result: Ok(Some(Input::DisplayPort)),
+            result: Ok(DISPLAYPORT),
         });
     }
 
@@ -202,10 +202,10 @@ fn read_or_write_failure_unmarks_only_the_matching_monitor() {
 
     assert_eq!(state.monitors()[0].current_input, None);
     assert_eq!(state.monitors()[0].error.as_deref(), Some("read failed"));
-    assert_eq!(state.monitors()[1].current_input, Some(Input::DisplayPort));
+    assert_eq!(state.monitors()[1].current_input, Some(DISPLAYPORT));
     assert_eq!(state.monitors()[1].error, None);
 
-    state.request_set(monitor_id("TWO"), Input::Hdmi1);
+    state.request_set(monitor_id("TWO"), HDMI_1.name());
     state.apply(WorkerEvent::SetReadBack {
         generation: 1,
         operation: 2,
@@ -218,7 +218,7 @@ fn read_or_write_failure_unmarks_only_the_matching_monitor() {
 }
 
 #[test]
-fn unsupported_and_ddc_unavailable_monitors_have_no_write_actions() {
+fn monitors_without_input_switching_or_ddc_have_no_write_actions() {
     let mut state = PopupState::default();
     state.open();
     state.apply(WorkerEvent::Structure {
@@ -258,7 +258,7 @@ fn state_with_two_monitors() -> PopupState {
     state
 }
 
-fn summary(serial: &str, supported: bool, ddc_error: Option<&str>) -> MonitorSummary {
+fn summary(serial: &str, switches_inputs: bool, ddc_error: Option<&str>) -> MonitorSummary {
     let identity = identity(serial);
     MonitorSummary {
         id: MonitorId::from_identity(&identity),
@@ -267,10 +267,10 @@ fn summary(serial: &str, supported: bool, ddc_error: Option<&str>) -> MonitorSum
         source_name: "SYNTHETIC".to_owned(),
         target_name: Some("Synthetic target".to_owned()),
         alias: None,
-        verified_inputs: supported
-            .then_some(vec![Input::UsbC, Input::DisplayPort, Input::Hdmi1])
+        inputs: switches_inputs
+            .then_some(vec![USB_C, DISPLAYPORT, HDMI_1])
             .unwrap_or_default(),
-        supported,
+        input_error: None,
         ddc_error: ddc_error.map(ToOwned::to_owned),
     }
 }
@@ -289,3 +289,7 @@ fn identity(serial: &str) -> MonitorIdentity {
         os_instance_id: None,
     }
 }
+
+const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");
+const DISPLAYPORT: Input = Input::standard(0x0f);
+const HDMI_1: Input = Input::standard(0x11);

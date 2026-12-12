@@ -1,7 +1,7 @@
 use crate::{
     config::{Config, ConfigStore},
     identity::MonitorId,
-    profile::Input,
+    input::InputName,
     shortcut::Shortcut,
     tray::worker::{WorkerCommand, WorkerCommandTarget},
 };
@@ -41,7 +41,7 @@ pub trait HotkeyRegistrar {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ShortcutBinding {
     pub monitor_id: MonitorId,
-    pub input: Input,
+    pub input: InputName,
     pub shortcut: Shortcut,
 }
 
@@ -181,7 +181,7 @@ pub(crate) fn replace_registrations<Registrar: HotkeyRegistrar>(
                 .iter()
                 .map(move |(input, shortcut)| ShortcutBinding {
                     monitor_id: monitor_id.clone(),
-                    input: *input,
+                    input: input.clone(),
                     shortcut: *shortcut,
                 })
         })

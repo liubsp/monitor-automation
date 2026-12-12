@@ -1,7 +1,7 @@
 use monitor_automation::{
     config::Config,
     identity::MonitorId,
-    profile::Input,
+    input::Input,
     shortcut::Shortcut,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
@@ -119,7 +119,7 @@ fn events_queued_while_the_runtime_drains_arrive_in_order() {
 fn a_hotkey_sets_its_bound_input_through_the_coordinator() {
     let harness = Harness::new(Ok(Config::default()));
     let mut runtime = harness.runtime();
-    let target = binding(Input::UsbC, "Ctrl+Alt+1");
+    let target = binding(USB_C, "Ctrl+Alt+1");
     let native_id = harness.hotkeys.bind(target.clone());
 
     harness.queue.push(NativeEvent::Hotkey(native_id));
@@ -135,8 +135,8 @@ fn a_hotkey_sets_its_bound_input_through_the_coordinator() {
         .collect::<Vec<_>>();
     assert!(matches!(
         set_commands.as_slice(),
-        [WorkerCommand::SetInput { monitor_id, input: Input::UsbC, .. }]
-            if *monitor_id == target.monitor_id
+        [WorkerCommand::SetInput { monitor_id, input, .. }]
+            if *monitor_id == target.monitor_id && *input == USB_C.name()
     ));
 }
 
@@ -644,7 +644,9 @@ fn binding(input: Input, shortcut: &str) -> ShortcutBinding {
         monitor_id: "TST-PANEL-SYNTHETIC"
             .parse::<MonitorId>()
             .expect("synthetic monitor ID"),
-        input,
+        input: input.name(),
         shortcut: shortcut.parse::<Shortcut>().expect("synthetic shortcut"),
     }
 }
+
+const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");

@@ -1,7 +1,7 @@
 use monitor_automation::{
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
-    profile::Input,
+    input::Input,
     shortcut::Shortcut,
     tray::settings::{
         HotkeyRegistrar, RegistrationState, SettingsController, SettingsSaveError, SettingsStorage,
@@ -16,7 +16,7 @@ use std::{
 
 #[test]
 fn successful_load_exposes_saved_configuration_and_activates_its_shortcuts() {
-    let saved = configured("desk", &[(Input::UsbC, "Ctrl+Alt+1")]);
+    let saved = configured("desk", &[(USB_C, "Ctrl+Alt+1")]);
     let harness = Harness::new(Ok(saved.clone()));
 
     let controller = harness.load();
@@ -26,11 +26,7 @@ fn successful_load_exposes_saved_configuration_and_activates_its_shortcuts() {
     assert!(!controller.should_open_settings());
     assert_eq!(
         controller.registrations(),
-        &[registration(
-            Input::UsbC,
-            "Ctrl+Alt+1",
-            RegistrationState::Active
-        )]
+        &[registration(USB_C, "Ctrl+Alt+1", RegistrationState::Active)]
     );
     assert_eq!(
         harness.events.borrow().as_slice(),
@@ -38,12 +34,12 @@ fn successful_load_exposes_saved_configuration_and_activates_its_shortcuts() {
             Event::Load,
             Event::WorkerReload(saved.clone()),
             Event::ClearHotkeys,
-            Event::Register(binding(Input::UsbC, "Ctrl+Alt+1")),
+            Event::Register(binding(USB_C, "Ctrl+Alt+1")),
         ]
     );
     assert_eq!(
         harness.hotkeys.borrow().active,
-        BTreeSet::from([binding(Input::UsbC, "Ctrl+Alt+1")])
+        BTreeSet::from([binding(USB_C, "Ctrl+Alt+1")])
     );
 }
 
@@ -79,14 +75,14 @@ fn save_validates_the_complete_candidate_before_any_side_effect() {
                 monitor_id("ONE"),
                 MonitorConfig {
                     alias: Some("first".to_owned()),
-                    shortcuts: BTreeMap::from([(Input::UsbC, duplicate)]),
+                    shortcuts: BTreeMap::from([(USB_C.name(), duplicate)]),
                 },
             ),
             (
                 monitor_id("TWO"),
                 MonitorConfig {
                     alias: Some("second".to_owned()),
-                    shortcuts: BTreeMap::from([(Input::Hdmi1, duplicate)]),
+                    shortcuts: BTreeMap::from([(HDMI_1.name(), duplicate)]),
                 },
             ),
         ]),
@@ -108,8 +104,8 @@ fn save_validates_the_complete_candidate_before_any_side_effect() {
 
 #[test]
 fn failed_atomic_save_leaves_active_worker_and_registrations_unchanged() {
-    let original = configured("desk", &[(Input::UsbC, "Ctrl+Alt+1")]);
-    let replacement = configured("work", &[(Input::Hdmi1, "Ctrl+Alt+2")]);
+    let original = configured("desk", &[(USB_C, "Ctrl+Alt+1")]);
+    let replacement = configured("work", &[(HDMI_1, "Ctrl+Alt+2")]);
     let harness = Harness::new(Ok(original.clone()));
     let mut controller = harness.load();
     harness.events.borrow_mut().clear();
@@ -131,7 +127,7 @@ fn failed_atomic_save_leaves_active_worker_and_registrations_unchanged() {
     );
     assert_eq!(
         harness.hotkeys.borrow().active,
-        BTreeSet::from([binding(Input::UsbC, "Ctrl+Alt+1")])
+        BTreeSet::from([binding(USB_C, "Ctrl+Alt+1")])
     );
     assert_eq!(
         harness.events.borrow().as_slice(),
@@ -145,10 +141,7 @@ fn successful_save_persists_then_reloads_worker_then_replaces_hotkeys() {
     let harness = Harness::new(Ok(Config::default()));
     let mut controller = harness.load();
     harness.events.borrow_mut().clear();
-    let candidate = configured(
-        "work",
-        &[(Input::UsbC, "Ctrl+Alt+1"), (Input::Hdmi1, "Ctrl+Alt+2")],
-    );
+    let candidate = configured("work", &[(USB_C, "Ctrl+Alt+1"), (HDMI_1, "Ctrl+Alt+2")]);
 
     let outcome = controller.save(candidate.clone(), &[]).expect("save");
 
@@ -163,8 +156,8 @@ fn successful_save_persists_then_reloads_worker_then_replaces_hotkeys() {
     assert_eq!(
         outcome.registrations,
         vec![
-            registration(Input::UsbC, "Ctrl+Alt+1", RegistrationState::Active),
-            registration(Input::Hdmi1, "Ctrl+Alt+2", RegistrationState::Active),
+            registration(HDMI_1, "Ctrl+Alt+2", RegistrationState::Active),
+            registration(USB_C, "Ctrl+Alt+1", RegistrationState::Active),
         ]
     );
     assert_eq!(
@@ -173,8 +166,8 @@ fn successful_save_persists_then_reloads_worker_then_replaces_hotkeys() {
             Event::Save(candidate.clone()),
             Event::WorkerReload(candidate),
             Event::ClearHotkeys,
-            Event::Register(binding(Input::UsbC, "Ctrl+Alt+1")),
-            Event::Register(binding(Input::Hdmi1, "Ctrl+Alt+2")),
+            Event::Register(binding(HDMI_1, "Ctrl+Alt+2")),
+            Event::Register(binding(USB_C, "Ctrl+Alt+1")),
         ]
     );
 }
@@ -189,10 +182,7 @@ fn registration_conflict_keeps_saved_shortcut_and_unrelated_registration_active(
         .borrow_mut()
         .conflicts
         .insert(shortcut("Ctrl+Alt+2"));
-    let candidate = configured(
-        "desk",
-        &[(Input::UsbC, "Ctrl+Alt+1"), (Input::Hdmi1, "Ctrl+Alt+2")],
-    );
+    let candidate = configured("desk", &[(USB_C, "Ctrl+Alt+1"), (HDMI_1, "Ctrl+Alt+2")]);
 
     let outcome = controller.save(candidate.clone(), &[]).expect("save");
 
@@ -201,17 +191,17 @@ fn registration_conflict_keeps_saved_shortcut_and_unrelated_registration_active(
     assert_eq!(
         outcome.registrations,
         vec![
-            registration(Input::UsbC, "Ctrl+Alt+1", RegistrationState::Active),
             registration(
-                Input::Hdmi1,
+                HDMI_1,
                 "Ctrl+Alt+2",
                 RegistrationState::Failed("synthetic registration conflict".to_owned())
             ),
+            registration(USB_C, "Ctrl+Alt+1", RegistrationState::Active),
         ]
     );
     assert_eq!(
         harness.hotkeys.borrow().active,
-        BTreeSet::from([binding(Input::UsbC, "Ctrl+Alt+1")])
+        BTreeSet::from([binding(USB_C, "Ctrl+Alt+1")])
     );
     assert_eq!(
         harness.events.borrow().as_slice(),
@@ -219,18 +209,15 @@ fn registration_conflict_keeps_saved_shortcut_and_unrelated_registration_active(
             Event::Save(candidate.clone()),
             Event::WorkerReload(candidate),
             Event::ClearHotkeys,
-            Event::Register(binding(Input::UsbC, "Ctrl+Alt+1")),
-            Event::Register(binding(Input::Hdmi1, "Ctrl+Alt+2")),
+            Event::Register(binding(HDMI_1, "Ctrl+Alt+2")),
+            Event::Register(binding(USB_C, "Ctrl+Alt+1")),
         ]
     );
 }
 
 #[test]
 fn alias_and_shortcut_clearing_are_persisted_as_removals() {
-    let original = configured(
-        "desk",
-        &[(Input::UsbC, "Ctrl+Alt+1"), (Input::Hdmi1, "Ctrl+Alt+2")],
-    );
+    let original = configured("desk", &[(USB_C, "Ctrl+Alt+1"), (HDMI_1, "Ctrl+Alt+2")]);
     let harness = Harness::new(Ok(original));
     let mut controller = harness.load();
     harness.events.borrow_mut().clear();
@@ -390,7 +377,7 @@ fn configured(alias: &str, shortcuts: &[(Input, &str)]) -> Config {
                 alias: Some(alias.to_owned()),
                 shortcuts: shortcuts
                     .iter()
-                    .map(|(input, value)| (*input, shortcut(value)))
+                    .map(|(input, value)| (input.name(), shortcut(value)))
                     .collect(),
             },
         )]),
@@ -411,7 +398,7 @@ fn registration(
 fn binding(input: Input, shortcut_value: &str) -> ShortcutBinding {
     ShortcutBinding {
         monitor_id: monitor_id("ONE"),
-        input,
+        input: input.name(),
         shortcut: shortcut(shortcut_value),
     }
 }
@@ -430,3 +417,6 @@ fn monitor_id(serial: &str) -> MonitorId {
         os_instance_id: None,
     })
 }
+
+const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");
+const HDMI_1: Input = Input::standard(0x11);

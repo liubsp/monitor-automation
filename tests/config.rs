@@ -1,11 +1,15 @@
 use monitor_automation::{
     config::{Config, ConfigError, ConfigStore},
     identity::{MonitorId, MonitorIdentity},
-    profile::Input,
+    input::InputName,
     shortcut::Shortcut,
 };
 use std::{fs, path::Path};
 use tempfile::TempDir;
+
+fn input(name: &str) -> InputName {
+    name.parse().expect("input name")
+}
 
 fn monitor_id(serial: &str) -> MonitorId {
     MonitorId::from_identity(&MonitorIdentity {
@@ -82,7 +86,7 @@ fn version_two_round_trips_monitor_settings_with_command_input_names() {
         .set_alias(target.clone(), "laptop", &[])
         .expect("valid alias");
     config
-        .set_shortcut(target.clone(), Input::UsbC, shortcut)
+        .set_shortcut(target.clone(), input("input-0x1b"), shortcut)
         .expect("unique shortcut");
 
     store.save(&config).expect("save config");
@@ -90,13 +94,30 @@ fn version_two_round_trips_monitor_settings_with_command_input_names() {
     let loaded = store.load().expect("load config");
 
     assert_eq!(loaded.version, 2);
-    assert!(persisted.contains("usb-c"), "{persisted}");
-    assert!(!persisted.contains("UsbC"), "{persisted}");
+    assert!(persisted.contains("\"input-0x1b\""), "{persisted}");
+    assert!(persisted.contains(target.as_str()), "{persisted}");
     assert_eq!(loaded.resolve_alias("laptop"), Some(&target));
     assert_eq!(
-        loaded.monitors[&target].shortcuts.get(&Input::UsbC),
+        loaded.monitors[&target].shortcuts.get(&input("input-0x1b")),
         Some(&shortcut)
     );
+}
+
+#[test]
+fn shortcut_input_names_that_are_not_valid_config_names_are_rejected() {
+    let target = monitor_id("ONE");
+    let contents = format!(
+        "(version: 2, monitors: {{\"{target}\": (alias: None, shortcuts: {{\"HDMI 1\": \"Ctrl+Alt+1\"}})}})"
+    );
+    let temp = TempDir::new().expect("temporary directory");
+    let path = temp.path().join("config.ron");
+    fs::write(&path, &contents).expect("write config");
+
+    let error = ConfigStore::at(path)
+        .load()
+        .expect_err("invalid input name");
+
+    assert!(error.to_string().contains("invalid input name"), "{error}");
 }
 
 #[test]
@@ -105,6 +126,7 @@ fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
     let cases = [
         "(monitors: {})".to_owned(),
         format!("(aliases: {{\"desk\": \"{target}\"}})"),
+        format!("(version: 1, aliases: {{\"desk\": \"{target}\"}})"),
         "(version: 1, monitors: {})".to_owned(),
         "(version: 3, monitors: {})".to_owned(),
     ];
@@ -115,7 +137,13 @@ fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
         fs::write(&path, &contents).expect("write unsupported config");
         let store = ConfigStore::at(path.clone());
 
-        assert!(store.load().is_err(), "{contents} should be rejected");
+        let error = store.load().expect_err("unsupported config is rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("expected configuration version 2"),
+            "{contents}: {error}"
+        );
         assert_eq!(
             fs::read_to_string(path).expect("read original file"),
             contents
@@ -133,7 +161,7 @@ fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
         .set_alias(first.clone(), "desk", &[])
         .expect("initial alias");
     config
-        .set_shortcut(first.clone(), Input::DisplayPort, shortcut)
+        .set_shortcut(first.clone(), input("displayport-1"), shortcut)
         .expect("first shortcut");
 
     config
@@ -141,11 +169,13 @@ fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
         .expect("renamed alias");
 
     assert_eq!(
-        config.monitors[&first].shortcuts.get(&Input::DisplayPort),
+        config.monitors[&first]
+            .shortcuts
+            .get(&input("displayport-1")),
         Some(&shortcut)
     );
     let error = config
-        .set_shortcut(second, Input::Hdmi1, shortcut)
+        .set_shortcut(second, input("hdmi-1"), shortcut)
         .expect_err("duplicate shortcut");
     assert!(matches!(
         error,

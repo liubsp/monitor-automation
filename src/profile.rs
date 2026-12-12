@@ -1,65 +1,7 @@
-use crate::identity::MonitorIdentity;
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fmt, str::FromStr};
-use thiserror::Error;
+//! Optional per-model overrides for monitors whose capabilities leave out
+//! input names or report the wrong inputs.
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum Input {
-    #[serde(rename = "usb-c")]
-    UsbC,
-    #[serde(rename = "displayport")]
-    DisplayPort,
-    #[serde(rename = "hdmi-1")]
-    Hdmi1,
-    #[serde(rename = "hdmi-2")]
-    Hdmi2,
-}
-
-impl Input {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::UsbC => "usb-c",
-            Self::DisplayPort => "displayport",
-            Self::Hdmi1 => "hdmi-1",
-            Self::Hdmi2 => "hdmi-2",
-        }
-    }
-
-    #[must_use]
-    pub const fn native_label(self) -> &'static str {
-        match self {
-            Self::UsbC => "USB-C",
-            Self::DisplayPort => "DisplayPort",
-            Self::Hdmi1 => "HDMI 1",
-            Self::Hdmi2 => "HDMI 2",
-        }
-    }
-}
-
-impl fmt::Display for Input {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-impl FromStr for Input {
-    type Err = ParseInputError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "usb-c" => Ok(Self::UsbC),
-            "displayport" => Ok(Self::DisplayPort),
-            "hdmi-1" => Ok(Self::Hdmi1),
-            "hdmi-2" => Ok(Self::Hdmi2),
-            _ => Err(ParseInputError(value.to_owned())),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Error, PartialEq, Eq)]
-#[error("unknown input '{0}'")]
-pub struct ParseInputError(String);
+use crate::{identity::MonitorIdentity, input::Input};
 
 #[derive(Clone, Debug)]
 pub struct MonitorProfile {
@@ -67,7 +9,8 @@ pub struct MonitorProfile {
     manufacturer_id: String,
     product_code: u16,
     model_name: String,
-    input_values: BTreeMap<Input, u16>,
+    input_names: Vec<Input>,
+    inputs: Option<Vec<u8>>,
 }
 
 impl MonitorProfile {
@@ -77,15 +20,30 @@ impl MonitorProfile {
         manufacturer_id: impl Into<String>,
         product_code: u16,
         model_name: impl Into<String>,
-        input_values: BTreeMap<Input, u16>,
     ) -> Self {
         Self {
             name: name.into(),
             manufacturer_id: manufacturer_id.into(),
             product_code,
             model_name: model_name.into(),
-            input_values,
+            input_names: Vec::new(),
+            inputs: None,
         }
+    }
+
+    /// Names vendor-specific input values, replacing their standard or code names.
+    #[must_use]
+    pub fn with_input_names(mut self, inputs: impl IntoIterator<Item = Input>) -> Self {
+        self.input_names.extend(inputs);
+        self
+    }
+
+    /// The inputs to offer, in order, instead of those the monitor's
+    /// capabilities report.
+    #[must_use]
+    pub fn with_inputs(mut self, values: impl IntoIterator<Item = u8>) -> Self {
+        self.inputs = Some(values.into_iter().collect());
+        self
     }
 
     #[must_use]
@@ -95,22 +53,20 @@ impl MonitorProfile {
             && identity.model_name.as_deref() == Some(self.model_name.as_str())
     }
 
+    /// The input for `value`, with this profile's name when it has one.
     #[must_use]
-    pub fn value_for(&self, input: Input) -> Option<u16> {
-        self.input_values.get(&input).copied()
-    }
-
-    #[must_use]
-    pub fn input_for(&self, value: u16) -> Option<Input> {
-        self.input_values
+    pub fn input(&self, value: u8) -> Input {
+        self.input_names
             .iter()
-            .find_map(|(input, candidate)| (*candidate == value).then_some(*input))
+            .copied()
+            .find(|input| input.value() == value)
+            .unwrap_or_else(|| Input::standard(value))
     }
 
-    pub fn inputs(&self) -> impl Iterator<Item = Input> + '_ {
-        [Input::UsbC, Input::DisplayPort, Input::Hdmi1, Input::Hdmi2]
-            .into_iter()
-            .filter(|input| self.input_values.contains_key(input))
+    /// The input values this profile supplies in place of the capabilities.
+    #[must_use]
+    pub fn inputs(&self) -> Option<&[u8]> {
+        self.inputs.as_deref()
     }
 }
 
@@ -131,21 +87,46 @@ impl ProfileRegistry {
             .iter()
             .find(|profile| profile.matches(identity))
     }
+
+    /// The input for `value` on the monitor with `identity`.
+    #[must_use]
+    pub fn input(&self, identity: &MonitorIdentity, value: u8) -> Input {
+        self.profile_for(identity)
+            .map_or_else(|| Input::standard(value), |profile| profile.input(value))
+    }
 }
 
 impl Default for ProfileRegistry {
     fn default() -> Self {
-        Self::new(vec![MonitorProfile::new(
-            "ASUS ROG Strix OLED XG32UCWMG",
-            "AUS",
-            0xAA06,
-            "XG32UCWMG",
-            BTreeMap::from([
-                (Input::UsbC, 0x1a),
-                (Input::DisplayPort, 0x0f),
-                (Input::Hdmi1, 0x11),
-                (Input::Hdmi2, 0x12),
-            ]),
-        )])
+        Self::new(vec![
+            MonitorProfile::new("ASUS ROG Strix OLED XG32UCWMG", "AUS", 0xAA06, "XG32UCWMG")
+                .with_input_names([Input::named(0x1a, "usb-c", "USB-C")]),
+        ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ProfileRegistry;
+    use crate::input::InputName;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn every_built_in_profile_gives_each_input_value_its_own_valid_config_name() {
+        for profile in ProfileRegistry::default().profiles {
+            let names = (0..=u8::MAX)
+                .map(|value| profile.input(value).name())
+                .collect::<BTreeSet<_>>();
+
+            assert_eq!(names.len(), 256, "{} reuses an input name", profile.name);
+            for name in names {
+                assert_eq!(
+                    name.as_str().parse::<InputName>(),
+                    Ok(name.clone()),
+                    "{}",
+                    profile.name
+                );
+            }
+        }
     }
 }
