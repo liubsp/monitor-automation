@@ -98,6 +98,7 @@ pub fn run(log: Log) -> Result<(), String> {
         log,
         popup: PopupWindow::new(double_click_time()),
         settings: SettingsWindow::new(),
+        settings_anchor: None,
         capture: NativeCapture::default(),
         look_revision: 0,
         applied: HashMap::new(),
@@ -122,6 +123,9 @@ struct TrayApp {
     applied: HashMap<Window, u64>,
     popup: PopupWindow,
     settings: SettingsWindow,
+    /// The popup's anchor when it asked for Settings, so a new Settings
+    /// window opens on the icon's monitor.
+    settings_anchor: Option<Anchor>,
     capture: NativeCapture,
 }
 
@@ -207,9 +211,18 @@ impl TrayApp {
             runtime.coordinator_mut(),
             &mut NativePopup,
         );
-        if let Some(request) = request {
-            self.request = Some(request);
-            ui.waker().wake();
+        match request {
+            // An open Settings window comes to the front where it is.
+            Some(PopupRequest::SettingsOpened(anchor)) => {
+                if !self.settings.is_open() {
+                    self.settings_anchor = anchor;
+                }
+            }
+            Some(request) => {
+                self.request = Some(request);
+                ui.waker().wake();
+            }
+            None => {}
         }
     }
 
@@ -218,6 +231,11 @@ impl TrayApp {
             return;
         };
         self.capture.waker.get_or_insert_with(|| ui.waker());
+        if !self.settings.is_open()
+            && let Some(window) = window_handle(ui)
+        {
+            place_settings(window, self.settings_anchor.take().as_ref());
+        }
         let fatal = self
             .settings
             .ui(ui, &self.look, runtime.coordinator_mut(), &mut self.capture);
@@ -280,7 +298,8 @@ impl App for TrayApp {
         match self.request.take() {
             Some(PopupRequest::Exit) => requests.push(RuntimeRequest::Exit),
             Some(PopupRequest::Fatal(error)) => requests.push(RuntimeRequest::Fatal(error)),
-            None => {}
+            // Handled as the popup draws.
+            Some(PopupRequest::SettingsOpened(_)) | None => {}
         }
         for request in requests {
             match request {
@@ -355,6 +374,35 @@ fn system_look() -> Look {
         Accent::rgb(shades.light, shades.dark)
     });
     Look::windows_11(accent)
+}
+
+/// Centres a new Settings window in the work area of the icon's monitor, or
+/// else the primary one, before it first shows. It moves onto that monitor
+/// first, so its size is known at that monitor's scale.
+fn place_settings(window: isize, anchor: Option<&Anchor>) {
+    let Some(screen) = placement::settings_screen(anchor, &NativePopup::screens()) else {
+        return;
+    };
+    let work = screen.work_area;
+    NativePopup::move_to(
+        window,
+        Point {
+            x: work.left,
+            y: work.top,
+        },
+    );
+    let Some(frame) = NativePopup::frame(window) else {
+        return;
+    };
+    let rect = placement::centered(work, frame.rect.size());
+    NativePopup::set_rect(window, rect);
+    // Windows keeps the window at its minimum size where the work area is
+    // smaller, so it is centred again at the size it really has.
+    if let Some(frame) = NativePopup::frame(window)
+        && frame.rect.size() != rect.size()
+    {
+        NativePopup::move_to(window, placement::centered_origin(work, frame.rect.size()));
+    }
 }
 
 /// The raw handle of the window being drawn.

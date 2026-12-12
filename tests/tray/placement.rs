@@ -1,6 +1,6 @@
 use monitor_automation::tray::{
     geometry::{Point, Rect, Screen},
-    ui::placement::{Anchor, Edge, target},
+    ui::placement::{Anchor, Edge, centered, centered_origin, settings_screen, target},
 };
 
 const POPUP: (i32, i32) = (540, 600);
@@ -186,6 +186,70 @@ fn a_height_change_keeps_the_anchored_edge_and_tall_content_fits_the_work_area()
     let tallest = placed(&target, (360, target.max_height()));
     assert!(inside(tallest, work_area), "{tallest:?}");
     assert_eq!(tallest.bottom, short.bottom);
+}
+
+#[test]
+fn settings_opens_centred_on_the_icons_monitor_or_else_the_primary_one() {
+    let secondary = Screen {
+        bounds: rect(2560, -200, 5440, 1420),
+        work_area: rect(2560, -200, 5440, 1372),
+        scale: 1.5,
+    };
+    let primary = Screen {
+        bounds: rect(0, 0, 2560, 1440),
+        work_area: rect(0, 0, 2560, 1392),
+        scale: 1.0,
+    };
+    let screens = [secondary, primary];
+    let window = (1440, 1500);
+
+    let icon = anchor(Some(rect(5000, 1380, 5036, 1416)), None);
+    let on_icon = settings_screen(Some(&icon), &screens).expect("a screen");
+    assert_eq!(on_icon, secondary);
+    let placed = centered(on_icon.work_area, window);
+    assert!(inside(placed, secondary.work_area), "{placed:?}");
+    assert_eq!(placed.size(), window);
+    let work = secondary.work_area;
+    assert!((placed.left - work.left - (work.right - placed.right)).abs() <= 1);
+    assert!((placed.top - work.top - (work.bottom - placed.bottom)).abs() <= 1);
+
+    assert_eq!(
+        settings_screen(None, &screens),
+        Some(primary),
+        "without an icon, the primary monitor"
+    );
+    assert_eq!(settings_screen(None, &[]), None);
+}
+
+#[test]
+fn settings_larger_than_the_work_area_shrinks_to_fit_it() {
+    let work = rect(-1280, 40, 0, 760);
+    for window in [(1440, 1650), (1440, 600), (900, 1650)] {
+        let placed = centered(work, window);
+        assert!(inside(placed, work), "{window:?}: {placed:?}");
+        assert_eq!(
+            placed.size(),
+            (window.0.min(work.width()), window.1.min(work.height()))
+        );
+    }
+}
+
+#[test]
+fn settings_kept_larger_than_a_small_work_area_starts_at_its_top_left() {
+    // Windows keeps Settings at its minimum size even where that doesn't fit.
+    let work = rect(-1280, 40, 0, 400);
+    let window = (1440, 300);
+
+    let origin = centered_origin(work, window);
+
+    assert_eq!(
+        origin.x, work.left,
+        "the title bar's left end stays on screen"
+    );
+    assert_eq!(origin.y, work.top + 30, "the axis that fits stays centred");
+    let tall = centered_origin(work, (600, 900));
+    assert_eq!(tall.y, work.top, "the title bar stays on screen");
+    assert_eq!(tall.x, work.left + 340);
 }
 
 fn placed(target: &monitor_automation::tray::ui::placement::Target, (w, h): (i32, i32)) -> Rect {

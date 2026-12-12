@@ -54,6 +54,9 @@ pub struct TrayActivation {
 /// What the popup asks of the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupRequest {
+    /// Settings was asked for. A Settings window that opens for it goes on
+    /// the monitor of this anchor, the popup's.
+    SettingsOpened(Option<Anchor>),
     Exit,
     Fatal(String),
 }
@@ -155,6 +158,7 @@ impl PopupWindow {
             }
             Some(PopupAction::OpenSettings) => {
                 ui.open_window(super::settings_window(), super::settings_options(look));
+                request = Some(PopupRequest::SettingsOpened(self.anchor));
                 hide = true;
             }
             Some(PopupAction::Exit) => request = Some(PopupRequest::Exit),

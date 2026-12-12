@@ -1,5 +1,6 @@
-//! Where the popup goes: beside the tray icon, against the taskbar, inside
-//! the work area. Everything is in physical pixels.
+//! Where the windows go: the popup beside the tray icon, against the taskbar,
+//! and Settings centred on the icon's monitor, both inside the work area.
+//! Everything is in physical pixels.
 
 use crate::tray::geometry::{Point, Rect, Screen};
 
@@ -131,5 +132,45 @@ impl Target {
     pub fn max_height(&self) -> i32 {
         let work = self.screen.work_area;
         (work.bottom - work.top - 2 * self.margin_pixels()).max(0)
+    }
+}
+
+/// The monitor Settings opens on: the one the popup uses for `anchor`, or
+/// else the primary monitor, whose bounds hold the origin.
+#[must_use]
+pub fn settings_screen(anchor: Option<&Anchor>, screens: &[Screen]) -> Option<Screen> {
+    anchor
+        .and_then(|anchor| target(anchor, screens, 0.0))
+        .map(|target| target.screen)
+        .or_else(|| {
+            screens
+                .iter()
+                .find(|screen| screen.bounds.contains(Point { x: 0, y: 0 }))
+                .or(screens.first())
+                .copied()
+        })
+}
+
+/// A window of `size` centred in `work`, made smaller where it doesn't fit.
+#[must_use]
+pub fn centered(work: Rect, (width, height): (i32, i32)) -> Rect {
+    let size = (width.min(work.width()), height.min(work.height()));
+    let Point { x: left, y: top } = centered_origin(work, size);
+    Rect {
+        left,
+        top,
+        right: left + size.0,
+        bottom: top + size.1,
+    }
+}
+
+/// Where a window of `size` goes to be centred in `work`. Along an axis it
+/// doesn't fit, it starts at the work area's edge, so its title bar stays
+/// on screen.
+#[must_use]
+pub fn centered_origin(work: Rect, (width, height): (i32, i32)) -> Point {
+    Point {
+        x: work.left + ((work.width() - width) / 2).max(0),
+        y: work.top + ((work.height() - height) / 2).max(0),
     }
 }

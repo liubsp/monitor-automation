@@ -196,7 +196,15 @@ fn settings_opens_the_settings_window_and_exit_asks_to_shut_down() {
         "{:?}",
         output.open_windows
     );
+    assert_eq!(
+        harness.app.requests,
+        [PopupRequest::SettingsOpened(Some(
+            opening(Trigger::Click).anchor
+        ))],
+        "Settings opens on the icon's monitor"
+    );
 
+    harness.app.requests.clear();
     show(&mut harness, false);
     harness.click(Role::Button, "Exit");
     assert_eq!(harness.app.requests, [PopupRequest::Exit]);

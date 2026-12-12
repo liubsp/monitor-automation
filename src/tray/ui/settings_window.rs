@@ -80,6 +80,12 @@ impl SettingsWindow {
         Self::default()
     }
 
+    /// Whether the window is open: from its first frame until it closes.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.session.is_some()
+    }
+
     /// Draws Settings and runs it for one frame. Returns an error the
     /// application can't continue after.
     pub fn ui(

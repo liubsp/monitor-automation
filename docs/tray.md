@@ -43,6 +43,9 @@ opens, and when it switches an input. It does not poll in the background.
 
 ## Settings
 
+Settings opens centred on the monitor with the tray icon. Choosing Settings
+while it is open brings it to the front where it is.
+
 Settings has one card per connected monitor, with:
 
 - **Alias**: a short name shown instead of the stable ID, in the popup and on

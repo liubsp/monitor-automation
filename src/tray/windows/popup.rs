@@ -1,8 +1,8 @@
-//! The popup window's native side: tool-window style, rounded corners,
-//! monitors and their scale, moving, and the foreground.
+//! The tray windows' native side: the popup's tool-window style and rounded
+//! corners, monitors and their scale, moving and sizing, and the foreground.
 
 use super::from_rect;
-use crate::tray::geometry::{Point, Screen, WindowFrame};
+use crate::tray::geometry::{Point, Rect, Screen, WindowFrame};
 use std::{mem, time::Duration};
 use windows::{
     Win32::{
@@ -101,6 +101,21 @@ impl NativePopup {
                 0,
                 0,
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+    }
+
+    /// Moves and sizes the window without activating it.
+    pub fn set_rect(window: isize, rect: Rect) {
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd(window),
+                None,
+                rect.left,
+                rect.top,
+                rect.width(),
+                rect.height(),
+                SWP_NOZORDER | SWP_NOACTIVATE,
             )
         };
     }
