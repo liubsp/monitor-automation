@@ -4,14 +4,18 @@ pub mod topology;
 use self::{
     edid::{device_instance_from_path, load_edid_identity},
     topology::{
-        GdiMonitorRecord, PathRecord, PhysicalHandleRecord, TopologyError, associate_topology,
+        GdiMonitorRecord, PathRecord, PhysicalHandleRecord, TargetRecord, TopologyError,
+        associate_topology, inactive_targets,
     },
 };
 use crate::{
     identity::{MonitorId, MonitorIdentity},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
 };
-use std::{collections::HashMap, mem, ptr};
+use std::{
+    collections::{HashMap, HashSet},
+    mem, ptr,
+};
 use thiserror::Error;
 use windows::{
     Win32::{
@@ -28,17 +32,21 @@ use windows::{
             DestroyPhysicalMonitor, DisplayConfigGetDeviceInfo, GetCapabilitiesStringLength,
             GetDisplayConfigBufferSizes, GetNumberOfPhysicalMonitorsFromHMONITOR,
             GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, PHYSICAL_MONITOR,
-            QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig, SetVCPFeature,
+            QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QUERY_DISPLAY_CONFIG_FLAGS, QueryDisplayConfig,
+            SetVCPFeature,
         },
         Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LPARAM, RECT},
         Graphics::Gdi::{
-            EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+            DISPLAYCONFIG_PATH_ACTIVE, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
+            MONITORINFO, MONITORINFOEXW,
         },
     },
     core::{BOOL, Error as WindowsError},
 };
 
-pub fn enumerate() -> Result<Vec<DetectedMonitor>, BackendError> {
+/// The connected monitors. A failure that only leaves out the displays
+/// Windows isn't using goes to `warn`, and the others are still listed.
+pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendError> {
     let path_details = query_active_paths()?;
     let native_monitors = enumerate_gdi_monitors()?;
     let mut physical_monitors = Vec::new();
@@ -73,14 +81,14 @@ pub fn enumerate() -> Result<Vec<DetectedMonitor>, BackendError> {
         .map(|monitor| (monitor.record.physical_handle, monitor.handle))
         .collect::<HashMap<_, _>>();
 
-    associations
+    let mut monitors = associations
         .into_iter()
         .map(|association| {
-            let details = details_by_source
+            let details = &details_by_source
                 .get(&association.source_name)
-                .expect("association source came from path details");
-            let identity = load_edid_identity(&association.target_device_path)
-                .unwrap_or_else(|_| fallback_identity(details));
+                .expect("association source came from path details")
+                .target;
+            let identity = identity(details);
             let id = MonitorId::from_identity(&identity);
             let ddc = if let Some(physical_handle) = association.physical_handle {
                 DdcAccess::Available(Box::new(
@@ -103,58 +111,150 @@ pub fn enumerate() -> Result<Vec<DetectedMonitor>, BackendError> {
                 id,
                 identity,
                 connection: Connection {
-                    source_name: association.source_name,
+                    source_name: Some(association.source_name),
                     target_name: Some(connection_name(details.output_technology).to_owned()),
                 },
                 ddc,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, BackendError>>()?;
+
+    // The same monitor on a second cable has the same stable ID; it is
+    // already listed by the cable Windows uses.
+    let active_ids = monitors
+        .iter()
+        .map(|monitor| monitor.id.clone())
+        .collect::<HashSet<_>>();
+    let inactive = query_inactive_targets().unwrap_or_else(|error| {
+        warn(&format!(
+            "couldn't list the displays Windows isn't using: {error}"
+        ));
+        Vec::new()
+    });
+    let inactive = inactive
+        .into_iter()
+        .filter_map(|details| {
+            let identity = identity(&details);
+            let id = MonitorId::from_identity(&identity);
+            (!active_ids.contains(&id)).then(|| DetectedMonitor {
+                id,
+                identity,
+                connection: Connection {
+                    source_name: None,
+                    target_name: Some(connection_name(details.output_technology).to_owned()),
+                },
+                ddc: DdcAccess::NotInUse {
+                    description: details.friendly_name,
+                },
+            })
+        })
+        .collect::<Vec<_>>();
+    monitors.extend(inactive);
+    Ok(monitors)
 }
 
-struct PathDetails {
-    record: PathRecord,
+/// A display target and what Windows reports about the display on it.
+struct TargetDetails {
+    device_path: String,
     friendly_name: String,
     product_code: u16,
     manufacturer_code: u16,
     output_technology: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY,
 }
 
+struct PathDetails {
+    record: PathRecord,
+    target: TargetDetails,
+}
+
 fn query_active_paths() -> Result<Vec<PathDetails>, BackendError> {
-    let paths = query_display_config()?;
+    let paths = query_display_config(QDC_ONLY_ACTIVE_PATHS)?;
     paths
         .iter()
         .map(|path| {
             let source = source_name(path)?;
-            let target = target_name(path)?;
+            let target = target_details(path)?;
             Ok(PathDetails {
                 record: PathRecord {
                     source_name: wide_string(&source.viewGdiDeviceName),
-                    target_device_path: wide_string(&target.monitorDevicePath),
+                    target_device_path: target.device_path.clone(),
                 },
-                friendly_name: wide_string(&target.monitorFriendlyDeviceName),
-                product_code: target.edidProductCodeId,
-                manufacturer_code: target.edidManufactureId,
-                output_technology: path.targetInfo.outputTechnology,
+                target,
             })
         })
         .collect()
 }
 
-fn query_display_config() -> Result<Vec<DISPLAYCONFIG_PATH_INFO>, BackendError> {
+/// The displays that are connected but on no active path, such as the
+/// second screen in "PC screen only" mode.
+fn query_inactive_targets() -> Result<Vec<TargetDetails>, BackendError> {
+    let paths = query_display_config(QDC_ALL_PATHS)?;
+    // Every source a target could show is a path of its own, so each target
+    // is looked up once. One whose details can't be read is left out.
+    let mut looked_up = HashSet::new();
+    let (records, mut details): (Vec<_>, Vec<_>) = paths
+        .iter()
+        .filter(|path| path.targetInfo.targetAvailable.as_bool())
+        .filter(|path| {
+            let target = &path.targetInfo;
+            looked_up.insert((
+                target.adapterId.LowPart,
+                target.adapterId.HighPart,
+                target.id,
+                path.flags & DISPLAYCONFIG_PATH_ACTIVE != 0,
+            ))
+        })
+        .filter_map(|path| {
+            target_details(path).ok().map(|details| {
+                (
+                    TargetRecord {
+                        target_device_path: details.device_path.clone(),
+                        available: true,
+                        active: path.flags & DISPLAYCONFIG_PATH_ACTIVE != 0,
+                    },
+                    Some(details),
+                )
+            })
+        })
+        .unzip();
+    Ok(inactive_targets(&records)
+        .into_iter()
+        .filter_map(|index| details[index].take())
+        .collect())
+}
+
+fn target_details(path: &DISPLAYCONFIG_PATH_INFO) -> Result<TargetDetails, BackendError> {
+    let target = target_name(path)?;
+    Ok(TargetDetails {
+        device_path: wide_string(&target.monitorDevicePath),
+        friendly_name: wide_string(&target.monitorFriendlyDeviceName),
+        product_code: target.edidProductCodeId,
+        manufacturer_code: target.edidManufactureId,
+        output_technology: path.targetInfo.outputTechnology,
+    })
+}
+
+/// The identity from the display's EDID, or else from what Windows reports,
+/// the same whether or not the display is in use.
+fn identity(details: &TargetDetails) -> MonitorIdentity {
+    load_edid_identity(&details.device_path).unwrap_or_else(|_| fallback_identity(details))
+}
+
+fn query_display_config(
+    flags: QUERY_DISPLAY_CONFIG_FLAGS,
+) -> Result<Vec<DISPLAYCONFIG_PATH_INFO>, BackendError> {
     loop {
         let mut path_count = 0;
         let mut mode_count = 0;
-        let status = unsafe {
-            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
-        };
+        let status =
+            unsafe { GetDisplayConfigBufferSizes(flags, &mut path_count, &mut mode_count) };
         check_status("GetDisplayConfigBufferSizes", status.0)?;
 
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
         let status = unsafe {
             QueryDisplayConfig(
-                QDC_ONLY_ACTIVE_PATHS,
+                flags,
                 &mut path_count,
                 paths.as_mut_ptr(),
                 &mut mode_count,
@@ -408,9 +508,9 @@ fn check_status(operation: &'static str, status: u32) -> Result<(), BackendError
     }
 }
 
-fn fallback_identity(details: &PathDetails) -> MonitorIdentity {
-    let instance = device_instance_from_path(&details.record.target_device_path)
-        .unwrap_or_else(|_| details.record.target_device_path.clone());
+fn fallback_identity(details: &TargetDetails) -> MonitorIdentity {
+    let instance = device_instance_from_path(&details.device_path)
+        .unwrap_or_else(|_| details.device_path.clone());
     MonitorIdentity {
         manufacturer_id: decode_edid_manufacturer(details.manufacturer_code),
         product_code: details.product_code,

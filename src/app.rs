@@ -3,7 +3,7 @@ use crate::{
     config::Config,
     identity::{MonitorId, MonitorIdentity},
     input::{Input, InputName},
-    monitor::{Connection, DdcError, DdcValue, DetectedMonitor},
+    monitor::{Connection, DdcError, DdcValue, DetectedMonitor, NoHandle},
     profile::ProfileRegistry,
 };
 use std::{collections::BTreeMap, fmt};
@@ -14,6 +14,10 @@ const INPUT_SOURCE_VCP_CODE: u8 = 0x60;
 /// What people are told about a display that doesn't answer DDC/CI.
 pub const NO_DDC_RESPONSE: &str = "This display doesn't respond to DDC/CI, so its input can't \
                                    be switched. Some displays have a DDC/CI setting in their menu.";
+
+/// What people are told about a display that Windows isn't using.
+pub const NOT_IN_USE: &str =
+    "Windows isn't using this display. Turn it on in Display settings to control it.";
 
 /// A failure as people read it: a plain sentence, then the error behind it
 /// for diagnosis.
@@ -35,6 +39,27 @@ impl Problem {
         Self {
             message: message.to_owned(),
             detail: Some(error.to_string()),
+        }
+    }
+
+    /// Why a monitor without a DDC/CI handle can't be reached.
+    #[must_use]
+    pub fn no_handle(reason: &NoHandle) -> Self {
+        match reason {
+            NoHandle::NotInUse => Self {
+                message: NOT_IN_USE.to_owned(),
+                detail: None,
+            },
+            NoHandle::Unavailable(error) if error.is_no_response() => Self {
+                message: NO_DDC_RESPONSE.to_owned(),
+                detail: Some(error.to_string()),
+            },
+            NoHandle::Unavailable(error) => Self {
+                message: "Windows gives no DDC/CI access to this display, so its input can't be \
+                          switched."
+                    .to_owned(),
+                detail: Some(error.to_string()),
+            },
         }
     }
 }
@@ -134,7 +159,7 @@ impl MonitorService {
                 }
                 let (inputs, input_error) = match self.inputs(index) {
                     Ok(inputs) => (inputs, None),
-                    Err(InputsError::DdcUnavailable(_)) => (Vec::new(), None),
+                    Err(InputsError::NoHandle(_)) => (Vec::new(), None),
                     Err(InputsError::Capabilities(error)) => (Vec::new(), Some(error)),
                 };
                 let monitor = &self.monitors[index];
@@ -148,6 +173,7 @@ impl MonitorService {
                     inputs,
                     input_error,
                     ddc_error: monitor.ddc.error().map(ToString::to_string),
+                    in_use: monitor.ddc.in_use(),
                 })
             })
             .collect()
@@ -159,9 +185,9 @@ impl MonitorService {
         let raw_value = self.monitors[index]
             .ddc
             .handle_mut()
-            .map_err(|source| AppError::DdcUnavailable {
+            .map_err(|reason| AppError::NoDdc {
                 monitor_id: monitor_id.clone(),
-                source: source.clone(),
+                reason,
             })?
             .get_vcp_feature(INPUT_SOURCE_VCP_CODE)
             .map_err(|source| AppError::Ddc {
@@ -183,9 +209,9 @@ impl MonitorService {
         let index = self.resolve_index(selector)?;
         let monitor_id = self.monitors[index].id.clone();
         let inputs = self.inputs(index).map_err(|error| match error {
-            InputsError::DdcUnavailable(source) => AppError::DdcUnavailable {
+            InputsError::NoHandle(reason) => AppError::NoDdc {
                 monitor_id: monitor_id.clone(),
-                source,
+                reason,
             },
             InputsError::Capabilities(source) => AppError::Ddc {
                 monitor_id: monitor_id.clone(),
@@ -211,9 +237,9 @@ impl MonitorService {
         self.monitors[index]
             .ddc
             .handle_mut()
-            .map_err(|source| AppError::DdcUnavailable {
+            .map_err(|reason| AppError::NoDdc {
                 monitor_id: monitor_id.clone(),
-                source: source.clone(),
+                reason,
             })?
             .set_vcp_feature(INPUT_SOURCE_VCP_CODE, u16::from(input.value()))
             .map_err(|source| AppError::Ddc {
@@ -230,10 +256,17 @@ impl MonitorService {
         let monitor = &mut self.monitors[index];
         let (capabilities, input_source) = match monitor.ddc.handle_mut() {
             Ok(handle) => (
-                handle.capabilities(),
-                handle.get_vcp_feature(INPUT_SOURCE_VCP_CODE),
+                handle
+                    .capabilities()
+                    .map_err(|error| Problem::ddc(DdcOperation::ReadCapabilities, &error)),
+                handle
+                    .get_vcp_feature(INPUT_SOURCE_VCP_CODE)
+                    .map_err(|error| Problem::ddc(DdcOperation::ReadInput, &error)),
             ),
-            Err(error) => (Err(error.clone()), Err(error.clone())),
+            Err(reason) => (
+                Err(Problem::no_handle(&reason)),
+                Err(Problem::no_handle(&reason)),
+            ),
         };
         let capabilities = capabilities.map(|text| {
             let inputs = match capabilities::input_values(&text) {
@@ -264,6 +297,10 @@ impl MonitorService {
     /// leave out. Empty when there are none.
     fn inputs(&mut self, index: usize) -> Result<Vec<Input>, InputsError> {
         let monitor = &mut self.monitors[index];
+        // A profile's list would offer inputs that can't be reached.
+        if !monitor.ddc.in_use() {
+            return Err(InputsError::NoHandle(NoHandle::NotInUse));
+        }
         let profile = self.profiles.profile_for(&monitor.identity);
         let profile_values = profile
             .and_then(|profile| profile.inputs())
@@ -281,10 +318,7 @@ impl MonitorService {
                     Some(CachedInputs::Readable(values)) => values,
                     Some(CachedInputs::Unreadable) => return Err(unreadable()),
                     None => {
-                        let handle = monitor
-                            .ddc
-                            .handle_mut()
-                            .map_err(|error| InputsError::DdcUnavailable(error.clone()))?;
+                        let handle = monitor.ddc.handle_mut().map_err(InputsError::NoHandle)?;
                         let capabilities =
                             handle.capabilities().map_err(InputsError::Capabilities)?;
                         let values = match capabilities::input_values(&capabilities) {
@@ -364,7 +398,7 @@ fn input_value(raw_value: u16) -> u8 {
 }
 
 enum InputsError {
-    DdcUnavailable(DdcError),
+    NoHandle(NoHandle),
     Capabilities(DdcError),
 }
 
@@ -373,7 +407,7 @@ pub struct MonitorSummary {
     pub id: MonitorId,
     pub identity: MonitorIdentity,
     pub description: String,
-    pub source_name: String,
+    pub source_name: Option<String>,
     pub target_name: Option<String>,
     pub alias: Option<String>,
     /// The inputs the monitor can switch to, in its order. Empty when it has
@@ -382,6 +416,9 @@ pub struct MonitorSummary {
     /// Why the capabilities couldn't be read.
     pub input_error: Option<DdcError>,
     pub ddc_error: Option<String>,
+    /// Whether the display is part of the desktop. One that isn't is
+    /// connected but can't be controlled.
+    pub in_use: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,8 +434,8 @@ pub struct ProbeResult {
     /// What a profile for the monitor matches on.
     pub identity: MonitorIdentity,
     pub connection: Connection,
-    pub capabilities: Result<ProbeCapabilities, DdcError>,
-    pub input_source: Result<DdcValue, DdcError>,
+    pub capabilities: Result<ProbeCapabilities, Problem>,
+    pub input_source: Result<DdcValue, Problem>,
 }
 
 impl ProbeResult {
@@ -450,10 +487,9 @@ pub enum AppError {
         available: String,
     },
     #[error("monitor {monitor_id}: {}", self.problem())]
-    DdcUnavailable {
+    NoDdc {
         monitor_id: MonitorId,
-        #[source]
-        source: DdcError,
+        reason: NoHandle,
     },
     #[error("monitor {monitor_id}: {}", self.problem())]
     Ddc {
@@ -475,12 +511,7 @@ impl AppError {
             Self::Ddc {
                 operation, source, ..
             } => Problem::ddc(*operation, source),
-            Self::DdcUnavailable { source, .. } => Problem {
-                message: "Windows gives no DDC/CI access to this display, so its input can't be \
-                          switched."
-                    .to_owned(),
-                detail: Some(source.to_string()),
-            },
+            Self::NoDdc { reason, .. } => Problem::no_handle(reason),
             other => Problem {
                 message: other.to_string(),
                 detail: None,

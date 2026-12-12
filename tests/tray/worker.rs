@@ -1,5 +1,6 @@
 use crate::support::{identity, monitor_id};
 use monitor_automation::{
+    app::NOT_IN_USE,
     config::Config,
     identity::MonitorId,
     input::{Input, InputName},
@@ -301,6 +302,49 @@ fn read_and_write_errors_are_plain_per_monitor_results() {
             ..
         } if problem.message == "The input couldn't be switched."
             && problem.detail.as_deref().is_some_and(|detail| detail.contains("synthetic write failure"))
+    ));
+}
+
+#[test]
+fn a_shortcut_for_a_display_windows_isnt_using_says_why_it_cant_switch() {
+    let worker = Worker::spawn(
+        Config::default(),
+        registry(),
+        || {
+            let identity = identity("TV");
+            Ok::<_, String>(vec![DetectedMonitor {
+                id: MonitorId::from_identity(&identity),
+                identity,
+                connection: Connection {
+                    source_name: None,
+                    target_name: Some("Synthetic target".to_owned()),
+                },
+                ddc: DdcAccess::NotInUse {
+                    description: "Synthetic TV".to_owned(),
+                },
+            }])
+        },
+        || {},
+    );
+
+    // A shortcut press sends the same command as a click.
+    worker
+        .send(WorkerCommand::SetInput {
+            generation: 1,
+            operation: 2,
+            monitor_id: monitor_id("TV"),
+            input: name("hdmi-1"),
+        })
+        .expect("set");
+
+    assert!(matches!(
+        worker
+            .recv_timeout(Duration::from_secs(2))
+            .expect("result"),
+        WorkerEvent::SetReadBack {
+            result: Err(ref problem),
+            ..
+        } if problem.message == NOT_IN_USE && problem.detail.is_none()
     ));
 }
 
@@ -688,7 +732,7 @@ fn fake_monitor(
         id: MonitorId::from_identity(&identity),
         identity,
         connection: Connection {
-            source_name: "SYNTHETIC".to_owned(),
+            source_name: Some("SYNTHETIC".to_owned()),
             target_name: Some("Synthetic target".to_owned()),
         },
         ddc: DdcAccess::Available(Box::new(FakeHandle {

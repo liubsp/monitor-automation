@@ -7,6 +7,7 @@ pub mod icon;
 pub mod instance;
 pub mod popup;
 pub mod runtime;
+pub mod shell;
 pub mod startup;
 mod wide;
 

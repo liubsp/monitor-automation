@@ -57,6 +57,8 @@ pub enum PopupRequest {
     /// Settings was asked for. A Settings window that opens for it goes on
     /// the monitor of this anchor, the popup's.
     SettingsOpened(Option<Anchor>),
+    /// The Display page of the Windows settings was asked for.
+    OpenDisplaySettings,
     Exit,
     Fatal(String),
 }
@@ -159,6 +161,10 @@ impl PopupWindow {
             Some(PopupAction::OpenSettings) => {
                 ui.open_window(super::settings_window(), super::settings_options(look));
                 request = Some(PopupRequest::SettingsOpened(self.anchor));
+                hide = true;
+            }
+            Some(PopupAction::OpenDisplaySettings) => {
+                request = Some(PopupRequest::OpenDisplaySettings);
                 hide = true;
             }
             Some(PopupAction::Exit) => request = Some(PopupRequest::Exit),

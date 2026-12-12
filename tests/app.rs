@@ -112,7 +112,7 @@ fn monitor_with(
             id,
             identity,
             connection: Connection {
-                source_name: r"\\.\DISPLAY1".to_owned(),
+                source_name: Some(r"\\.\DISPLAY1".to_owned()),
                 target_name: Some("DisplayPort".to_owned()),
             },
             ddc: DdcAccess::Available(Box::new(handle)),
@@ -127,7 +127,7 @@ fn no_ddc_monitor(serial: &str) -> DetectedMonitor {
         id: MonitorId::from_identity(&identity),
         identity,
         connection: Connection {
-            source_name: r"\\.\DISPLAY2".to_owned(),
+            source_name: Some(r"\\.\DISPLAY2".to_owned()),
             target_name: Some("HDMI".to_owned()),
         },
         ddc: DdcAccess::Unavailable {

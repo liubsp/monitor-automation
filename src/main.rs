@@ -14,7 +14,7 @@ fn main() -> ExitCode {
     let code = run(
         std::env::args_os(),
         &store,
-        backend::enumerate,
+        || backend::enumerate(&|warning| eprintln!("{warning}")),
         &mut stdout,
         &mut stderr,
     );

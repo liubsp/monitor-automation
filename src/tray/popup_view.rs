@@ -27,7 +27,7 @@ pub enum MessageKind {
     Error,
 }
 
-/// One monitor.
+/// One monitor, or a connected display Windows isn't using.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonitorSection {
     pub monitor_id: MonitorId,
@@ -45,6 +45,8 @@ pub enum SectionBody {
     Inputs(Vec<InputRow>),
     /// Why the monitor offers no inputs.
     Notice(Note),
+    /// The display is connected, but Windows isn't using it.
+    NotInUse,
 }
 
 /// A short message in a monitor's card, with the error behind it as a
@@ -104,10 +106,15 @@ pub fn popup_content(state: &PopupState, shortcuts: &[ShortcutRegistration]) -> 
     if state.monitors().is_empty() {
         return message(MessageKind::Empty, "No monitors found.");
     }
+    // Displays Windows isn't using go last.
+    let (in_use, idle): (Vec<_>, Vec<_>) = state
+        .monitors()
+        .iter()
+        .partition(|monitor| monitor.summary.in_use);
     PopupContent::Monitors(
-        state
-            .monitors()
-            .iter()
+        in_use
+            .into_iter()
+            .chain(idle)
             .map(|monitor| section(monitor, shortcuts))
             .collect(),
     )
@@ -116,7 +123,7 @@ pub fn popup_content(state: &PopupState, shortcuts: &[ShortcutRegistration]) -> 
 fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> MonitorSection {
     let summary = &monitor.summary;
     let body = match notice(monitor) {
-        Some(text) => SectionBody::Notice(text),
+        Some(body) => body,
         None => SectionBody::Inputs(
             summary
                 .inputs
@@ -140,28 +147,37 @@ fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> Monito
             .model_name
             .clone()
             .unwrap_or_else(|| summary.description.clone()),
-        error: monitor.error.as_ref().map(Note::from),
+        // The card of a display Windows isn't using already says why a
+        // shortcut for it can't switch.
+        error: monitor
+            .error
+            .as_ref()
+            .filter(|_| summary.in_use)
+            .map(Note::from),
         body,
     }
 }
 
 /// Why `monitor` offers no inputs, if it offers none.
-fn notice(monitor: &MonitorState) -> Option<Note> {
+fn notice(monitor: &MonitorState) -> Option<SectionBody> {
     let summary = &monitor.summary;
-    if summary.ddc_error.is_some() {
-        Some(Note::plain(NO_DDC_RESPONSE))
+    let note = if !summary.in_use {
+        return Some(SectionBody::NotInUse);
+    } else if summary.ddc_error.is_some() {
+        Note::plain(NO_DDC_RESPONSE)
     } else if let Some(error) = &summary.input_error {
         // A display that doesn't answer is fully explained without the error.
         let problem = Problem::ddc(DdcOperation::ReadCapabilities, error);
-        Some(Note {
+        Note {
             text: problem.message,
             detail: problem.detail.filter(|_| !error.is_no_response()),
-        })
+        }
     } else if summary.inputs.is_empty() {
-        Some(Note::plain("This monitor doesn't report input switching."))
+        Note::plain("This monitor doesn't report input switching.")
     } else {
-        None
-    }
+        return None;
+    };
+    Some(SectionBody::Notice(note))
 }
 
 fn shortcut_for(

@@ -1,5 +1,8 @@
-use crate::support::{HDMI_1, connected, generation, monitor_id, registration, summary, usb_c};
+use crate::support::{
+    HDMI_1, connected, generation, monitor_id, not_in_use, registration, summary, usb_c,
+};
 use monitor_automation::{
+    app::{NOT_IN_USE, Problem},
     monitor::DdcError,
     tray::{
         popup_state::PopupState,
@@ -88,7 +91,7 @@ fn monitors_without_ddc_or_input_switching_each_show_one_message_and_no_inputs()
         .iter()
         .map(|section| match &section.body {
             SectionBody::Notice(note) => note.clone(),
-            SectionBody::Inputs(rows) => panic!("expected a notice, got {rows:?}"),
+            other => panic!("expected a notice, got {other:?}"),
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -122,6 +125,29 @@ fn monitors_without_ddc_or_input_switching_each_show_one_message_and_no_inputs()
         3,
         "other monitors keep their inputs"
     );
+}
+
+#[test]
+fn a_shortcut_pressed_for_a_display_windows_isnt_using_adds_no_second_explanation() {
+    let mut state = connected(vec![not_in_use("TV")]);
+    let command = state.request_set(monitor_id("TV"), HDMI_1.name());
+    let monitor_automation::tray::worker::WorkerCommand::SetInput { operation, .. } = command
+    else {
+        panic!("expected a set, got {command:?}");
+    };
+    state.apply(WorkerEvent::SetReadBack {
+        generation: 1,
+        operation,
+        monitor_id: monitor_id("TV"),
+        result: Err(Problem {
+            message: NOT_IN_USE.to_owned(),
+            detail: None,
+        }),
+    });
+
+    let sections = sections(&state);
+    assert_eq!(sections[0].body, SectionBody::NotInUse);
+    assert_eq!(sections[0].error, None, "the card already says why");
 }
 
 #[test]
@@ -163,6 +189,6 @@ fn sections(state: &PopupState) -> Vec<MonitorSection> {
 fn rows(body: &SectionBody) -> &[InputRow] {
     match body {
         SectionBody::Inputs(rows) => rows,
-        SectionBody::Notice(note) => panic!("expected inputs, got notice {note:?}"),
+        other => panic!("expected inputs, got {other:?}"),
     }
 }

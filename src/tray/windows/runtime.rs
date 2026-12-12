@@ -29,6 +29,7 @@ use std::{
     io::Write,
     panic::{AssertUnwindSafe, catch_unwind},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use windows::{
@@ -61,7 +62,7 @@ const WINDOW_TITLE: &str = "Monitor Automation Tray";
 const TASKBAR_CREATED: &str = "TaskbarCreated";
 const LOG_VARIABLE: &str = "MONITOR_AUTOMATION_TRAY_LOG";
 
-pub type Log = Rc<dyn Fn(&str)>;
+pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// A tray activation: the point the shell sent with it, in physical pixels,
 /// and what triggered it.
@@ -474,7 +475,7 @@ pub fn start(
         queue.clone(),
         taskbar_created,
         repeat,
-        Rc::clone(&log),
+        Arc::clone(&log),
     )))
     .map_err(|error| format!("failed to create the tray window: {error}"))?;
     let _ =
@@ -488,7 +489,13 @@ pub fn start(
     // takes a restart, as the docs say. Reloading them with the settings
     // would matter once people edit profiles often.
     let (profiles, profile_error) = ProfileRegistry::load(&store.profiles_path());
-    let worker = Worker::spawn(Config::default(), profiles, backend::enumerate, wake);
+    let warn = Arc::clone(&log);
+    let worker = Worker::spawn(
+        Config::default(),
+        profiles,
+        move || backend::enumerate(&*warn),
+        wake,
+    );
     let coordinator = Coordinator::new(store, worker, hotkeys.clone(), startup, profile_error)?;
     Ok(Runtime::new(queue, log, window, icon, hotkeys, coordinator))
 }
@@ -498,12 +505,15 @@ pub fn start(
 #[must_use]
 pub fn log_from_environment() -> Log {
     let Some(path) = std::env::var_os(LOG_VARIABLE) else {
-        return Rc::new(|_: &str| {});
+        return Arc::new(|_: &str| {});
     };
     let started = Instant::now();
-    Rc::new(move |line: &str| {
+    Arc::new(move |line: &str| {
+        // One write per line, so lines from the UI and worker threads don't
+        // interleave in the appended file.
+        let entry = format!("[{:>8} ms] {line}\n", started.elapsed().as_millis());
         if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(file, "[{:>8} ms] {line}", started.elapsed().as_millis());
+            let _ = file.write_all(entry.as_bytes());
         }
     })
 }

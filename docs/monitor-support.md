@@ -22,8 +22,10 @@ missing.
   DDC/CI request and nothing answered. Look for a DDC/CI setting in the
   display's menu and turn it on. Many TVs don't support DDC/CI at all.
 - A display can only be controlled while Windows uses it as part of the
-  desktop. A display that Windows has turned off, for example the second
-  screen in "PC screen only" mode, can't be reached.
+  desktop. A display that is plugged in but turned off in Windows, for
+  example the second screen in "PC screen only" mode, shows as not in use
+  (`ddc=not-in-use` in `list`) and can't be reached until you turn it on in
+  Display settings. Its alias and stable ID stay the same either way.
 - `probe` prints the identity even when DDC/CI fails, so you can see which
   display is which.
 

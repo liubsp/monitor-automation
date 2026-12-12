@@ -3,7 +3,7 @@ use crate::{
     config::{Config, ConfigError, ConfigStore},
     identity::MonitorId,
     input::{Input, InputName},
-    monitor::{Connection, DetectedMonitor},
+    monitor::DetectedMonitor,
     profile::ProfileRegistry,
 };
 use clap::{Parser, Subcommand};
@@ -156,14 +156,15 @@ fn run_monitor<Out: Write, ErrOut: Write>(
                     None => input_names(&monitor.inputs),
                 };
 
-                let connection = monitor
-                    .target_name
-                    .as_deref()
-                    .unwrap_or(&monitor.source_name);
-                let ddc = monitor
-                    .ddc_error
-                    .as_deref()
-                    .map_or("available".to_owned(), |error| format!("error:{error}"));
+                let connection = connection_name(
+                    monitor.target_name.as_deref(),
+                    monitor.source_name.as_deref(),
+                );
+                let ddc = match &monitor.ddc_error {
+                    _ if !monitor.in_use => "not-in-use".to_owned(),
+                    Some(error) => format!("error:{error}"),
+                    None => "available".to_owned(),
+                };
                 if writeln!(
                     stdout,
                     "{label}\tmodel={}\tinputs={inputs}\tddc={ddc}\tconnection={connection}",
@@ -222,11 +223,9 @@ fn print_probe<Out: Write, ErrOut: Write>(
     let one_line = |text: &str| text.replace(['\r', '\n', '\t'], " ");
     let identity = &probe.identity;
     let mut problems = Vec::new();
-    let mut failed = |operation, error| {
-        let problem = Problem::ddc(operation, error);
-        let field = format!("error:{}", problem.message);
-        problems.push(problem);
-        field
+    let mut failed = |problem: &Problem| {
+        problems.push(problem.clone());
+        format!("error:{}", problem.message)
     };
     let mut fields = vec![
         probe.monitor_id.to_string(),
@@ -239,7 +238,13 @@ fn print_probe<Out: Write, ErrOut: Write>(
                 .as_deref()
                 .map_or("-".to_owned(), one_line)
         ),
-        format!("connection={}", connection_name(&probe.connection)),
+        format!(
+            "connection={}",
+            connection_name(
+                probe.connection.target_name.as_deref(),
+                probe.connection.source_name.as_deref()
+            )
+        ),
     ];
     let inputs = probe
         .capabilities
@@ -266,10 +271,7 @@ fn print_probe<Out: Write, ErrOut: Write>(
             format!("input-source=0x{:04x}", source.current),
             format!("maximum=0x{:04x}", source.maximum),
         ]),
-        (Err(error), _) => fields.push(format!(
-            "current={}",
-            failed(DdcOperation::ReadInput, error)
-        )),
+        (Err(problem), _) => fields.push(format!("current={}", failed(problem))),
         (Ok(_), None) => unreachable!("a read input source has a current value"),
     }
     if let Some((_, names)) = &inputs {
@@ -279,12 +281,14 @@ fn print_probe<Out: Write, ErrOut: Write>(
         "capabilities={}",
         match &probe.capabilities {
             Ok(capabilities) => one_line(&capabilities.text),
-            Err(error) => failed(DdcOperation::ReadCapabilities, error),
+            Err(problem) => failed(problem),
         }
     ));
     if writeln!(stdout, "{}", fields.join("\t")).is_err() {
         return output_error(stderr);
     }
+    // A monitor without DDC/CI fails both reads for the same reason.
+    problems.dedup();
     for problem in &problems {
         let _ = writeln!(stderr, "monitor {}: {problem}", probe.monitor_id);
     }
@@ -292,11 +296,8 @@ fn print_probe<Out: Write, ErrOut: Write>(
 }
 
 /// The connection type, or else the display source's name.
-fn connection_name(connection: &Connection) -> &str {
-    connection
-        .target_name
-        .as_deref()
-        .unwrap_or(&connection.source_name)
+fn connection_name<'a>(target_name: Option<&'a str>, source_name: Option<&'a str>) -> &'a str {
+    target_name.or(source_name).unwrap_or("-")
 }
 
 /// The inputs' config names, comma-separated, or `-` when there are none.
@@ -335,6 +336,6 @@ fn app_error_code(error: &AppError) -> i32 {
         | AppError::DisconnectedAlias { .. }
         | AppError::NoInputSwitching { .. }
         | AppError::UnknownInput { .. } => 2,
-        AppError::DdcUnavailable { .. } | AppError::Ddc { .. } | AppError::Output(_) => 1,
+        AppError::NoDdc { .. } | AppError::Ddc { .. } | AppError::Output(_) => 1,
     }
 }

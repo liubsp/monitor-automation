@@ -20,6 +20,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use windows::Win32::{
@@ -425,7 +426,7 @@ fn triggers(queue: &EventQueue) -> Vec<Trigger> {
 }
 
 fn quiet_log() -> Log {
-    Rc::new(|_: &str| {})
+    Arc::new(|_: &str| {})
 }
 
 struct Guard {

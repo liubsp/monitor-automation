@@ -23,7 +23,11 @@ These modules contain no platform code and serve both programs:
 
 `backend::windows` finds monitors through the Windows display topology and
 the physical-monitor API, and talks DDC/CI through Windows calls. No other
-monitor software is needed.
+monitor software is needed. It also reports displays that are connected but
+on no active path; they get the same stable ID as when they are in use, but
+no DDC/CI handle. If Windows can't list those, the displays in use are still
+listed, and the problem goes to stderr from the command line and to the log
+from the tray app.
 
 ## Tray app
 

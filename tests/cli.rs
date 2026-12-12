@@ -75,6 +75,19 @@ fn failing_monitor(error: DdcError) -> DetectedMonitor {
     monitor
 }
 
+/// A monitor that is connected but not part of the desktop.
+fn idle_monitor() -> DetectedMonitor {
+    let (mut monitor, _) = fake_monitor();
+    monitor.ddc = DdcAccess::NotInUse {
+        description: "PANEL".to_owned(),
+    };
+    monitor.connection.source_name = None;
+    monitor
+}
+
+const NOT_IN_USE: &str =
+    "Windows isn't using this display. Turn it on in Display settings to control it.";
+
 fn silent_monitor() -> DetectedMonitor {
     failing_monitor(DdcError::with_code(RAW_I2C_FAILURE, I2C_TRANSMIT_FAILED))
 }
@@ -95,7 +108,7 @@ fn fake_monitor() -> (DetectedMonitor, Arc<Mutex<FakeState>>) {
             id,
             identity,
             connection: Connection {
-                source_name: r"\\.\DISPLAY1".to_owned(),
+                source_name: Some(r"\\.\DISPLAY1".to_owned()),
                 target_name: Some("DisplayPort".to_owned()),
             },
             ddc: DdcAccess::Available(Box::new(FakeHandle {
@@ -384,6 +397,58 @@ fn probe_of_a_display_that_doesnt_answer_still_prints_its_identity() {
         assert!(probe.stdout.contains(&field), "{field}: {}", probe.stdout);
     }
     assert!(probe.stderr.contains(RAW_I2C_FAILURE), "{}", probe.stderr);
+}
+
+#[test]
+fn a_display_windows_isnt_using_is_listed_and_commands_on_it_say_why_they_cant() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let id = idle_monitor().id.to_string();
+    let run = |args: &[&str]| {
+        let mut monitor = Some(idle_monitor());
+        let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+        invoke(
+            std::iter::once("monitor-automation").chain(args.iter().copied()),
+            &store,
+            &mut enumerate,
+        )
+    };
+
+    let listed = run(&["list"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert!(
+        listed
+            .stdout
+            .contains("\tinputs=-\tddc=not-in-use\tconnection=DisplayPort\n"),
+        "{}",
+        listed.stdout
+    );
+
+    for args in [vec!["get", id.as_str()], vec!["set", id.as_str(), "hdmi-1"]] {
+        let result = run(&args);
+        assert_eq!(result.code, 1, "{args:?}");
+        assert!(
+            result.stderr.contains(NOT_IN_USE),
+            "{args:?}: {}",
+            result.stderr
+        );
+    }
+
+    let probe = run(&["probe", id.as_str()]);
+    for field in [
+        "\tmanufacturer=SYN\t",
+        "\tproduct=0x0001\t",
+        "\tmodel=PANEL\t",
+        "\tconnection=DisplayPort\t",
+    ] {
+        assert!(probe.stdout.contains(field), "{field}: {}", probe.stdout);
+    }
+    assert_eq!(
+        probe.stderr.matches(NOT_IN_USE).count(),
+        1,
+        "the reason is given once: {}",
+        probe.stderr
+    );
 }
 
 const PANEL_PROFILE: &str = "(version: 1, profiles: [(name: \"Synthetic panel\", \

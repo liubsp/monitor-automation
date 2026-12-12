@@ -31,11 +31,15 @@ pub struct MonitorSettingsSection {
     pub alias: String,
     /// Why the alias can't be saved.
     pub alias_status: Option<String>,
+    /// Whether Windows uses the display. One it doesn't use shows no
+    /// shortcuts, since its inputs are unknown, and keeps its saved ones.
+    pub in_use: bool,
     pub shortcuts: Vec<ShortcutSettingsRow>,
 }
 
 #[derive(Clone, Debug)]
 struct ConnectedMonitor {
+    in_use: bool,
     monitor_id: MonitorId,
     model: String,
     inputs: Vec<Input>,
@@ -179,6 +183,7 @@ impl SettingsModel {
         self.connected = monitors
             .iter()
             .map(|monitor| ConnectedMonitor {
+                in_use: monitor.in_use,
                 monitor_id: monitor.id.clone(),
                 model: monitor
                     .identity
@@ -225,8 +230,10 @@ impl SettingsModel {
                     model: monitor.model.clone(),
                     alias: draft.alias.clone(),
                     alias_status: self.alias_statuses.get(&monitor.monitor_id).cloned(),
+                    in_use: monitor.in_use,
                     shortcuts: offered
                         .chain(withdrawn)
+                        .filter(|_| monitor.in_use)
                         .map(|(name, label, offered)| {
                             let key = (monitor.monitor_id.clone(), name);
                             ShortcutSettingsRow {

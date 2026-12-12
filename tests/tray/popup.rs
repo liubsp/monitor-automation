@@ -1,4 +1,4 @@
-use crate::support::{DISPLAYPORT, connected, generation, monitor_id, summary, usb_c};
+use crate::support::{DISPLAYPORT, connected, generation, monitor_id, not_in_use, summary, usb_c};
 use cpui::{Key, Ui, Window, accesskit::AriaCurrent};
 use cpui_test::{Harness, Role, Setup};
 use monitor_automation::{
@@ -25,6 +25,7 @@ use monitor_automation::{
 use std::{
     cell::RefCell,
     rc::Rc,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use windows::Win32::{
@@ -169,6 +170,43 @@ fn unknown_and_failed_reads_keep_inputs_enabled_and_unusable_monitors_only_expla
     );
     assert!(label_containing(&harness, "input switching"));
     assert!(label_containing(&harness, "DDC/CI"));
+}
+
+#[test]
+fn a_display_windows_isnt_using_shows_last_with_why_and_a_link_to_display_settings() {
+    let mut harness = popup(FakeSource::connected(vec![
+        not_in_use("TV"),
+        summary("ONE"),
+    ]));
+    show(&mut harness, false);
+
+    let labels = harness
+        .all(Role::Label)
+        .iter()
+        .filter_map(|label| label.name().map(|name| name.to_string()))
+        .collect::<Vec<_>>();
+    let position = |text: &str| labels.iter().position(|label| label == text);
+    assert!(
+        position("Panel ONE") < position("Panel TV") && position("Panel ONE").is_some(),
+        "{labels:?}"
+    );
+    assert!(label_containing(
+        &harness,
+        "Windows isn't using this display."
+    ));
+    let links = harness
+        .all(Role::Link)
+        .iter()
+        .filter_map(|link| link.name().map(|name| name.to_string()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links,
+        ["USB-C", "DisplayPort 1", "HDMI 1", "Display settings"],
+        "no inputs for the display Windows isn't using"
+    );
+
+    harness.click(Role::Link, "Display settings");
+    assert_eq!(harness.app.requests, [PopupRequest::OpenDisplaySettings]);
 }
 
 #[test]
@@ -574,7 +612,7 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
 /// trigger.
 fn activations(sequence: &[u32], start: Instant) -> Vec<Trigger> {
     let queue = EventQueue::new(|| {});
-    let mut window = WindowState::new(queue.clone(), 0xc123, DOUBLE_CLICK, Rc::new(|_: &str| {}));
+    let mut window = WindowState::new(queue.clone(), 0xc123, DOUBLE_CLICK, Arc::new(|_: &str| {}));
     for (step, event) in sequence.iter().enumerate() {
         let at = start + Duration::from_millis(40 * step as u64);
         let lparam = LPARAM(((ICON_ID << 16) | event) as isize);
@@ -599,7 +637,7 @@ struct Tray {
 impl Tray {
     fn new() -> Self {
         let queue = EventQueue::new(|| {});
-        let state = WindowState::new(queue.clone(), 0xc123, DOUBLE_CLICK, Rc::new(|_: &str| {}));
+        let state = WindowState::new(queue.clone(), 0xc123, DOUBLE_CLICK, Arc::new(|_: &str| {}));
         Self {
             queue,
             state,

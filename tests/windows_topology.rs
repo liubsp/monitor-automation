@@ -5,7 +5,8 @@ use monitor_automation::{
         decode_edid_manufacturer,
         edid::{device_instance_from_path, parse_edid_identity},
         topology::{
-            GdiMonitorRecord, PathRecord, PhysicalHandleRecord, TopologyError, associate_topology,
+            GdiMonitorRecord, PathRecord, PhysicalHandleRecord, TargetRecord, TopologyError,
+            associate_topology, inactive_targets,
         },
     },
     identity::MonitorId,
@@ -102,6 +103,25 @@ fn multiple_physical_handles_are_rejected_instead_of_paired_by_order() {
 }
 
 #[test]
+fn a_connected_display_windows_isnt_using_is_listed_once() {
+    let targets = [
+        target("DISPLAY#ACM1234#ACTIVE", true, true),
+        // The same target on another, inactive path.
+        target("DISPLAY#ACM1234#ACTIVE", true, false),
+        target("DISPLAY#TVS0001#IDLE", true, false),
+        target("DISPLAY#TVS0001#IDLE", true, false),
+        target("DISPLAY#ACM5678#UNPLUGGED", false, false),
+    ];
+
+    let inactive = inactive_targets(&targets)
+        .into_iter()
+        .map(|index| targets[index].target_device_path.as_str())
+        .collect::<Vec<_>>();
+
+    assert_eq!(inactive, ["DISPLAY#TVS0001#IDLE"]);
+}
+
+#[test]
 fn synthetic_edid_parses_model_and_text_serial() {
     let bytes = synthetic_edid(Some("SERIAL-ONE"), 65536);
 
@@ -161,6 +181,14 @@ fn path(source_name: &str, target_device_path: &str) -> PathRecord {
     PathRecord {
         source_name: source_name.to_owned(),
         target_device_path: target_device_path.to_owned(),
+    }
+}
+
+fn target(target_device_path: &str, available: bool, active: bool) -> TargetRecord {
+    TargetRecord {
+        target_device_path: target_device_path.to_owned(),
+        available,
+        active,
     }
 }
 

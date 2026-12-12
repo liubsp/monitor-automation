@@ -62,7 +62,7 @@ mod render {
 
     const SCALE: f32 = 1.5;
     /// Tall enough for the whole Settings form without scrolling.
-    const SETTINGS_HEIGHT: f32 = 1100.0;
+    const SETTINGS_HEIGHT: f32 = 1300.0;
 
     /// The fictional model's USB-C port uses a vendor code, which its profile
     /// names.
@@ -79,8 +79,10 @@ mod render {
         ],
     )"#;
 
-    /// A fictional monitor's identity, capabilities, and current input.
+    /// A fictional monitor's identity, capabilities, and current input, and
+    /// whether Windows uses it.
     struct Fake {
+        in_use: bool,
         manufacturer: &'static str,
         product_code: u16,
         model: &'static str,
@@ -89,8 +91,9 @@ mod render {
         current: u16,
     }
 
-    const MONITORS: [Fake; 3] = [
+    const MONITORS: [Fake; 4] = [
         Fake {
+            in_use: true,
             manufacturer: "XEX",
             product_code: 0x0001,
             model: "Example 27Q",
@@ -99,6 +102,7 @@ mod render {
             current: 0x0f,
         },
         Fake {
+            in_use: true,
             manufacturer: "XEX",
             product_code: 0x0002,
             model: "Example 32U",
@@ -107,12 +111,22 @@ mod render {
             current: 0x11,
         },
         Fake {
+            in_use: true,
             manufacturer: "XSM",
             product_code: 0x0003,
             model: "Sample 24",
             serial: "0003",
             capabilities: "(prot(monitor)type(lcd)model(Sample 24)vcp(10 12)mccs_ver(2.2))",
             current: 0x0f,
+        },
+        Fake {
+            in_use: false,
+            manufacturer: "XTV",
+            product_code: 0x0004,
+            model: "Sample TV",
+            serial: "0004",
+            capabilities: "",
+            current: 0,
         },
     ];
 
@@ -160,14 +174,20 @@ mod render {
             id: MonitorId::from_identity(&identity),
             identity,
             connection: Connection {
-                source_name: format!(r"\\.\DISPLAY{}", index + 1),
+                source_name: fake.in_use.then(|| format!(r"\\.\DISPLAY{}", index + 1)),
                 target_name: None,
             },
-            ddc: DdcAccess::Available(Box::new(FakeDdc {
-                model: fake.model,
-                capabilities: fake.capabilities,
-                current: fake.current,
-            })),
+            ddc: if fake.in_use {
+                DdcAccess::Available(Box::new(FakeDdc {
+                    model: fake.model,
+                    capabilities: fake.capabilities,
+                    current: fake.current,
+                }))
+            } else {
+                DdcAccess::NotInUse {
+                    description: fake.model.to_owned(),
+                }
+            },
         }
     }
 
@@ -178,7 +198,7 @@ mod render {
     /// The first monitor has an alias and two shortcuts; the second has one
     /// shortcut and no alias.
     fn config() -> Config {
-        let [desk, side, _] = &MONITORS;
+        let [desk, side, ..] = &MONITORS;
         let mut config = Config::default();
         config
             .set_alias(id(desk), "Desk", &[])

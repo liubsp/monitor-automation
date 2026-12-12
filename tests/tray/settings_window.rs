@@ -1,6 +1,6 @@
 use crate::support::{
-    HDMI_1, HDMI_2, TestCoordinator, World, configured, monitor_config, monitor_id, shortcut,
-    summary, usb_c,
+    HDMI_1, HDMI_2, TestCoordinator, World, configured, monitor_config, monitor_id, not_in_use,
+    shortcut, summary, usb_c,
 };
 use cpui::{Key, Ui, accesskit::Toggled};
 use cpui_test::{Element, Harness, Role, Setup};
@@ -79,6 +79,48 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
     assert!(
         label(&harness, "hdmi-2 shortcut").is_none(),
         "a cleared and saved withdrawn row goes"
+    );
+}
+
+#[test]
+fn a_display_windows_isnt_using_keeps_an_editable_alias_and_its_saved_shortcuts() {
+    let world = new_world(Ok(configured(
+        "TV",
+        Some("Living room"),
+        &[(HDMI_1, "Ctrl+Alt+5")],
+    )));
+    let mut coordinator = world.coordinator();
+    world.connect_monitors(&mut coordinator, vec![summary("ONE"), not_in_use("TV")]);
+    let mut harness = open(
+        &world,
+        coordinator,
+        (look().sizes.settings_window.0, 1400.0),
+    );
+
+    assert_eq!(aliases(&harness), ["", "Living room"]);
+    assert_eq!(
+        labels_ending(&harness, " shortcut"),
+        [
+            "USB-C shortcut",
+            "DisplayPort 1 shortcut",
+            "HDMI 1 shortcut"
+        ],
+        "a display Windows isn't using has no shortcut rows"
+    );
+    assert!(label_containing(
+        &harness,
+        "Windows isn't using this display"
+    ));
+
+    set_alias(&mut harness, 1, "TV");
+    harness.click(Role::Button, "Save");
+
+    let saved = world.storage.borrow().saved.last().unwrap().monitors[&monitor_id("TV")].clone();
+    assert_eq!(saved.alias.as_deref(), Some("TV"));
+    assert_eq!(
+        saved.shortcuts,
+        BTreeMap::from([(HDMI_1.name(), shortcut("Ctrl+Alt+5"))]),
+        "its shortcuts are kept as they were"
     );
 }
 

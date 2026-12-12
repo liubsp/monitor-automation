@@ -37,6 +37,7 @@ use crate::{
             capture::KeyCapture,
             popup::{NativePopup, cursor, double_click_time},
             runtime::{self, Log, NativeRuntime, RuntimeRequest},
+            shell,
         },
     },
 };
@@ -44,7 +45,7 @@ use cpui::{
     App, AppControl, Options, Ui, Waker, Window,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Instant};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
 const APP_TITLE: &str = "Monitor Automation";
 
@@ -218,6 +219,11 @@ impl TrayApp {
                     self.settings_anchor = anchor;
                 }
             }
+            Some(PopupRequest::OpenDisplaySettings) => {
+                if let Err(error) = shell::open_display_settings() {
+                    (self.log)(&format!("Display settings didn't open: {error}"));
+                }
+            }
             Some(request) => {
                 self.request = Some(request);
                 ui.waker().wake();
@@ -275,7 +281,7 @@ impl App for TrayApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !std::mem::replace(&mut self.started, true) {
             let waker = app.waker();
-            match runtime::start(move || waker.wake(), Rc::clone(&self.log)) {
+            match runtime::start(move || waker.wake(), Arc::clone(&self.log)) {
                 Ok(runtime) => {
                     (self.log)("tray runtime started");
                     // An unreadable settings file leaves no shortcut active,
@@ -299,7 +305,7 @@ impl App for TrayApp {
             Some(PopupRequest::Exit) => requests.push(RuntimeRequest::Exit),
             Some(PopupRequest::Fatal(error)) => requests.push(RuntimeRequest::Fatal(error)),
             // Handled as the popup draws.
-            Some(PopupRequest::SettingsOpened(_)) | None => {}
+            Some(PopupRequest::SettingsOpened(_) | PopupRequest::OpenDisplaySettings) | None => {}
         }
         for request in requests {
             match request {

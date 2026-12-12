@@ -11,8 +11,13 @@ use cpui::{Color, IconName, Response, Style, Ui};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupAction {
-    SelectInput { monitor: MonitorId, input: Input },
+    SelectInput {
+        monitor: MonitorId,
+        input: Input,
+    },
     OpenSettings,
+    /// Opens the Display page of the Windows settings.
+    OpenDisplaySettings,
     Exit,
 }
 
@@ -68,11 +73,8 @@ fn body(
             let mut action = None;
             for section in sections {
                 ui.key(section.monitor_id.as_str(), |ui| {
-                    if let Some(input) = monitor_card(ui, look, section, focus_first) {
-                        action = Some(PopupAction::SelectInput {
-                            monitor: section.monitor_id.clone(),
-                            input,
-                        });
+                    if let Some(chosen) = monitor_card(ui, look, section, focus_first) {
+                        action = Some(chosen);
                     }
                 });
             }
@@ -121,9 +123,14 @@ fn monitor_card(
     look: &Look,
     section: &MonitorSection,
     focus_first: &mut bool,
-) -> Option<Input> {
+) -> Option<PopupAction> {
     let theme = ui.theme();
     let palette = *look.palette(&theme);
+    // A display Windows isn't using is greyed out.
+    let title_color = match section.body {
+        SectionBody::NotInUse => palette.text_secondary,
+        _ => palette.foreground,
+    };
     ui.container(components::card(look, &theme).p(look.space.xs))
         .children(|ui| {
             ui.column()
@@ -132,7 +139,11 @@ fn monitor_card(
                 .pt(look.space.s)
                 .pb(look.space.s)
                 .children(|ui| {
-                    ui.text(&section.title).font_semibold().truncate().w_fill();
+                    ui.text(&section.title)
+                        .font_semibold()
+                        .text_color(title_color)
+                        .truncate()
+                        .w_fill();
                     ui.text(&section.subtitle)
                         .text_size(look.text.caption)
                         .text_color(palette.text_secondary)
@@ -147,6 +158,7 @@ fn monitor_card(
                     notice(ui, look, note, IconName::Warning, palette.warning);
                     None
                 }
+                SectionBody::NotInUse => not_in_use(ui, look),
                 SectionBody::Inputs(rows) => {
                     let mut clicked = None;
                     ui.column().w_fill().gap(look.space.lines).children(|ui| {
@@ -162,9 +174,36 @@ fn monitor_card(
                             });
                         }
                     });
-                    clicked
+                    clicked.map(|input| PopupAction::SelectInput {
+                        monitor: section.monitor_id.clone(),
+                        input,
+                    })
                 }
             }
+        })
+}
+
+/// Why a display Windows isn't using offers nothing, with a link to the
+/// settings page that turns it on.
+fn not_in_use(ui: &mut Ui<'_>, look: &Look) -> Option<PopupAction> {
+    let secondary = look.palette(&ui.theme()).text_secondary;
+    ui.row()
+        .w_fill()
+        .px(look.space.s)
+        .pb(look.space.s)
+        .gap(look.space.s)
+        .items_start()
+        .children(|ui| {
+            components::icon_slot(ui, look, IconName::Info, look.sizes.icon_small, secondary);
+            ui.rich_text(|t| {
+                t.text("Windows isn't using this display. Turn it on in ");
+                t.link("Display settings", PopupAction::OpenDisplaySettings);
+                t.text(" to control it.");
+            })
+            .text_size(look.text.caption)
+            .text_color(secondary)
+            .w_fill()
+            .clicked_key()
         })
 }
 

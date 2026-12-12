@@ -61,12 +61,23 @@ pub fn summary(serial: &str) -> MonitorSummary {
         id: MonitorId::from_identity(&identity),
         identity,
         description: "Synthetic panel".to_owned(),
-        source_name: "SYNTHETIC".to_owned(),
+        source_name: Some("SYNTHETIC".to_owned()),
         target_name: None,
         alias: None,
         inputs: vec![usb_c(), DISPLAYPORT, HDMI_1],
         input_error: None,
         ddc_error: None,
+        in_use: true,
+    }
+}
+
+/// A display that is connected but not part of the desktop.
+pub fn not_in_use(serial: &str) -> MonitorSummary {
+    MonitorSummary {
+        source_name: None,
+        inputs: Vec::new(),
+        in_use: false,
+        ..summary(serial)
     }
 }
 
@@ -290,9 +301,25 @@ impl World {
         Registrar: HotkeyRegistrar,
         Startup: StartupTarget,
     {
+        self.connect_monitors(
+            coordinator,
+            serials.iter().map(|serial| summary(serial)).collect(),
+        );
+    }
+
+    pub fn connect_monitors<Storage, Worker, Registrar, Startup>(
+        &self,
+        coordinator: &mut Coordinator<Storage, Worker, Registrar, Startup>,
+        monitors: Vec<MonitorSummary>,
+    ) where
+        Storage: SettingsStorage,
+        Worker: CoordinatorWorker,
+        Registrar: HotkeyRegistrar,
+        Startup: StartupTarget,
+    {
         self.events.borrow_mut().push_back(WorkerEvent::Structure {
             generation: self.generation(),
-            monitors: serials.iter().map(|serial| summary(serial)).collect(),
+            monitors,
         });
         assert!(coordinator.drain_worker_events());
     }

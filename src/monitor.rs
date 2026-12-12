@@ -3,7 +3,8 @@ use std::{error::Error, fmt};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Connection {
-    pub source_name: String,
+    /// The display source Windows shows the monitor on, while it uses it.
+    pub source_name: Option<String>,
     pub target_name: Option<String>,
 }
 
@@ -71,6 +72,18 @@ pub enum DdcAccess {
         description: String,
         error: DdcError,
     },
+    /// The display is connected but not part of the desktop, so Windows
+    /// gives no DDC/CI access to it.
+    NotInUse {
+        description: String,
+    },
+}
+
+/// Why a monitor has no DDC/CI handle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoHandle {
+    Unavailable(DdcError),
+    NotInUse,
 }
 
 impl DdcAccess {
@@ -78,23 +91,30 @@ impl DdcAccess {
     pub fn description(&self) -> &str {
         match self {
             Self::Available(handle) => handle.description(),
-            Self::Unavailable { description, .. } => description,
+            Self::Unavailable { description, .. } | Self::NotInUse { description } => description,
         }
     }
 
-    pub fn handle_mut(&mut self) -> Result<&mut (dyn DdcHandle + '_), &DdcError> {
+    pub fn handle_mut(&mut self) -> Result<&mut (dyn DdcHandle + '_), NoHandle> {
         match self {
             Self::Available(handle) => Ok(handle.as_mut()),
-            Self::Unavailable { error, .. } => Err(error),
+            Self::Unavailable { error, .. } => Err(NoHandle::Unavailable(error.clone())),
+            Self::NotInUse { .. } => Err(NoHandle::NotInUse),
         }
     }
 
     #[must_use]
     pub fn error(&self) -> Option<&DdcError> {
         match self {
-            Self::Available(_) => None,
             Self::Unavailable { error, .. } => Some(error),
+            Self::Available(_) | Self::NotInUse { .. } => None,
         }
+    }
+
+    /// Whether the display is part of the desktop.
+    #[must_use]
+    pub fn in_use(&self) -> bool {
+        !matches!(self, Self::NotInUse { .. })
     }
 }
 

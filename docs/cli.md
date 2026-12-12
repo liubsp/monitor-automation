@@ -31,8 +31,9 @@ has no alias, followed by these fields:
   read. The message is a plain sentence, such as the one for a display that
   doesn't respond to DDC/CI; `list` also prints it on stderr, followed by
   the error Windows reported.
-- `ddc`: `available`, or `error:<message>` when DDC/CI does not work for the
-  monitor.
+- `ddc`: `available`; `not-in-use` for a display that is plugged in but that
+  Windows isn't using, which has `inputs=-`; or `error:<message>` when
+  DDC/CI does not work for the monitor.
 - `connection`: the Windows display name.
 
 ### get
@@ -41,7 +42,8 @@ Reads the current input (VCP code `0x60`) and prints the stable ID, the
 input name, and the raw value.
 
 When `get` or `set` fails, stderr says why in a plain sentence, then gives
-the error Windows reported after `Details:`.
+the error Windows reported after `Details:`. On a display that Windows isn't
+using, both fail and say so.
 
 ### set
 

@@ -18,7 +18,11 @@ The popup has one card per connected monitor:
 - One row per input the monitor offers, in the order the monitor reports
   them. A row shows the active shortcut for that input, if one is set.
 - A monitor that does not answer DDC/CI, or does not report any inputs,
-  shows a short notice instead of rows.
+  shows a short notice instead of rows. When the cause is a Windows error,
+  the error follows in smaller text.
+- A display that is plugged in but that Windows isn't using, such as the
+  second screen in "PC screen only" mode, comes last and greyed out, with a
+  link to **Display settings**, where you can turn it on. It has no rows.
 
 **Settings** opens the Settings window. **Exit** ends the app.
 
@@ -55,6 +59,9 @@ Settings has one card per connected monitor, with:
 - **Shortcut** rows, one per input. Select the pencil to record a shortcut
   and the cross to clear it.
 
+A display that Windows isn't using has an alias field but no shortcut rows,
+since its inputs can't be read. Shortcuts saved for it earlier are kept.
+
 **Save** checks every alias and shortcut, writes the configuration file, and
 then registers the shortcuts. **Cancel** closes the window and drops unsaved
 changes. If a save fails, the earlier configuration and shortcuts stay in
@@ -80,7 +87,9 @@ shortcut, the row shows the conflict and the other shortcuts still work.
 
 Pressing a shortcut switches its monitor to its input, whether the popup is
 open or not. A shortcut belongs to the monitor's stable ID, so renaming the
-alias does not break it.
+alias does not break it. The shortcuts of a display that Windows isn't using
+stay registered, but pressing one changes nothing until you turn the display
+on in Display settings; its card in the popup says so.
 
 ## Problems
 

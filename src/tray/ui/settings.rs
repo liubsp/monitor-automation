@@ -192,6 +192,16 @@ fn monitor_card(
                     .text_color(palette.text_secondary)
                     .selectable()
                     .w_fill();
+                if !monitor.in_use {
+                    components::caption_with_icon(
+                        ui,
+                        look,
+                        IconName::Info,
+                        palette.text_secondary,
+                        "Windows isn't using this display. Turn it on in Display settings to \
+                         set its shortcuts.",
+                    );
+                }
             });
         });
         components::divider(ui, look);
