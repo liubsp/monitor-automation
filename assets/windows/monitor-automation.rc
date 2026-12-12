@@ -1,3 +1,5 @@
 #include <windows.h>
 
 1 RT_MANIFEST "monitor-automation.manifest"
+101 ICON "tray-light-taskbar.ico"
+102 ICON "tray-dark-taskbar.ico"

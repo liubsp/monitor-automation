@@ -1,35 +1,67 @@
-//! Platform-neutral popup placement and tray-activation rules.
+//! Platform-neutral tray-activation rules for the popup.
 
 use std::time::{Duration, Instant};
 
-const CLICK_DEACTIVATION_WINDOW: Duration = Duration::from_millis(500);
+/// What activated the tray icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Trigger {
+    /// A click or a right click.
+    #[default]
+    Click,
+    /// Enter or Space on the focused icon.
+    Keyboard,
+    /// The second click of a double click.
+    DoubleClick,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupToggleAction {
     Show,
     Hide,
     RemainHidden,
+    RemainShown,
 }
 
+/// What an activation by `trigger` does to the popup.
+///
+/// A click toggles: it hides a visible popup and shows a hidden one, except
+/// right after the popup lost the focus, since that click's own press took
+/// the focus away; so a click on the icon closes an open popup.
+///
+/// A double click always leaves the popup shown. Its first click shows the
+/// popup and its second press takes the focus away and hides it, so the
+/// double click shows it again. A popup that is still visible stays shown,
+/// even when the second press has already taken its focus.
 #[must_use]
-pub fn popup_toggle_action(visible: bool, recently_deactivated: bool) -> PopupToggleAction {
-    if visible {
-        PopupToggleAction::Hide
-    } else if recently_deactivated {
-        PopupToggleAction::RemainHidden
-    } else {
-        PopupToggleAction::Show
+pub fn popup_toggle_action(
+    visible: bool,
+    recently_deactivated: bool,
+    trigger: Trigger,
+) -> PopupToggleAction {
+    match (visible, trigger) {
+        (true, Trigger::DoubleClick) => PopupToggleAction::RemainShown,
+        (true, _) => PopupToggleAction::Hide,
+        (false, Trigger::DoubleClick) => PopupToggleAction::Show,
+        (false, _) if recently_deactivated => PopupToggleAction::RemainHidden,
+        (false, _) => PopupToggleAction::Show,
     }
 }
 
 /// Remembers when the popup lost activation, so the tray click that caused it
 /// does not immediately reopen the popup.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct RecentDeactivation {
+    window: Duration,
     last: Option<Instant>,
 }
 
 impl RecentDeactivation {
+    /// Counts a deactivation as recent for `window`, the double-click time.
+    #[must_use]
+    pub fn new(window: Duration) -> Self {
+        Self { window, last: None }
+    }
+
     pub fn record(&mut self, at: Instant) {
         self.last = Some(at);
     }
@@ -37,48 +69,6 @@ impl RecentDeactivation {
     pub fn take(&mut self, now: Instant) -> bool {
         self.last
             .take()
-            .is_some_and(|when| now.saturating_duration_since(when) <= CLICK_DEACTIVATION_WINDOW)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PopupPoint {
-    pub x: i32,
-    pub y: i32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PopupSize {
-    pub width: i32,
-    pub height: i32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PopupRect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-#[must_use]
-pub fn clamp_popup(anchor: PopupPoint, size: PopupSize, work_area: PopupRect) -> PopupPoint {
-    let max_left = work_area
-        .right
-        .saturating_sub(size.width)
-        .max(work_area.left);
-    let max_top = work_area
-        .bottom
-        .saturating_sub(size.height)
-        .max(work_area.top);
-    PopupPoint {
-        x: anchor
-            .x
-            .saturating_sub(size.width)
-            .clamp(work_area.left, max_left),
-        y: anchor
-            .y
-            .saturating_sub(size.height)
-            .clamp(work_area.top, max_top),
+            .is_some_and(|when| now.saturating_duration_since(when) <= self.window)
     }
 }

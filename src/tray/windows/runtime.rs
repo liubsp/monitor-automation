@@ -4,8 +4,9 @@
 
 use super::{
     hotkeys::{HotkeyApi, HotkeyRegistrarHandle, WindowsHotkeyApi},
-    icon::{NIN_KEYSELECT, NotifyIcon, decode_notify_callback},
+    icon::{NIN_KEYSELECT, NotifyIcon, callback_point, decode_notify_callback},
     instance::{InstanceState, StartupAction, startup_action},
+    popup::double_click_time,
     startup::{Startup, WindowsRunStore, current_startup},
     wide::nul_terminated,
 };
@@ -15,6 +16,8 @@ use crate::{
     profile::ProfileRegistry,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
+        geometry::{Point, Rect},
+        popup_policy::Trigger,
         settings::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
         startup::StartupTarget,
         worker::Worker,
@@ -34,14 +37,14 @@ use windows::{
         Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Input::KeyboardAndMouse::GetDoubleClickTime,
             Shell::NIN_SELECT,
             WindowsAndMessaging::{
                 CREATESTRUCTW, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
                 DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, MB_ICONERROR, MB_OK, MSGFLT_ALLOW,
-                MessageBoxW, RegisterClassW, RegisterWindowMessageW, SetWindowLongPtrW,
-                UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-                WM_HOTKEY, WM_LBUTTONDBLCLK, WM_MOUSEMOVE, WM_NCCREATE, WNDCLASSW,
+                MessageBoxW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+                SetWindowLongPtrW, UnregisterClassW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+                WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_MOUSEMOVE, WM_NCCREATE,
+                WM_SETTINGCHANGE, WNDCLASSW,
             },
         },
     },
@@ -58,12 +61,22 @@ const LOG_VARIABLE: &str = "MONITOR_AUTOMATION_TRAY_LOG";
 
 pub type Log = Rc<dyn Fn(&str)>;
 
+/// A tray activation: the point the shell sent with it, in physical pixels,
+/// and what triggered it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Activation {
+    pub point: Point,
+    pub trigger: Trigger,
+}
+
 /// A plain event queued by the hidden window's procedure for `App::update`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeEvent {
-    Activate,
+    Activate(Activation),
     Hotkey(usize),
     TaskbarCreated,
+    /// A system setting changed, such as the theme or the accent color.
+    SettingsChanged,
     Exit,
     Fatal(String),
 }
@@ -99,9 +112,10 @@ impl EventQueue {
 
 /// Turns the shell's tray callbacks into one activation per user action.
 ///
-/// Only `NIN_SELECT`, `NIN_KEYSELECT`, and `WM_CONTEXTMENU` activate. A double
-/// click suppresses its trailing `NIN_SELECT`, and an activation within the
-/// repeat window of the previous one is a repeat of it.
+/// `NIN_SELECT`, `NIN_KEYSELECT`, and `WM_CONTEXTMENU` activate, and an
+/// activation within the repeat window of the previous one is a repeat of it.
+/// A double click's `WM_LBUTTONDBLCLK` always activates, as a double click,
+/// and suppresses its trailing `NIN_SELECT`.
 struct ActivationFilter {
     repeat: Duration,
     last: Option<Instant>,
@@ -113,7 +127,8 @@ impl ActivationFilter {
         match event {
             WM_LBUTTONDBLCLK => {
                 self.suppress_select_until = Some(now + self.repeat);
-                false
+                self.last = Some(now);
+                true
             }
             NIN_SELECT
                 if self
@@ -185,10 +200,18 @@ impl WindowState {
                 if !accepted {
                     return true;
                 }
-                NativeEvent::Activate
+                NativeEvent::Activate(Activation {
+                    point: callback_point(wparam),
+                    trigger: match callback.event {
+                        NIN_KEYSELECT => Trigger::Keyboard,
+                        WM_LBUTTONDBLCLK => Trigger::DoubleClick,
+                        _ => Trigger::Click,
+                    },
+                })
             }
             WM_HOTKEY => NativeEvent::Hotkey(wparam.0),
             WM_CLOSE => NativeEvent::Exit,
+            WM_SETTINGCHANGE => NativeEvent::SettingsChanged,
             message if message == self.taskbar_created => NativeEvent::TaskbarCreated,
             _ => return false,
         };
@@ -219,6 +242,10 @@ pub fn guarded<T>(queue: &EventQueue, fallback: T, body: impl FnOnce() -> Result
 pub trait TrayIcon {
     /// Shows the icon, replacing any copy the shell still holds.
     fn restore(&mut self) -> Result<(), String>;
+    /// Reloads the image for the current taskbar theme.
+    fn refresh(&mut self);
+    /// Where the shell shows the icon, if it says.
+    fn rect(&self) -> Option<Rect>;
     fn remove(&mut self);
 }
 
@@ -238,7 +265,13 @@ where
 /// What the presentation must do after a drain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeRequest {
-    TogglePopup,
+    /// A tray activation, with where the icon was when it was handled.
+    Activate {
+        activation: Activation,
+        icon: Option<Rect>,
+    },
+    /// A system setting changed; the look may follow it.
+    SettingsChanged,
     Exit,
     Fatal(String),
 }
@@ -292,6 +325,13 @@ where
         runtime
     }
 
+    #[must_use]
+    pub fn coordinator(&self) -> &Coordinator<Storage, Worker, Registrar, Startup> {
+        self.coordinator
+            .as_ref()
+            .expect("coordinator lives until exit")
+    }
+
     pub fn coordinator_mut(&mut self) -> &mut Coordinator<Storage, Worker, Registrar, Startup> {
         self.coordinator
             .as_mut()
@@ -304,13 +344,22 @@ where
         let mut requests = Vec::new();
         while let Some(event) = self.queue.pop() {
             match event {
-                NativeEvent::Activate => requests.push(RuntimeRequest::TogglePopup),
+                NativeEvent::Activate(activation) => requests.push(RuntimeRequest::Activate {
+                    activation,
+                    icon: self.icon.as_ref().and_then(TrayIcon::rect),
+                }),
                 NativeEvent::Hotkey(native_id) => {
                     if let Err(error) = self.hotkey(native_id) {
                         requests.push(RuntimeRequest::Fatal(error));
                     }
                 }
                 NativeEvent::TaskbarCreated => self.restore_icon(),
+                NativeEvent::SettingsChanged => {
+                    if let Some(icon) = self.icon.as_mut() {
+                        icon.refresh();
+                    }
+                    requests.push(RuntimeRequest::SettingsChanged);
+                }
                 NativeEvent::Exit => requests.push(RuntimeRequest::Exit),
                 NativeEvent::Fatal(error) => requests.push(RuntimeRequest::Fatal(error)),
             }
@@ -386,6 +435,16 @@ pub fn launch<Guard>(
     result
 }
 
+impl NativeRuntime {
+    /// Takes the foreground for the process while a tray activation allows
+    /// it, so the popup shown next can have the focus.
+    pub fn claim_foreground(&self) {
+        if let Some(window) = &self.window {
+            let _ = unsafe { SetForegroundWindow(window.hwnd) };
+        }
+    }
+}
+
 pub type NativeRuntime = Runtime<
     NotifyIcon,
     HiddenWindow,
@@ -407,7 +466,7 @@ pub fn start(
     });
     let taskbar_created = register_taskbar_created()
         .map_err(|error| format!("failed to register TaskbarCreated: {error}"))?;
-    let repeat = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
+    let repeat = double_click_time();
     let window = HiddenWindow::create(Box::new(WindowState::new(
         queue.clone(),
         taskbar_created,

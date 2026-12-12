@@ -3,7 +3,9 @@
 //! runtime and the CPUI presentation that hosts it.
 
 pub mod coordinator;
+pub mod geometry;
 pub mod popup_policy;
+pub mod popup_view;
 pub mod settings;
 pub mod settings_model;
 pub mod startup;

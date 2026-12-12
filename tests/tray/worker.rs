@@ -80,8 +80,10 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
             result: Ok(Some(Input::Hdmi1)),
         } if reported_id == &monitor_id("TWO")
     ));
-    assert_eq!(wake_count.load(Ordering::Relaxed), 3);
     assert!(matches!(worker.try_recv(), Err(TryRecvError::Empty)));
+    // The worker wakes after it sends; stopping it waits for the last wake.
+    drop(worker);
+    assert_eq!(wake_count.load(Ordering::Relaxed), 3);
 }
 
 #[test]

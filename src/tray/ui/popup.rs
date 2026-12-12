@@ -1,0 +1,238 @@
+//! The tray popup's view: one card per monitor with its inputs, then Settings
+//! and Exit.
+
+use super::{components, theme::Look};
+use crate::{
+    identity::MonitorId,
+    profile::Input,
+    tray::popup_view::{InputRow, MessageKind, MonitorSection, PopupContent, SectionBody},
+};
+use cpui::{Color, IconName, Response, Style, Ui};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PopupAction {
+    SelectInput { monitor: MonitorId, input: Input },
+    OpenSettings,
+    Exit,
+}
+
+/// What a frame of the popup produced.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PopupOutput {
+    pub action: Option<PopupAction>,
+    /// The height the content needs, from the last layout, in logical pixels.
+    pub content_height: f32,
+}
+
+/// Draws the popup filling its window. With `focus_first`, the first input
+/// row takes the keyboard focus, which clears it.
+pub fn show(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    content: &PopupContent,
+    focus_first: &mut bool,
+) -> PopupOutput {
+    let mut output = PopupOutput::default();
+    ui.column().fill().children(|ui| {
+        let (body, body_size) = ui.scroll().w_fill().h_fill().children(|ui| {
+            ui.column()
+                .w_fill()
+                .p(look.space.m)
+                .gap(look.space.s)
+                .children_with_response(|ui| body(ui, look, content, focus_first))
+        });
+        let (footer, footer_size) = footer(ui, look);
+        output.action = body.or(footer);
+        output.content_height = body_size.rect().h + footer_size.rect().h;
+    });
+    output
+}
+
+fn body(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    content: &PopupContent,
+    focus_first: &mut bool,
+) -> Option<PopupAction> {
+    match content {
+        PopupContent::Message { kind, text } => {
+            let icon = match kind {
+                MessageKind::Loading => None,
+                MessageKind::Empty => Some(IconName::Monitor),
+                MessageKind::Error => Some(IconName::Error),
+            };
+            status(ui, look, text, icon);
+            None
+        }
+        PopupContent::Monitors(sections) => {
+            let mut action = None;
+            for section in sections {
+                ui.key(section.monitor_id.as_str(), |ui| {
+                    if let Some(input) = monitor_card(ui, look, section, focus_first) {
+                        action = Some(PopupAction::SelectInput {
+                            monitor: section.monitor_id.clone(),
+                            input,
+                        });
+                    }
+                });
+            }
+            action
+        }
+    }
+}
+
+/// A message in place of the monitors, with a spinner when there is no icon.
+fn status(ui: &mut Ui<'_>, look: &Look, text: &str, icon: Option<IconName>) {
+    let theme = ui.theme();
+    let secondary = look.palette(&theme).text_secondary;
+    ui.container(
+        components::card(look, &theme)
+            .p(look.space.m)
+            .items_center(),
+    )
+    .children(|ui| {
+        ui.row().w_fill().gap(look.space.s).children(|ui| {
+            match icon {
+                Some(icon) => {
+                    components::icon_slot(ui, look, icon, look.sizes.icon, secondary);
+                }
+                None => {
+                    let slot = look.sizes.icon + look.space.xs;
+                    ui.row().size(slot, slot).center().children(|ui| {
+                        ui.spinner().size(look.sizes.icon);
+                    });
+                }
+            }
+            ui.text(text).text_color(secondary).w_fill();
+        });
+    });
+}
+
+fn monitor_card(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    section: &MonitorSection,
+    focus_first: &mut bool,
+) -> Option<Input> {
+    let theme = ui.theme();
+    let palette = *look.palette(&theme);
+    ui.container(components::card(look, &theme).p(look.space.xs))
+        .children(|ui| {
+            ui.column()
+                .w_fill()
+                .px(look.space.s)
+                .pt(look.space.s)
+                .pb(look.space.s)
+                .children(|ui| {
+                    ui.text(&section.title).font_semibold().truncate().w_fill();
+                    ui.text(&section.subtitle)
+                        .text_size(look.text.caption)
+                        .text_color(palette.text_secondary)
+                        .truncate()
+                        .w_fill();
+                });
+            if let Some(error) = &section.error {
+                notice(ui, look, error, IconName::Error, palette.danger);
+            }
+            match &section.body {
+                SectionBody::Notice(text) => {
+                    notice(ui, look, text, IconName::Warning, palette.warning);
+                    None
+                }
+                SectionBody::Inputs(rows) => {
+                    let mut clicked = None;
+                    ui.column().w_fill().gap(look.space.lines).children(|ui| {
+                        for row in rows {
+                            ui.key(row.input, |ui| {
+                                let response = input_row(ui, look, row);
+                                if std::mem::take(focus_first) {
+                                    ui.focus(&response);
+                                }
+                                if response.clicked() || response.changed() {
+                                    clicked = Some(row.input);
+                                }
+                            });
+                        }
+                    });
+                    clicked
+                }
+            }
+        })
+}
+
+/// A short message inside a card, aligned with the title.
+fn notice(ui: &mut Ui<'_>, look: &Look, text: &str, icon: IconName, color: Color) {
+    let secondary = look.palette(&ui.theme()).text_secondary;
+    ui.row()
+        .w_fill()
+        .px(look.space.s)
+        .pb(look.space.s)
+        .gap(look.space.s)
+        .items_start()
+        .children(|ui| {
+            components::icon_slot(ui, look, icon, look.sizes.icon_small, color);
+            ui.text(text)
+                .text_size(look.text.caption)
+                .text_color(secondary)
+                .w_fill();
+        });
+}
+
+/// One input. The current one has the subtle fill, an accent marker, and
+/// semibold text, as a selected item does in Windows 11.
+fn input_row(ui: &mut Ui<'_>, look: &Look, row: &InputRow) -> Response {
+    let accent = look.palette(&ui.theme()).accent;
+    let stack = ui.stack().w_fill().items_center();
+    let stack = if row.current {
+        stack.font_semibold()
+    } else {
+        stack
+    };
+    stack.children(|ui| {
+        // The item's own selection state only adds the fill; the stack draws
+        // the marker over it.
+        let mut current = row.current;
+        let item = ui.sidebar_item(&mut current, true, row.input.native_label());
+        let response = match &row.shortcut {
+            Some(shortcut) => item.badge(shortcut).response(),
+            None => item.response(),
+        };
+        if row.current {
+            let (width, height) = look.sizes.marker;
+            let marker = Style::row()
+                .w(width)
+                .h(height)
+                .rounded(width / 2.0)
+                .bg(accent);
+            ui.container(marker).children(|_| {});
+        }
+        response
+    })
+}
+
+fn footer(ui: &mut Ui<'_>, look: &Look) -> (Option<PopupAction>, Response) {
+    let background = look.palette(&ui.theme()).footer;
+    ui.column()
+        .w_fill()
+        .bg(background)
+        .children_with_response(|ui| {
+            components::divider(ui, look);
+            ui.row()
+                .w_fill()
+                .p(look.space.s)
+                .gap(look.space.s)
+                .children(|ui| {
+                    let mut action = None;
+                    let settings = ui.button("Settings").icon(IconName::Settings).ghost();
+                    if settings.clicked() {
+                        action = Some(PopupAction::OpenSettings);
+                    }
+                    ui.spacer();
+                    let exit = ui.button("Exit").icon(IconName::Power).ghost();
+                    if exit.clicked() {
+                        action = Some(PopupAction::Exit);
+                    }
+                    action
+                })
+        })
+}

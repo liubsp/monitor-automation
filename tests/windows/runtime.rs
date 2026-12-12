@@ -5,14 +5,16 @@ use monitor_automation::{
     shortcut::Shortcut,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
+        geometry::{Point, Rect},
+        popup_policy::Trigger,
         settings::{HotkeyRegistrar, SettingsStorage, ShortcutBinding, WorkerTarget},
         startup::{StartupState, StartupTarget},
         windows::{
-            icon::{ActivationAnchor, NIN_KEYSELECT, NotifyCallback, decode_notify_callback},
+            icon::{NIN_KEYSELECT, NotifyCallback, decode_notify_callback},
             instance::{InstanceState, StartupAction, startup_action},
             runtime::{
-                EventQueue, HotkeyBindings, ICON_CALLBACK, ICON_ID, Log, NativeEvent, Runtime,
-                RuntimeRequest, TrayIcon, WindowState, guarded, launch,
+                Activation, EventQueue, HotkeyBindings, ICON_CALLBACK, ICON_ID, Log, NativeEvent,
+                Runtime, RuntimeRequest, TrayIcon, WindowState, guarded, launch,
             },
         },
         worker::{WorkerCommand, WorkerEvent},
@@ -27,10 +29,10 @@ use std::{
 use windows::Win32::{
     Foundation::{LPARAM, WPARAM},
     UI::{
-        Shell::{NIN_SELECT, NINF_KEY},
+        Shell::NIN_SELECT,
         WindowsAndMessaging::{
             MSG, PM_REMOVE, PeekMessageW, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONDBLCLK,
-            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
         },
     },
 };
@@ -48,7 +50,7 @@ fn tray_hotkey_and_taskbar_messages_are_queued_as_plain_events_and_each_push_wak
     let mut window = window_state(&queue);
     let now = Instant::now();
 
-    assert!(window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), now));
+    assert!(window.handle(ICON_CALLBACK, point(1700, 1390), notify(NIN_SELECT), now));
     assert!(window.handle(WM_HOTKEY, WPARAM(7), LPARAM(0), now));
     assert!(window.handle(TASKBAR_CREATED, WPARAM(0), LPARAM(0), now));
     assert!(window.handle(WM_CLOSE, WPARAM(0), LPARAM(0), now));
@@ -56,7 +58,10 @@ fn tray_hotkey_and_taskbar_messages_are_queued_as_plain_events_and_each_push_wak
     assert_eq!(
         drain(&queue),
         vec![
-            NativeEvent::Activate,
+            NativeEvent::Activate(Activation {
+                point: Point { x: 1700, y: 1390 },
+                trigger: Trigger::Click,
+            }),
             NativeEvent::Hotkey(7),
             NativeEvent::TaskbarCreated,
             NativeEvent::Exit,
@@ -70,19 +75,40 @@ fn events_queued_while_the_runtime_drains_arrive_in_order() {
     let harness = Harness::new(Ok(Config::default()));
     let mut runtime = harness.runtime();
     let queue = harness.queue.clone();
+    let click = Activation {
+        point: Point { x: 10, y: 20 },
+        trigger: Trigger::Click,
+    };
+    let enter = Activation {
+        point: Point { x: 30, y: 40 },
+        trigger: Trigger::Keyboard,
+    };
     harness.icon.borrow_mut().on_restore = Some(Box::new(move || {
-        queue.push(NativeEvent::Activate);
+        queue.push(NativeEvent::Activate(click));
         queue.push(NativeEvent::Exit);
     }));
+    let icon = Rect {
+        left: 1,
+        top: 2,
+        right: 3,
+        bottom: 4,
+    };
+    harness.icon.borrow_mut().rect = Some(icon);
 
     harness.queue.push(NativeEvent::TaskbarCreated);
-    harness.queue.push(NativeEvent::Activate);
+    harness.queue.push(NativeEvent::Activate(enter));
 
     assert_eq!(
         runtime.drain(),
         vec![
-            RuntimeRequest::TogglePopup,
-            RuntimeRequest::TogglePopup,
+            RuntimeRequest::Activate {
+                activation: enter,
+                icon: Some(icon),
+            },
+            RuntimeRequest::Activate {
+                activation: click,
+                icon: Some(icon),
+            },
             RuntimeRequest::Exit,
         ]
     );
@@ -115,9 +141,14 @@ fn a_hotkey_sets_its_bound_input_through_the_coordinator() {
 }
 
 #[test]
-fn each_real_tray_message_sequence_produces_exactly_one_activation() {
+fn each_real_tray_message_sequence_produces_one_activation_per_click() {
     let left = [WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT];
-    let right = [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU];
+    let right = [
+        WM_RBUTTONDOWN,
+        WM_RBUTTONUP,
+        WM_SETTINGCHANGE,
+        WM_CONTEXTMENU,
+    ];
     let double = [
         WM_LBUTTONDOWN,
         WM_LBUTTONUP,
@@ -128,20 +159,66 @@ fn each_real_tray_message_sequence_produces_exactly_one_activation() {
     ];
     let enter = [NIN_KEYSELECT, NIN_KEYSELECT];
 
-    for sequence in [&left[..], &right[..], &double[..], &enter[..]] {
+    for (sequence, triggers) in [
+        (&left[..], &[Trigger::Click][..]),
+        (&right[..], &[Trigger::Click]),
+        (&double[..], &[Trigger::Click, Trigger::DoubleClick]),
+        (&enter[..], &[Trigger::Keyboard]),
+    ] {
         let queue = EventQueue::new(|| {});
         let mut window = window_state(&queue);
         let start = Instant::now();
         for (step, event) in sequence.iter().enumerate() {
             let at = start + Duration::from_millis(40 * step as u64);
-            window.handle(ICON_CALLBACK, WPARAM(0), notify(*event), at);
+            window.handle(ICON_CALLBACK, point(1700, 1390), notify(*event), at);
         }
-        assert_eq!(
-            drain(&queue),
-            vec![NativeEvent::Activate],
-            "sequence {sequence:x?}"
-        );
+        let activations = triggers
+            .iter()
+            .map(|&trigger| {
+                NativeEvent::Activate(Activation {
+                    point: Point { x: 1700, y: 1390 },
+                    trigger,
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(drain(&queue), activations, "sequence {sequence:x?}");
     }
+}
+
+#[test]
+fn a_double_clicks_trailing_select_is_dropped_even_after_the_repeat_window() {
+    let queue = EventQueue::new(|| {});
+    let mut window = window_state(&queue);
+    let start = Instant::now();
+    let later = |ms| start + Duration::from_millis(ms);
+
+    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), later(0));
+    window.handle(
+        ICON_CALLBACK,
+        WPARAM(0),
+        notify(WM_LBUTTONDBLCLK),
+        later(450),
+    );
+    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), later(600));
+
+    assert_eq!(triggers(&queue), [Trigger::Click, Trigger::DoubleClick]);
+}
+
+#[test]
+fn a_right_click_soon_after_a_left_click_repeats_it() {
+    let queue = EventQueue::new(|| {});
+    let mut window = window_state(&queue);
+    let start = Instant::now();
+
+    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), start);
+    window.handle(
+        ICON_CALLBACK,
+        WPARAM(0),
+        notify(WM_CONTEXTMENU),
+        start + Duration::from_millis(200),
+    );
+
+    assert_eq!(drain(&queue).len(), 1);
 }
 
 #[test]
@@ -161,7 +238,29 @@ fn activations_beyond_the_repeat_window_each_count_and_double_click_suppression_
     );
     window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), later(1800));
 
-    assert_eq!(drain(&queue), vec![NativeEvent::Activate; 3]);
+    assert_eq!(
+        triggers(&queue),
+        [
+            Trigger::Click,
+            Trigger::Click,
+            Trigger::DoubleClick,
+            Trigger::Click
+        ]
+    );
+}
+
+#[test]
+fn a_settings_change_refreshes_the_icon_and_reaches_the_ui() {
+    let queue = EventQueue::new(|| {});
+    let mut window = window_state(&queue);
+    assert!(window.handle(WM_SETTINGCHANGE, WPARAM(0), LPARAM(0), Instant::now()));
+    assert_eq!(drain(&queue), vec![NativeEvent::SettingsChanged]);
+
+    let harness = Harness::new(Ok(Config::default()));
+    let mut runtime = harness.runtime();
+    harness.queue.push(NativeEvent::SettingsChanged);
+    assert_eq!(runtime.drain(), vec![RuntimeRequest::SettingsChanged]);
+    assert_eq!(harness.icon.borrow().refreshes, 1);
 }
 
 #[test]
@@ -282,19 +381,6 @@ fn exit_unregisters_hotkeys_and_removes_the_icon_before_joining_the_worker() {
 }
 
 #[test]
-fn keyboard_selection_uses_the_derived_shell_constant_and_icon_rect_anchor() {
-    assert_eq!(NIN_KEYSELECT, NIN_SELECT | NINF_KEY);
-    assert_eq!(
-        ActivationAnchor::for_event(NIN_KEYSELECT),
-        ActivationAnchor::IconRect
-    );
-    assert_eq!(
-        ActivationAnchor::for_event(NIN_SELECT),
-        ActivationAnchor::CallbackCoordinates
-    );
-}
-
-#[test]
 fn version_four_callback_decodes_event_and_icon_id_from_lparam_words() {
     let lparam = isize::try_from((0x42_u32 << 16) | WM_RBUTTONUP).unwrap();
 
@@ -311,12 +397,26 @@ fn window_state(queue: &EventQueue) -> WindowState {
     WindowState::new(queue.clone(), TASKBAR_CREATED, REPEAT_WINDOW, quiet_log())
 }
 
+fn point(x: u16, y: u16) -> WPARAM {
+    WPARAM(((usize::from(y)) << 16) | usize::from(x))
+}
+
 fn notify(event: u32) -> LPARAM {
     LPARAM(((ICON_ID << 16) | event) as isize)
 }
 
 fn drain(queue: &EventQueue) -> Vec<NativeEvent> {
     std::iter::from_fn(|| queue.pop()).collect()
+}
+
+fn triggers(queue: &EventQueue) -> Vec<Trigger> {
+    drain(queue)
+        .into_iter()
+        .map(|event| match event {
+            NativeEvent::Activate(activation) => activation.trigger,
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect()
 }
 
 fn quiet_log() -> Log {
@@ -395,7 +495,9 @@ struct FakeIconState {
     results: VecDeque<Result<(), String>>,
     present: bool,
     restores: usize,
+    refreshes: usize,
     on_restore: Option<Box<dyn Fn()>>,
+    rect: Option<Rect>,
 }
 
 struct FakeIcon {
@@ -416,6 +518,14 @@ impl TrayIcon for FakeIcon {
             hook();
         }
         result
+    }
+
+    fn refresh(&mut self) {
+        self.state.borrow_mut().refreshes += 1;
+    }
+
+    fn rect(&self) -> Option<Rect> {
+        self.state.borrow().rect
     }
 
     fn remove(&mut self) {

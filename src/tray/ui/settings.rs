@@ -1,0 +1,336 @@
+//! The Settings window: startup, then one card per connected monitor with
+//! its alias and shortcuts, above an anchored Save and Cancel row.
+
+use super::{components, theme::Look};
+use crate::{profile::Input, shortcut::Shortcut};
+use cpui::{IconName, Style, Ui};
+
+/// What Settings shows. The alias fields edit it in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsView {
+    pub startup: StartupView,
+    /// A validation or save error for the whole form.
+    pub banner: Option<Banner>,
+    pub monitors: Vec<MonitorCard>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartupView {
+    pub enabled: bool,
+    /// A stale, foreign, or failed startup entry.
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Banner {
+    pub title: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorCard {
+    pub model: String,
+    pub monitor_id: String,
+    pub alias: String,
+    pub shortcuts: Vec<ShortcutRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShortcutRow {
+    pub input: Input,
+    pub shortcut: Option<Shortcut>,
+    /// Waiting for the user to press a shortcut.
+    pub capturing: bool,
+    /// A registration conflict for this shortcut.
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsAction {
+    SetStartup(bool),
+    AliasChanged { monitor: usize },
+    StartCapture { monitor: usize, input: Input },
+    CancelCapture,
+    ClearShortcut { monitor: usize, input: Input },
+    Save,
+    Cancel,
+}
+
+/// Draws Settings filling its window.
+pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<SettingsAction> {
+    let mut action = None;
+    ui.column().fill().children(|ui| {
+        ui.scroll().w_fill().h_fill().children(|ui| {
+            ui.column()
+                .w_fill()
+                .px(look.space.xl)
+                .pt(look.space.l)
+                .pb(look.space.xl)
+                .gap(look.space.s)
+                .children(|ui| {
+                    ui.text("Settings")
+                        .text_size(look.text.title)
+                        .font_semibold();
+                    if let Some(banner) = &view.banner {
+                        ui.row().w_fill().pt(look.space.s).children(|ui| {
+                            components::error_bar(ui, look, &banner.title, &banner.message);
+                        });
+                    }
+                    components::section_heading(ui, look, "General");
+                    if let Some(changed) = startup_card(ui, look, &view.startup) {
+                        action = Some(changed);
+                    }
+                    components::section_heading(ui, look, "Monitors");
+                    for (index, monitor) in view.monitors.iter_mut().enumerate() {
+                        let key = monitor.monitor_id.clone();
+                        ui.key(key, |ui| {
+                            if let Some(changed) = monitor_card(ui, look, index, monitor) {
+                                action = Some(changed);
+                            }
+                        });
+                    }
+                });
+        });
+        if let Some(changed) = action_row(ui, look) {
+            action = Some(changed);
+        }
+    });
+    action
+}
+
+/// A card's first row: an icon, a title, and a caption beneath it.
+fn header_row<R>(ui: &mut Ui<'_>, look: &Look, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.row()
+        .w_fill()
+        .min_h(look.sizes.settings_header)
+        .px(look.space.l)
+        .py(look.space.m)
+        .gap(look.space.l)
+        .children(f)
+}
+
+/// A row inside a card, its text lined up with the card's title.
+fn nested_row<R>(ui: &mut Ui<'_>, look: &Look, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let inset = look.space.l + look.sizes.icon_large + look.space.xs + look.space.l;
+    ui.row()
+        .w_fill()
+        .min_h(look.sizes.settings_row)
+        .pl(inset)
+        .pr(look.space.l)
+        .py(look.space.m)
+        .gap(look.space.l)
+        .children(f)
+}
+
+/// A label with a caption beneath it, filling the row's free width.
+fn labelled<R>(ui: &mut Ui<'_>, look: &Look, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    ui.column().w_fill().gap(look.space.lines).children(f)
+}
+
+fn caption(ui: &mut Ui<'_>, look: &Look, text: &str) {
+    let secondary = look.palette(&ui.theme()).text_secondary;
+    ui.text(text)
+        .text_size(look.text.caption)
+        .text_color(secondary)
+        .w_fill();
+}
+
+fn startup_card(ui: &mut Ui<'_>, look: &Look, startup: &StartupView) -> Option<SettingsAction> {
+    let theme = ui.theme();
+    let palette = *look.palette(&theme);
+    ui.container(components::card(look, &theme)).children(|ui| {
+        header_row(ui, look, |ui| {
+            components::icon_slot(
+                ui,
+                look,
+                IconName::Power,
+                look.sizes.icon_large,
+                palette.foreground,
+            );
+            labelled(ui, look, |ui| {
+                ui.text("Start with Windows").w_fill();
+                caption(
+                    ui,
+                    look,
+                    "Open Monitor Automation in the tray when you sign in.",
+                );
+                if let Some(status) = &startup.status {
+                    components::caption_with_icon(
+                        ui,
+                        look,
+                        IconName::Warning,
+                        palette.warning,
+                        status,
+                    );
+                }
+            });
+            ui.row().gap(look.space.m).children(|ui| {
+                ui.text(if startup.enabled { "On" } else { "Off" });
+                let mut enabled = startup.enabled;
+                let switch = ui.switch(&mut enabled, "");
+                switch
+                    .changed()
+                    .then_some(SettingsAction::SetStartup(enabled))
+            })
+        })
+    })
+}
+
+fn monitor_card(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    index: usize,
+    monitor: &mut MonitorCard,
+) -> Option<SettingsAction> {
+    let theme = ui.theme();
+    let palette = *look.palette(&theme);
+    let mut action = None;
+    ui.container(components::card(look, &theme)).children(|ui| {
+        header_row(ui, look, |ui| {
+            components::icon_slot(
+                ui,
+                look,
+                IconName::Monitor,
+                look.sizes.icon_large,
+                palette.foreground,
+            );
+            labelled(ui, look, |ui| {
+                ui.text(&monitor.model).font_semibold().w_fill();
+                ui.text(&monitor.monitor_id)
+                    .text_size(look.text.caption)
+                    .text_color(palette.text_secondary)
+                    .selectable()
+                    .w_fill();
+            });
+        });
+        components::divider(ui, look);
+        nested_row(ui, look, |ui| {
+            labelled(ui, look, |ui| {
+                ui.text("Alias").w_fill();
+                caption(ui, look, "Shown instead of the monitor ID.");
+            });
+            let changed = ui.with_theme(components::for_controls(look, &theme), |ui| {
+                ui.text_input(&mut monitor.alias)
+                    .placeholder("No alias")
+                    .w(look.sizes.text_field)
+                    .changed()
+            });
+            if changed {
+                action = Some(SettingsAction::AliasChanged { monitor: index });
+            }
+        });
+        for row in &monitor.shortcuts {
+            components::divider(ui, look);
+            ui.key(row.input, |ui| {
+                if let Some(changed) = shortcut_row(ui, look, index, row) {
+                    action = Some(changed);
+                }
+            });
+        }
+    });
+    action
+}
+
+fn shortcut_row(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    monitor: usize,
+    row: &ShortcutRow,
+) -> Option<SettingsAction> {
+    let palette = *look.palette(&ui.theme());
+    let input = row.input;
+    nested_row(ui, look, |ui| {
+        labelled(ui, look, |ui| {
+            ui.text(format_args!("{} shortcut", input.native_label()))
+                .w_fill();
+            if let Some(error) = &row.error {
+                components::caption_with_icon(ui, look, IconName::Error, palette.danger, error);
+            } else if row.capturing {
+                caption(ui, look, "Esc cancels, Backspace clears.");
+            }
+        });
+        if row.capturing {
+            capture_field(ui, look);
+            let cancel = ui.button("Cancel").outline();
+            return cancel.clicked().then_some(SettingsAction::CancelCapture);
+        }
+        let mut action = None;
+        ui.row().gap(look.space.xs).children(|ui| {
+            match &row.shortcut {
+                Some(shortcut) => {
+                    let frame = row.error.is_some().then_some(palette.danger);
+                    components::key_caps(ui, look, &shortcut.to_string(), frame);
+                }
+                None => {
+                    ui.text("Not set").text_color(palette.text_secondary);
+                }
+            }
+            ui.row().w(look.space.xs).children(|_| {});
+            let edit = ui
+                .button("Change shortcut")
+                .icon(IconName::Edit)
+                .icon_only()
+                .ghost()
+                .tooltip("Change shortcut");
+            if edit.clicked() {
+                action = Some(SettingsAction::StartCapture { monitor, input });
+            }
+            let clear = ui
+                .button("Clear shortcut")
+                .icon(IconName::Close)
+                .icon_only()
+                .ghost()
+                .tooltip("Clear shortcut")
+                .disabled(row.shortcut.is_none());
+            if clear.clicked() {
+                action = Some(SettingsAction::ClearShortcut { monitor, input });
+            }
+        });
+        action
+    })
+}
+
+/// The field that waits for a shortcut: focused, with the accent frame.
+fn capture_field(ui: &mut Ui<'_>, look: &Look) {
+    let palette = *look.palette(&ui.theme());
+    let style = Style::row()
+        .w(look.sizes.capture_field)
+        .h(look.sizes.control)
+        .px(look.space.m)
+        .gap(look.space.s)
+        .bg(palette.control)
+        .border(1, palette.accent)
+        .ring(1, palette.accent)
+        .rounded(look.radius.control);
+    ui.container(style).children(|ui| {
+        ui.icon(IconName::Keyboard)
+            .size(look.sizes.icon)
+            .text_color(palette.accent);
+        ui.text("Press a shortcut")
+            .text_color(palette.text_secondary)
+            .truncate();
+    });
+}
+
+fn action_row(ui: &mut Ui<'_>, look: &Look) -> Option<SettingsAction> {
+    let background = look.palette(&ui.theme()).footer;
+    ui.column().w_fill().bg(background).children(|ui| {
+        components::divider(ui, look);
+        ui.row()
+            .w_fill()
+            .px(look.space.xl)
+            .py(look.space.l)
+            .gap(look.space.s)
+            .justify_end()
+            .children(|ui| {
+                let width = look.sizes.action_button;
+                let save = ui.button("Save").primary().w(width).clicked();
+                let cancel = ui.button("Cancel").outline().w(width).clicked();
+                if save {
+                    Some(SettingsAction::Save)
+                } else {
+                    cancel.then_some(SettingsAction::Cancel)
+                }
+            })
+    })
+}

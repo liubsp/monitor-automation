@@ -1,0 +1,240 @@
+use monitor_automation::{
+    app::MonitorSummary,
+    identity::{MonitorId, MonitorIdentity},
+    profile::Input,
+    tray::{
+        popup_view::{InputRow, MessageKind, PopupContent, SectionBody, popup_content},
+        settings::{RegistrationState, ShortcutBinding, ShortcutRegistration},
+        state::PopupState,
+        worker::WorkerEvent,
+    },
+};
+
+#[test]
+fn loading_shows_until_a_structure_arrives_and_an_empty_one_says_no_monitors() {
+    let mut state = PopupState::default();
+    state.open();
+
+    assert_eq!(message(&state).0, MessageKind::Loading);
+
+    state.apply(WorkerEvent::Structure {
+        generation: state.generation(),
+        monitors: Vec::new(),
+    });
+
+    assert_eq!(message(&state).0, MessageKind::Empty);
+}
+
+#[test]
+fn an_enumeration_error_is_shown_in_place_of_the_monitors() {
+    let mut state = PopupState::default();
+    state.open();
+    state.apply(WorkerEvent::EnumerationError {
+        generation: state.generation(),
+        error: "synthetic enumeration failure".to_owned(),
+    });
+
+    let (kind, text) = message(&state);
+    assert_eq!(kind, MessageKind::Error);
+    assert!(text.contains("synthetic enumeration failure"), "{text}");
+}
+
+#[test]
+fn the_header_is_the_alias_or_else_the_stable_id_above_the_model() {
+    let mut aliased = summary("ONE");
+    aliased.alias = Some("Desk".to_owned());
+    let state = connected(vec![aliased, summary("TWO")]);
+
+    let sections = sections(&state);
+    assert_eq!(sections[0].title, "Desk");
+    assert_eq!(sections[1].title, monitor_id("TWO").to_string());
+    assert_eq!(sections[1].monitor_id, monitor_id("TWO"));
+    assert_eq!(sections[1].subtitle, "PANEL");
+}
+
+#[test]
+fn only_a_matching_fresh_read_marks_one_input_current() {
+    let mut state = connected(vec![summary("ONE"), summary("TWO")]);
+    assert_eq!(current_inputs(&state), [None, None]);
+
+    state.apply(read(
+        "ONE",
+        state.generation(),
+        Ok(Some(Input::DisplayPort)),
+    ));
+    assert_eq!(current_inputs(&state), [Some(Input::DisplayPort), None]);
+
+    state.apply(read("TWO", state.generation() - 1, Ok(Some(Input::UsbC))));
+    state.apply(read("TWO", state.generation(), Ok(Some(Input::Hdmi2))));
+    assert_eq!(
+        current_inputs(&state),
+        [Some(Input::DisplayPort), None],
+        "stale results and inputs that are not verified mark nothing"
+    );
+}
+
+#[test]
+fn unknown_and_failed_reads_keep_every_verified_input_and_show_the_failure() {
+    let mut state = connected(vec![summary("ONE"), summary("TWO")]);
+    state.apply(read("ONE", state.generation(), Ok(None)));
+    state.apply(read(
+        "TWO",
+        state.generation(),
+        Err("synthetic read failure".to_owned()),
+    ));
+
+    for section in sections(&state) {
+        assert_eq!(
+            rows(&section.body)
+                .iter()
+                .map(|row| row.input)
+                .collect::<Vec<_>>(),
+            [Input::UsbC, Input::DisplayPort, Input::Hdmi1]
+        );
+    }
+    assert_eq!(sections(&state)[0].error, None);
+    let error = sections(&state)[1].error.clone().expect("read error shown");
+    assert!(error.contains("synthetic read failure"), "{error}");
+}
+
+#[test]
+fn unsupported_ddc_unavailable_and_unverified_monitors_each_explain_and_offer_no_inputs() {
+    let mut unsupported = summary("ONE");
+    unsupported.supported = false;
+    unsupported.verified_inputs.clear();
+    let mut no_ddc = summary("TWO");
+    no_ddc.ddc_error = Some("synthetic DDC failure".to_owned());
+    let mut unverified = summary("THREE");
+    unverified.verified_inputs.clear();
+    let state = connected(vec![unsupported, no_ddc, unverified]);
+
+    let notices = sections(&state)
+        .into_iter()
+        .map(|section| match section.body {
+            SectionBody::Notice(text) => text,
+            SectionBody::Inputs(rows) => panic!("expected a notice, got {rows:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert!(notices.iter().all(|text| !text.is_empty()));
+    assert_ne!(notices[0], notices[1]);
+    assert_ne!(notices[1], notices[2]);
+    assert_ne!(notices[0], notices[2]);
+}
+
+#[test]
+fn only_active_shortcuts_appear_as_input_hints() {
+    let state = connected(vec![summary("ONE")]);
+    let shortcuts = [
+        registration(Input::UsbC, "Ctrl+Alt+1", RegistrationState::Active),
+        registration(
+            Input::Hdmi1,
+            "Ctrl+Alt+3",
+            RegistrationState::Failed("synthetic conflict".to_owned()),
+        ),
+    ];
+
+    let PopupContent::Monitors(sections) = popup_content(&state, &shortcuts) else {
+        panic!("expected monitors");
+    };
+    let hints = rows(&sections[0].body)
+        .iter()
+        .map(|row| row.shortcut.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(hints, [Some("Ctrl+Alt+1".to_owned()), None, None]);
+}
+
+fn message(state: &PopupState) -> (MessageKind, String) {
+    match popup_content(state, &[]) {
+        PopupContent::Message { kind, text } => (kind, text),
+        other => panic!("expected a message, got {other:?}"),
+    }
+}
+
+fn sections(state: &PopupState) -> Vec<monitor_automation::tray::popup_view::MonitorSection> {
+    match popup_content(state, &[]) {
+        PopupContent::Monitors(sections) => sections,
+        other => panic!("expected monitors, got {other:?}"),
+    }
+}
+
+fn rows(body: &SectionBody) -> &[InputRow] {
+    match body {
+        SectionBody::Inputs(rows) => rows,
+        SectionBody::Notice(text) => panic!("expected inputs, got notice {text:?}"),
+    }
+}
+
+fn current_inputs(state: &PopupState) -> Vec<Option<Input>> {
+    sections(state)
+        .iter()
+        .map(|section| {
+            let current = rows(&section.body)
+                .iter()
+                .filter(|row| row.current)
+                .map(|row| row.input)
+                .collect::<Vec<_>>();
+            assert!(current.len() <= 1, "{current:?}");
+            current.first().copied()
+        })
+        .collect()
+}
+
+fn connected(monitors: Vec<MonitorSummary>) -> PopupState {
+    let mut state = PopupState::default();
+    state.open();
+    state.apply(WorkerEvent::Structure {
+        generation: state.generation(),
+        monitors,
+    });
+    state
+}
+
+fn read(serial: &str, generation: u64, result: Result<Option<Input>, String>) -> WorkerEvent {
+    WorkerEvent::InputRead {
+        generation,
+        operation: 1,
+        monitor_id: monitor_id(serial),
+        result,
+    }
+}
+
+fn registration(input: Input, shortcut: &str, state: RegistrationState) -> ShortcutRegistration {
+    ShortcutRegistration {
+        binding: ShortcutBinding {
+            monitor_id: monitor_id("ONE"),
+            input,
+            shortcut: shortcut.parse().expect("synthetic shortcut"),
+        },
+        state,
+    }
+}
+
+fn summary(serial: &str) -> MonitorSummary {
+    let identity = identity(serial);
+    MonitorSummary {
+        id: MonitorId::from_identity(&identity),
+        identity,
+        description: "Synthetic panel".to_owned(),
+        source_name: "SYNTHETIC".to_owned(),
+        target_name: None,
+        alias: None,
+        verified_inputs: vec![Input::UsbC, Input::DisplayPort, Input::Hdmi1],
+        supported: true,
+        ddc_error: None,
+    }
+}
+
+fn monitor_id(serial: &str) -> MonitorId {
+    MonitorId::from_identity(&identity(serial))
+}
+
+fn identity(serial: &str) -> MonitorIdentity {
+    MonitorIdentity {
+        manufacturer_id: "TST".to_owned(),
+        product_code: 0x1234,
+        model_name: Some("PANEL".to_owned()),
+        serial_number: Some(serial.to_owned()),
+        numeric_serial: None,
+        os_instance_id: None,
+    }
+}
