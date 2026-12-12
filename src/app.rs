@@ -190,6 +190,7 @@ impl MonitorService {
 
         Ok(ProbeResult {
             monitor_id,
+            identity: self.monitors[index].identity.clone(),
             capabilities,
             inputs,
             input_source,
@@ -197,12 +198,12 @@ impl MonitorService {
     }
 
     /// The inputs the monitor at `index` offers: its profile's list, or else
-    /// the list its capabilities report. Empty when it reports none.
+    /// the list its capabilities report with the profile's named values they
+    /// leave out. Empty when there are none.
     fn inputs(&mut self, index: usize) -> Result<Vec<Input>, InputsError> {
         let monitor = &mut self.monitors[index];
-        let profile_values = self
-            .profiles
-            .profile_for(&monitor.identity)
+        let profile = self.profiles.profile_for(&monitor.identity);
+        let profile_values = profile
             .and_then(|profile| profile.inputs())
             .map(<[u8]>::to_vec);
         let values = match profile_values {
@@ -247,7 +248,11 @@ impl MonitorService {
                         values
                     }
                 };
-                values.unwrap_or_default()
+                let values = values.unwrap_or_default();
+                match profile {
+                    Some(profile) => profile.complete(values),
+                    None => values,
+                }
             }
         };
         Ok(values
@@ -327,12 +332,23 @@ pub struct InputReading {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProbeResult {
     pub monitor_id: MonitorId,
+    /// What a profile for the monitor matches on.
+    pub identity: MonitorIdentity,
     pub capabilities: String,
     pub inputs: ProbeInputs,
     pub input_source: DdcValue,
 }
 
-/// What the capabilities say about the inputs.
+impl ProbeResult {
+    /// The input value the monitor is on.
+    #[must_use]
+    pub fn current_value(&self) -> u8 {
+        input_value(self.input_source.current)
+    }
+}
+
+/// What the capabilities say about the inputs, named as the monitor's
+/// profile names them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProbeInputs {
     Listed(Vec<Input>),

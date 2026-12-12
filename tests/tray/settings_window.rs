@@ -5,6 +5,7 @@ use monitor_automation::{
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
     input::Input,
+    profile::{ProfileError, ProfilesFileError},
     shortcut::Shortcut,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
@@ -30,6 +31,7 @@ const KEY_ESCAPE: u32 = 0x1b;
 const KEY_F13: u32 = 0x7c;
 /// A backup path as long as a real one, with nowhere to break a line.
 const BACKUP: &str = r"C:\Users\someone\AppData\Roaming\monitor-automation\config\config.ron.bak";
+const PROFILES: &str = r"C:\Users\someone\AppData\Roaming\monitor-automation\config\profiles.ron";
 
 #[test]
 fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_can_be_cleared() {
@@ -363,6 +365,40 @@ fn an_unreadable_settings_file_opens_settings_with_its_error_and_saving_keeps_a_
     assert_eq!(world.storage.borrow().backups, 1);
     assert_eq!(world.storage.borrow().saved.len(), 1);
     assert!(label(&harness, "The settings file couldn't be read").is_none());
+}
+
+#[test]
+fn an_ignored_profiles_file_is_shown_in_settings_and_stays_after_a_save() {
+    let world = World::new(Ok(Config::default()));
+    let coordinator = world
+        .coordinator()
+        .with_profile_error(Some(ProfilesFileError {
+            path: PROFILES.into(),
+            error: ProfileError::Invalid {
+                profile: "Synthetic panel".to_owned(),
+                problem: "names input 0x1B twice".to_owned(),
+            },
+        }));
+    assert!(!coordinator.settings().should_open_settings());
+    let mut harness = open(&world, coordinator, look().sizes.settings_window);
+    world.connect(&mut harness.app.coordinator, &["ONE"]);
+    harness.frame();
+
+    assert!(label(&harness, "The monitor profiles file was ignored").is_some());
+    assert!(label_containing(
+        &harness,
+        "profile 'Synthetic panel' names input 0x1B twice"
+    ));
+    assert!(label_containing(&harness, PROFILES));
+    assert!(label_containing(&harness, "built-in profiles"));
+    assert!(!label_containing(&harness, "couldn't be read"));
+
+    set_alias(&mut harness, 0, "desk");
+    harness.click(Role::Button, "Save");
+    harness.frame();
+
+    assert_eq!(world.storage.borrow().saved.len(), 1);
+    assert!(label(&harness, "The monitor profiles file was ignored").is_some());
 }
 
 #[test]

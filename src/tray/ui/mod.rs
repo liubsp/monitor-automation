@@ -20,6 +20,7 @@ use crate::{
     config::Config,
     identity::MonitorId,
     input::InputName,
+    profile::ProfilesFileError,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Screen, WindowFrame},
@@ -390,6 +391,10 @@ where
 
     fn load_error(&self) -> Option<&str> {
         self.settings().load_error()
+    }
+
+    fn profile_error(&self) -> Option<&ProfilesFileError> {
+        Coordinator::profile_error(self)
     }
 
     fn backup_path(&self) -> PathBuf {

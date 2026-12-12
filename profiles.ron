@@ -1,0 +1,39 @@
+// Built-in monitor profiles. A profile applies to one exact model, matched on
+// the manufacturer ID, product code, and model name that `monitor-automation
+// probe` prints. Leave out `model_name` for a monitor that reports none; such
+// an entry matches only monitors without a model name. Vendor input codes
+// differ between brands and between models of one brand, so there are no
+// brand-wide entries.
+//
+// A user `profiles.ron` beside the config file has the same format. Its
+// entries add models, or replace the entry here for the same model.
+//
+// Each entry may have:
+// - `names`: names for input values, replacing their standard or code names.
+//   A name uses lowercase letters, digits, and '-'. It may be a standard name
+//   such as `hdmi-1`, for a model whose port uses a vendor code; the standard
+//   value then goes by its code name, such as `input-0x11`. Two entries may
+//   not share a name. A name that starts with `input-0x` is reserved for code
+//   names: an entry may use only its own value's code name, such as
+//   `input-0x1b` for 0x1B. Named values the monitor's capabilities leave out
+//   are offered after the reported ones.
+// - `inputs`: the whole input list, in order, for a monitor whose
+//   capabilities report none or the wrong ones. Every named value must be in
+//   it.
+(
+    version: 1,
+    profiles: [
+        (
+            name: "ASUS ROG Strix OLED XG32UCWMG",
+            manufacturer_id: "AUS",
+            product_code: 0xAA06,
+            model_name: "XG32UCWMG",
+            names: [
+                (value: 0x1A, name: "usb-c", label: "USB-C"),
+            ],
+            // Its capabilities list the wrong inputs; these are confirmed on
+            // hardware.
+            inputs: [0x1A, 0x0F, 0x11, 0x12],
+        ),
+    ],
+)

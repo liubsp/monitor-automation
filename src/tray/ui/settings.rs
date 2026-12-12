@@ -11,6 +11,8 @@ pub struct SettingsView {
     pub startup: StartupView,
     /// A validation or save error for the whole form.
     pub banner: Option<Banner>,
+    /// Why the user's monitor profiles file was ignored.
+    pub profiles: Option<Banner>,
     /// What the last save did, beside the actions.
     pub saved: Option<String>,
     pub monitors: Vec<MonitorCard>,
@@ -79,7 +81,7 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                     ui.text("Settings")
                         .text_size(look.text.title)
                         .font_semibold();
-                    if let Some(banner) = &view.banner {
+                    for banner in [&view.banner, &view.profiles].into_iter().flatten() {
                         ui.row().w_fill().pt(look.space.s).children(|ui| {
                             components::error_bar(ui, look, &banner.title, &banner.message);
                         });

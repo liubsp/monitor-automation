@@ -143,13 +143,13 @@ fn monitor_card(
                     let mut clicked = None;
                     ui.column().w_fill().gap(look.space.lines).children(|ui| {
                         for row in rows {
-                            ui.key(row.input, |ui| {
+                            ui.key(row.input.value(), |ui| {
                                 let response = input_row(ui, look, row);
                                 if std::mem::take(focus_first) {
                                     ui.focus(&response);
                                 }
                                 if response.clicked() || response.changed() {
-                                    clicked = Some(row.input);
+                                    clicked = Some(row.input.clone());
                                 }
                             });
                         }

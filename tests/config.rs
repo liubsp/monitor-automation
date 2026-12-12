@@ -137,6 +137,31 @@ fn an_override_path_replaces_the_default_location() {
 }
 
 #[test]
+fn an_empty_override_is_treated_as_unset() {
+    let store = ConfigStore::located(Some("".into())).expect("default location");
+
+    assert_eq!(
+        store.path(),
+        ConfigStore::from_default_location().unwrap().path()
+    );
+}
+
+#[test]
+fn the_user_profiles_file_sits_beside_the_active_config_file() {
+    let temp = TempDir::new().expect("temporary directory");
+    let path = temp.path().join("override.ron");
+
+    let store = ConfigStore::located(Some(path.into_os_string())).expect("override");
+    let default = ConfigStore::located(None).expect("default location");
+
+    assert_eq!(store.profiles_path(), temp.path().join("profiles.ron"));
+    assert_eq!(
+        default.profiles_path(),
+        default.path().with_file_name("profiles.ron")
+    );
+}
+
+#[test]
 fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
     let target = monitor_id("ONE");
     let cases = [

@@ -88,10 +88,10 @@ fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> Monito
             summary
                 .inputs
                 .iter()
-                .map(|&input| InputRow {
-                    input,
-                    current: monitor.current_input == Some(input),
+                .map(|input| InputRow {
+                    current: monitor.current_input.as_ref() == Some(input),
                     shortcut: shortcut_for(shortcuts, &summary.id, input),
+                    input: input.clone(),
                 })
                 .collect(),
         ),
@@ -132,7 +132,7 @@ fn notice(monitor: &MonitorState) -> Option<String> {
 fn shortcut_for(
     shortcuts: &[ShortcutRegistration],
     monitor_id: &MonitorId,
-    input: Input,
+    input: &Input,
 ) -> Option<String> {
     let name = input.name();
     shortcuts

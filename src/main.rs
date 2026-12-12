@@ -1,4 +1,4 @@
-use monitor_automation::{backend, cli::run, config::ConfigStore, profile::ProfileRegistry};
+use monitor_automation::{backend, cli::run, config::ConfigStore};
 use std::{io, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -15,7 +15,6 @@ fn main() -> ExitCode {
         std::env::args_os(),
         &store,
         backend::enumerate,
-        ProfileRegistry::default(),
         &mut stdout,
         &mut stderr,
     );

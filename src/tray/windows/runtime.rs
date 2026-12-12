@@ -481,13 +481,10 @@ pub fn start(
     let store = ConfigStore::from_environment()
         .map_err(|error| format!("failed to locate the settings file: {error}"))?;
     let startup = current_startup()?;
-    let worker = Worker::spawn(
-        Config::default(),
-        ProfileRegistry::default(),
-        backend::enumerate,
-        wake,
-    );
-    let coordinator = Coordinator::new(store, worker, hotkeys.clone(), startup)?;
+    let (profiles, profile_error) = ProfileRegistry::load(&store.profiles_path());
+    let worker = Worker::spawn(Config::default(), profiles, backend::enumerate, wake);
+    let coordinator = Coordinator::new(store, worker, hotkeys.clone(), startup)?
+        .with_profile_error(profile_error);
     Ok(Runtime::new(queue, log, window, icon, hotkeys, coordinator))
 }
 

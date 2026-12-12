@@ -4,7 +4,6 @@ use monitor_automation::{
     config::ConfigStore,
     identity::{MonitorId, MonitorIdentity},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
-    profile::ProfileRegistry,
 };
 use std::{
     ffi::OsString,
@@ -227,6 +226,102 @@ fn probe_tells_an_unreadable_input_list_from_one_not_reported() {
 }
 
 #[test]
+fn probe_prints_everything_a_profile_entry_needs() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let (monitor, _) = fake_monitor();
+    let id = monitor.id.to_string();
+    let mut monitor = Some(monitor);
+    let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+
+    let probe = invoke(
+        ["monitor-automation", "probe", id.as_str()],
+        &store,
+        &mut enumerate,
+    );
+
+    assert_eq!(probe.code, 0, "{}", probe.stderr);
+    for field in [
+        "\tmanufacturer=SYN\t",
+        "\tproduct=0x0001\t",
+        "\tmodel=PANEL\t",
+        "\treported=0x0F,0x11,0x1B\t",
+        "\tcurrent=0x0F\t",
+    ] {
+        assert!(probe.stdout.contains(field), "{field}: {}", probe.stdout);
+    }
+}
+
+const PANEL_PROFILE: &str = "(version: 1, profiles: [(name: \"Synthetic panel\", \
+    manufacturer_id: \"SYN\", product_code: 0x0001, model_name: \"PANEL\", \
+    names: [(value: 0x1B, name: \"usb-c\", label: \"USB-C\")])])";
+
+#[test]
+fn a_user_profiles_file_beside_the_config_names_the_monitor_inputs() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    std::fs::write(temp.path().join("profiles.ron"), PANEL_PROFILE).expect("write profiles");
+    let (monitor, state) = fake_monitor();
+    let id = monitor.id.to_string();
+    let mut monitors = vec![monitor, fake_monitor().0];
+    let mut enumerate = || Ok::<_, String>(vec![monitors.pop().expect("one per command")]);
+
+    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+    let set = invoke(
+        ["monitor-automation", "set", id.as_str(), "usb-c"],
+        &store,
+        &mut enumerate,
+    );
+
+    assert!(listed.stderr.is_empty(), "{}", listed.stderr);
+    assert!(
+        listed
+            .stdout
+            .contains("\tinputs=displayport-1,hdmi-1,usb-c\t"),
+        "{}",
+        listed.stdout
+    );
+    assert_eq!(set.code, 0, "{}", set.stderr);
+    assert_eq!(state.lock().expect("state").writes, vec![(0x60, 0x1b)]);
+}
+
+#[test]
+fn a_bad_user_profiles_file_is_reported_without_failing_commands() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    std::fs::write(temp.path().join("profiles.ron"), "this is not RON").expect("write profiles");
+    let mut monitor = Some(fake_monitor().0);
+    let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+    let mut never_enumerate = || -> Result<Vec<DetectedMonitor>, String> {
+        panic!("alias commands must not enumerate monitors")
+    };
+
+    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+    let aliased = invoke(
+        [
+            "monitor-automation",
+            "alias",
+            "set",
+            "SYN-PANEL-SYNTHETIC",
+            "desk",
+        ],
+        &store,
+        &mut never_enumerate,
+    );
+
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    assert!(listed.stderr.contains("profiles.ron"), "{}", listed.stderr);
+    assert!(
+        listed
+            .stdout
+            .contains("\tinputs=displayport-1,hdmi-1,input-0x1b\t"),
+        "{}",
+        listed.stdout
+    );
+    assert_eq!(aliased.code, 0, "{}", aliased.stderr);
+}
+
+#[test]
 fn list_uses_the_alias_as_the_monitor_label_when_present() {
     let temp = TempDir::new().expect("temp");
     let store = config_store(&temp);
@@ -394,14 +489,7 @@ where
 {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
-    let code = run(
-        args,
-        store,
-        enumerate,
-        ProfileRegistry::default(),
-        &mut stdout,
-        &mut stderr,
-    );
+    let code = run(args, store, enumerate, &mut stdout, &mut stderr);
     Invocation {
         code,
         stdout: String::from_utf8(stdout).expect("stdout UTF-8"),

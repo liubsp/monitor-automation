@@ -5,9 +5,14 @@ use monitor_automation::{
     identity::{MonitorId, MonitorIdentity},
     input::{Input, InputName},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
-    profile::{MonitorProfile, ProfileRegistry},
+    profile::ProfileRegistry,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::{Arc, Mutex},
+};
+use tempfile::TempDir;
 
 const CAPABILITIES: &str = "(prot(monitor)type(lcd)vcp(10 12 60(0f 11 1b) b6)mccs_ver(2.2))";
 
@@ -133,7 +138,34 @@ fn no_ddc_monitor(serial: &str) -> DetectedMonitor {
 }
 
 fn no_profiles() -> ProfileRegistry {
-    ProfileRegistry::new(Vec::new())
+    ProfileRegistry::default()
+}
+
+/// A version 1 profiles file with `entries`.
+fn profiles_file(entries: &str) -> String {
+    format!("(version: 1, profiles: [{entries}])")
+}
+
+fn profiles(entries: &str) -> ProfileRegistry {
+    ProfileRegistry::from_ron(&profiles_file(entries)).expect("synthetic profiles")
+}
+
+/// A profile for the synthetic `PANEL` model.
+fn panel_profile(fields: &str) -> String {
+    format!(
+        "(name: \"Synthetic panel\", manufacturer_id: \"SYN\", product_code: 0x0001, \
+         model_name: \"PANEL\", {fields})"
+    )
+}
+
+fn listed_inputs(
+    profiles: ProfileRegistry,
+    identity: MonitorIdentity,
+    capabilities: &str,
+) -> Vec<String> {
+    let (monitor, _) = monitor_with(identity, Ok(capabilities.to_owned()), 0x0f);
+    let mut service = MonitorService::new(vec![monitor], Config::default(), profiles);
+    names(&service.list()[0].inputs)
 }
 
 fn names(inputs: &[Input]) -> Vec<String> {
@@ -350,24 +382,27 @@ fn monitors_without_input_switching_offer_no_inputs_and_leave_others_unaffected(
 }
 
 #[test]
-fn the_asus_profile_names_its_vendor_input_and_keeps_the_reported_order() {
+fn the_asus_profile_offers_its_verified_inputs_whatever_the_capabilities_report() {
     let (monitor, state) = monitor_with(
         asus_identity("ONE"),
-        Ok("(prot(monitor)vcp(10 60(12 1a 0f 11) b6))".to_owned()),
+        Ok("(prot(monitor)vcp(10 60(05 06) b6))".to_owned()),
         0x1a,
     );
     let selector = monitor.id.to_string();
-    let mut service =
-        MonitorService::new(vec![monitor], Config::default(), ProfileRegistry::default());
+    let mut service = MonitorService::new(
+        vec![monitor],
+        Config::default(),
+        ProfileRegistry::built_in(),
+    );
 
     let summaries = service.list();
     assert_eq!(
         names(&summaries[0].inputs),
-        ["hdmi-2", "usb-c", "displayport-1", "hdmi-1"]
+        ["usb-c", "displayport-1", "hdmi-1", "hdmi-2"]
     );
     assert_eq!(
         labels(&summaries[0].inputs),
-        ["HDMI 2", "USB-C", "DisplayPort 1", "HDMI 1"]
+        ["USB-C", "DisplayPort 1", "HDMI 1", "HDMI 2"]
     );
     assert_eq!(
         service.get_input(&selector).expect("reading").input.label(),
@@ -384,27 +419,329 @@ fn the_asus_profile_names_its_vendor_input_and_keeps_the_reported_order() {
 fn the_asus_profile_does_not_apply_to_a_different_product_code() {
     let mut identity = asus_identity("ONE");
     identity.product_code = 0xAA07;
-    let (monitor, _) = monitor_with(
-        identity,
-        Ok("(prot(monitor)vcp(60(1a 0f)))".to_owned()),
-        0x1a,
-    );
-    let mut service =
-        MonitorService::new(vec![monitor], Config::default(), ProfileRegistry::default());
 
     assert_eq!(
-        names(&service.list()[0].inputs),
+        listed_inputs(
+            ProfileRegistry::built_in(),
+            identity,
+            "(prot(monitor)vcp(60(1a 0f)))"
+        ),
         ["input-0x1a", "displayport-1"]
     );
 }
 
 #[test]
+fn the_built_in_profiles_parse_and_give_every_input_value_its_own_valid_name() {
+    let registry = ProfileRegistry::built_in();
+
+    assert!(!registry.profiles().is_empty());
+    for profile in registry.profiles() {
+        let names = (0..=u8::MAX)
+            .map(|value| profile.input(value).name())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(names.len(), 256, "{} reuses an input name", profile.name());
+        for name in names {
+            assert_eq!(
+                name.as_str().parse::<InputName>(),
+                Ok(name.clone()),
+                "{}",
+                profile.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_profile_applies_only_to_its_exact_manufacturer_product_code_and_model() {
+    let registry = || {
+        profiles(&panel_profile(
+            "names: [(value: 0x1B, name: \"usb-c\", label: \"USB-C\")]",
+        ))
+    };
+    let mut other_manufacturer = identity("PANEL", "ONE");
+    other_manufacturer.manufacturer_id = "SYM".to_owned();
+    let mut other_product = identity("PANEL", "ONE");
+    other_product.product_code = 0x0002;
+    let mut no_model = identity("PANEL", "ONE");
+    no_model.model_name = None;
+
+    assert_eq!(
+        listed_inputs(registry(), identity("PANEL", "ONE"), CAPABILITIES),
+        ["displayport-1", "hdmi-1", "usb-c"]
+    );
+    for other in [
+        other_manufacturer,
+        other_product,
+        identity("PANEL 2", "ONE"),
+        no_model,
+    ] {
+        assert_eq!(
+            listed_inputs(registry(), other.clone(), CAPABILITIES),
+            ["displayport-1", "hdmi-1", "input-0x1b"],
+            "{other:?}"
+        );
+    }
+}
+
+#[test]
+fn a_profile_renames_reported_values_and_adds_values_the_monitor_omits() {
+    let registry = profiles(&panel_profile(
+        "names: [\
+            (value: 0x1B, name: \"usb-c\", label: \"USB-C\"),\
+            (value: 0x11, name: \"hdmi-front\", label: \"HDMI (front)\"),\
+            (value: 0x1D, name: \"thunderbolt\", label: \"Thunderbolt\"),\
+         ]",
+    ));
+    let (monitor, state) = fake_monitor("PANEL", "ONE", 0x1d);
+    let selector = monitor.id.to_string();
+    let mut service = MonitorService::new(vec![monitor], Config::default(), registry);
+
+    let summaries = service.list();
+    assert_eq!(
+        names(&summaries[0].inputs),
+        ["displayport-1", "hdmi-front", "usb-c", "thunderbolt"]
+    );
+    assert_eq!(
+        labels(&summaries[0].inputs),
+        ["DisplayPort 1", "HDMI (front)", "USB-C", "Thunderbolt"]
+    );
+    assert_eq!(
+        service.get_input(&selector).expect("reading").input.label(),
+        "Thunderbolt"
+    );
+    service
+        .set_input(&selector, &name("thunderbolt"))
+        .expect("set added input");
+    assert_eq!(state.lock().expect("state").writes, [(0x60, 0x1d)]);
+}
+
+#[test]
+fn a_profile_can_give_a_vendor_code_a_standard_name_which_the_standard_value_then_gives_up() {
+    let registry = profiles(&panel_profile(
+        "names: [(value: 0x1D, name: \"hdmi-1\", label: \"HDMI 1\")]",
+    ));
+    let (monitor, state) = fake_monitor("PANEL", "ONE", 0x0f);
+    let selector = monitor.id.to_string();
+    let mut service = MonitorService::new(vec![monitor], Config::default(), registry);
+
+    let summaries = service.list();
+    assert_eq!(
+        names(&summaries[0].inputs),
+        ["displayport-1", "input-0x11", "input-0x1b", "hdmi-1"]
+    );
+    assert_eq!(
+        labels(&summaries[0].inputs),
+        ["DisplayPort 1", "Input 0x11", "Input 0x1B", "HDMI 1"]
+    );
+    service
+        .set_input(&selector, &name("hdmi-1"))
+        .expect("set the renamed port");
+    service
+        .set_input(&selector, &name("input-0x11"))
+        .expect("set the displaced standard value");
+    assert_eq!(
+        state.lock().expect("state").writes,
+        [(0x60, 0x1d), (0x60, 0x11)]
+    );
+}
+
+#[test]
+fn a_profile_name_that_collides_with_another_input_is_rejected_with_a_clear_error() {
+    for (names, taken_by) in [
+        (
+            "(value: 0x1B, name: \"input-0x11\", label: \"USB-C\"), \
+             (value: 0x1D, name: \"hdmi-1\", label: \"HDMI 1\")",
+            "0x11",
+        ),
+        (
+            "(value: 0x1B, name: \"input-0x1c\", label: \"USB-C\")",
+            "0x1C",
+        ),
+        (
+            "(value: 0x1B, name: \"usb-c\", label: \"USB-C\"), \
+             (value: 0x1D, name: \"usb-c\", label: \"USB-C 2\")",
+            "0x1D",
+        ),
+    ] {
+        let error =
+            ProfileRegistry::from_ron(&profiles_file(&panel_profile(&format!("names: [{names}]"))))
+                .expect_err("colliding name");
+        let message = error.to_string();
+        assert!(message.contains("Synthetic panel"), "{message}");
+        assert!(message.contains(taken_by), "{names}: {message}");
+    }
+}
+
+#[test]
+fn a_profile_may_give_a_code_name_only_to_its_own_value() {
+    for (name, reason) in [
+        ("input-0x11", "code name of input 0x11"),
+        ("input-0x1", "form of a code name"),
+        ("input-0x01b", "form of a code name"),
+        ("input-0xzz", "form of a code name"),
+    ] {
+        let contents = profiles_file(&panel_profile(&format!(
+            "names: [(value: 0x1B, name: \"{name}\", label: \"USB-C\")]"
+        )));
+        let error = ProfileRegistry::from_ron(&contents)
+            .expect_err(name)
+            .to_string();
+        assert!(error.contains("Synthetic panel"), "{name}: {error}");
+        assert!(error.contains(reason), "{name}: {error}");
+    }
+
+    ProfileRegistry::from_ron(&profiles_file(&panel_profile(
+        "names: [(value: 0x1B, name: \"input-0x1b\", label: \"USB-C\")]",
+    )))
+    .expect("a value's own code name");
+}
+
+#[test]
+fn invalid_profile_files_are_rejected() {
+    let panel = panel_profile("");
+    for (contents, reason) in [
+        ("this is not RON".to_owned(), ""),
+        (
+            format!("(profiles: [{panel}])"),
+            "expected profiles version 1",
+        ),
+        (
+            format!("(version: 2, profiles: [{panel}])"),
+            "expected profiles version 1",
+        ),
+        (
+            profiles_file(&panel_profile(
+                "names: [(value: 0x1B, name: \"USB C\", label: \"USB-C\")]",
+            )),
+            "invalid input name",
+        ),
+        (
+            profiles_file(&panel_profile(
+                "names: [(value: 0x1B, name: \"usb-c\", label: \"\")]",
+            )),
+            "empty label",
+        ),
+        (
+            profiles_file(&panel_profile(
+                "names: [(value: 0x1B, name: \"usb-c\", label: \"USB-C\"), \
+                 (value: 0x1B, name: \"usb-c-2\", label: \"USB-C 2\")]",
+            )),
+            "0x1B twice",
+        ),
+        (
+            profiles_file(&panel_profile("inputs: Some([0x0F, 0x0F])")),
+            "0x0F twice",
+        ),
+        (
+            profiles_file(&panel_profile(
+                "names: [(value: 0x1D, name: \"usb-c\", label: \"USB-C\")], \
+                 inputs: [0x0F, 0x11]",
+            )),
+            "names input 0x1D, which its inputs list leaves out",
+        ),
+        (
+            profiles_file(&panel_profile("brand_default: true")),
+            "brand_default",
+        ),
+        (
+            profiles_file(&format!("{panel}, {panel}")),
+            "SYN 0x0001 PANEL",
+        ),
+    ] {
+        let error = ProfileRegistry::from_ron(&contents)
+            .expect_err(&contents)
+            .to_string();
+        assert!(error.contains(reason), "{contents}: {error}");
+    }
+}
+
+#[test]
+fn a_profile_without_a_model_name_matches_only_monitors_without_one() {
+    let registry = || {
+        profiles(
+            "(name: \"Nameless panel\", manufacturer_id: \"SYN\", product_code: 0x0001, \
+             names: [(value: 0x1B, name: \"usb-c\", label: \"USB-C\")])",
+        )
+    };
+    let mut nameless = identity("PANEL", "ONE");
+    nameless.model_name = None;
+
+    assert_eq!(
+        listed_inputs(registry(), nameless, CAPABILITIES),
+        ["displayport-1", "hdmi-1", "usb-c"]
+    );
+    assert_eq!(
+        listed_inputs(registry(), identity("PANEL", "ONE"), CAPABILITIES),
+        ["displayport-1", "hdmi-1", "input-0x1b"]
+    );
+}
+
+#[test]
+fn a_user_profiles_file_adds_models_and_replaces_built_in_ones() {
+    let temp = TempDir::new().expect("temp");
+    let path = temp.path().join("profiles.ron");
+    fs::write(
+        &path,
+        profiles_file(&format!(
+            "{}, (name: \"Replaced ASUS\", manufacturer_id: \"AUS\", product_code: 0xAA06, \
+             model_name: \"XG32UCWMG\", names: [(value: 0x1A, name: \"usb-c-dp\", label: \"USB-C DP\")])",
+            panel_profile("names: [(value: 0x1B, name: \"usb-c\", label: \"USB-C\")]")
+        )),
+    )
+    .expect("write profiles");
+
+    let (registry, error) = ProfileRegistry::load(&path);
+
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(
+        listed_inputs(registry.clone(), identity("PANEL", "ONE"), CAPABILITIES),
+        ["displayport-1", "hdmi-1", "usb-c"]
+    );
+    assert_eq!(
+        listed_inputs(registry, asus_identity("ONE"), "(vcp(60(1a 0f)))"),
+        ["usb-c-dp", "displayport-1"]
+    );
+}
+
+#[test]
+fn a_missing_user_profiles_file_is_normal_and_a_bad_one_is_reported_and_ignored() {
+    let temp = TempDir::new().expect("temp");
+    let path = temp.path().join("profiles.ron");
+
+    let built_in = ["usb-c", "displayport-1", "hdmi-1", "hdmi-2"];
+    let (registry, error) = ProfileRegistry::load(&path);
+    assert!(error.is_none(), "{error:?}");
+    assert_eq!(
+        listed_inputs(registry, asus_identity("ONE"), "(vcp(60(1a 0f)))"),
+        built_in
+    );
+
+    for contents in [
+        "this is not RON".to_owned(),
+        "(version: 9, profiles: [])".to_owned(),
+        profiles_file(&panel_profile(
+            "names: [(value: 0x1B, name: \"input-0x1c\", label: \"USB-C\")]",
+        )),
+    ] {
+        fs::write(&path, &contents).expect("write profiles");
+
+        let (registry, error) = ProfileRegistry::load(&path);
+
+        let error = error.expect("a bad file is reported").to_string();
+        assert!(error.contains("profiles.ron"), "{contents}: {error}");
+        assert_eq!(
+            listed_inputs(registry, asus_identity("ONE"), "(vcp(60(1a 0f)))"),
+            built_in,
+            "built-ins still apply: {contents}"
+        );
+    }
+}
+
+#[test]
 fn a_profile_input_list_replaces_missing_or_wrong_capabilities() {
-    let profiles = ProfileRegistry::new(vec![
-        MonitorProfile::new("Synthetic panel", "SYN", 0x0001, "PANEL")
-            .with_input_names([Input::named(0x1d, "usb-c", "USB-C")])
-            .with_inputs([0x1d, 0x0f]),
-    ]);
+    let profiles = profiles(&panel_profile(
+        "names: [(value: 0x1D, name: \"usb-c\", label: \"USB-C\")], inputs: Some([0x1D, 0x0F])",
+    ));
     let (missing, missing_state) = monitor_with(
         identity("PANEL", "ONE"),
         Ok("(prot(monitor)vcp(10 12))".to_owned()),

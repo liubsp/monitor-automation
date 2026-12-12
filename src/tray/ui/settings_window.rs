@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     config::Config,
+    profile::ProfilesFileError,
     tray::{
         settings::{SettingsSaveError, SettingsUpdate, ShortcutRegistration},
         settings_model::{CaptureInput, CaptureOutcome, SettingsModel, StartupPresentation},
@@ -23,6 +24,8 @@ pub trait SettingsSource {
     fn active_config(&self) -> Option<&Config>;
     /// Why the settings file couldn't be read, when it couldn't.
     fn load_error(&self) -> Option<&str>;
+    /// Why the user's monitor profiles file was ignored, when it was.
+    fn profile_error(&self) -> Option<&ProfilesFileError>;
     /// Where saving over an unreadable file first copies it.
     fn backup_path(&self) -> PathBuf;
     fn registrations(&self) -> &[ShortcutRegistration];
@@ -124,7 +127,7 @@ impl SettingsWindow {
             }
         }
 
-        let mut view = session.view(source.popup());
+        let mut view = session.view(source.popup(), source.profile_error());
         if let Some(action) = settings::show(ui, look, &mut view)
             && let After::Close = session.act(action, &view, source, native)
         {
@@ -163,7 +166,7 @@ impl Session {
         }
     }
 
-    fn view(&self, popup: &PopupState) -> SettingsView {
+    fn view(&self, popup: &PopupState, profile_error: Option<&ProfilesFileError>) -> SettingsView {
         let monitors = self
             .model
             .sections()
@@ -197,6 +200,15 @@ impl Session {
                 status: self.startup.status.clone(),
             },
             banner: self.banner.clone(),
+            profiles: profile_error.map(|ignored| Banner {
+                title: "The monitor profiles file was ignored".to_owned(),
+                message: format!(
+                    "{}: {}. The built-in profiles apply until the file is fixed and the app \
+                     restarts.",
+                    ignored.path.display(),
+                    ignored.error
+                ),
+            }),
             saved: self.saved.clone(),
             monitors,
             no_monitors,

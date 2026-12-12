@@ -505,7 +505,7 @@ fn refresh(generation: u64) -> WorkerCommand {
 }
 
 fn registry() -> ProfileRegistry {
-    ProfileRegistry::new(Vec::new())
+    ProfileRegistry::default()
 }
 
 fn name(text: &str) -> InputName {

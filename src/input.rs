@@ -5,10 +5,11 @@ use std::{borrow::Cow, fmt, str::FromStr};
 use thiserror::Error;
 
 /// One input a monitor can switch to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Input {
     value: u8,
-    naming: Option<(&'static str, &'static str)>,
+    /// The name and label, unless the input is named by its code.
+    naming: Option<(Cow<'static, str>, Cow<'static, str>)>,
 }
 
 impl Input {
@@ -18,7 +19,19 @@ impl Input {
     pub const fn standard(value: u8) -> Self {
         Self {
             value,
-            naming: standard_naming(value),
+            naming: match standard_naming(value) {
+                Some((name, label)) => Some((Cow::Borrowed(name), Cow::Borrowed(label))),
+                None => None,
+            },
+        }
+    }
+
+    /// The input named by its code, even when the value is standard.
+    #[must_use]
+    pub const fn code(value: u8) -> Self {
+        Self {
+            value,
+            naming: None,
         }
     }
 
@@ -28,20 +41,29 @@ impl Input {
     pub const fn named(value: u8, name: &'static str, label: &'static str) -> Self {
         Self {
             value,
-            naming: Some((name, label)),
+            naming: Some((Cow::Borrowed(name), Cow::Borrowed(label))),
+        }
+    }
+
+    /// An input named at run time, such as by a profile.
+    #[must_use]
+    pub fn with_name(value: u8, name: InputName, label: String) -> Self {
+        Self {
+            value,
+            naming: Some((Cow::Owned(name.0), Cow::Owned(label))),
         }
     }
 
     /// The VCP `0x60` value that selects this input.
     #[must_use]
-    pub const fn value(self) -> u8 {
+    pub const fn value(&self) -> u8 {
         self.value
     }
 
     /// The label people see.
     #[must_use]
-    pub fn label(self) -> Cow<'static, str> {
-        match self.naming {
+    pub fn label(&self) -> Cow<'_, str> {
+        match &self.naming {
             Some((_, label)) => Cow::Borrowed(label),
             None => Cow::Owned(format!("Input 0x{:02X}", self.value)),
         }
@@ -49,9 +71,9 @@ impl Input {
 
     /// The stable name the command line and configuration use.
     #[must_use]
-    pub fn name(self) -> InputName {
-        InputName(match self.naming {
-            Some((name, _)) => name.to_owned(),
+    pub fn name(&self) -> InputName {
+        InputName(match &self.naming {
+            Some((name, _)) => name.clone().into_owned(),
             None => format!("input-0x{:02x}", self.value),
         })
     }

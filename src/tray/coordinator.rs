@@ -4,6 +4,7 @@ use crate::{
     config::Config,
     identity::MonitorId,
     input::InputName,
+    profile::ProfilesFileError,
     tray::{
         settings::{
             HotkeyRegistrar, SettingsController, SettingsSaveError, SettingsStorage,
@@ -54,6 +55,7 @@ where
     worker: Worker,
     startup: Startup,
     popup: PopupState,
+    profile_error: Option<ProfilesFileError>,
 }
 
 impl<Storage, Worker, Registrar, Startup> Coordinator<Storage, Worker, Registrar, Startup>
@@ -79,7 +81,21 @@ where
             worker,
             startup,
             popup,
+            profile_error: None,
         })
+    }
+
+    /// Records why the user's monitor profiles file was ignored, for Settings
+    /// to show.
+    #[must_use]
+    pub fn with_profile_error(mut self, error: Option<ProfilesFileError>) -> Self {
+        self.profile_error = error;
+        self
+    }
+
+    #[must_use]
+    pub fn profile_error(&self) -> Option<&ProfilesFileError> {
+        self.profile_error.as_ref()
     }
 
     #[must_use]

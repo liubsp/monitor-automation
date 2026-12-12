@@ -197,9 +197,9 @@ impl ConfigStore {
         Self::located(std::env::var_os(CONFIG_VARIABLE))
     }
 
-    /// The `override_path` if given, or else the default location.
+    /// The `override_path` if given and not empty, or else the default location.
     pub fn located(override_path: Option<OsString>) -> Result<Self, ConfigError> {
-        match override_path {
+        match override_path.filter(|path| !path.is_empty()) {
             Some(path) => Ok(Self::at(path.into())),
             None => Self::from_default_location(),
         }
@@ -214,6 +214,12 @@ impl ConfigStore {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The user's monitor profiles, beside the config file.
+    #[must_use]
+    pub fn profiles_path(&self) -> PathBuf {
+        self.path.with_file_name("profiles.ron")
     }
 
     /// The file's path with `.bak` added.

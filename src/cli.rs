@@ -46,7 +46,6 @@ pub fn run<I, S, F, E, Out, ErrOut>(
     args: I,
     config_store: &ConfigStore,
     mut enumerate: F,
-    profiles: ProfileRegistry,
     stdout: &mut Out,
     stderr: &mut ErrOut,
 ) -> i32
@@ -80,6 +79,10 @@ where
                     return 1;
                 }
             };
+            let (profiles, profiles_error) = ProfileRegistry::load(&config_store.profiles_path());
+            if let Some(error) = profiles_error {
+                let _ = writeln!(stderr, "warning: {error}; using the built-in profiles");
+            }
             let mut service = MonitorService::new(monitors, config, profiles);
             run_monitor(command, &mut service, stdout, stderr)
         }
@@ -191,17 +194,35 @@ fn run_monitor<Out: Write, ErrOut: Write>(
             writeln!(stdout, "{monitor}\tinput={input}")
                 .map_err(|error| AppError::Output(error.to_string()))
         }),
+        // Prints everything a profile entry needs, so a user can write one
+        // after switching to an unnamed input.
         Command::Probe { monitor } => service.probe(&monitor).and_then(|probe| {
-            let capabilities = probe.capabilities.replace(['\r', '\n', '\t'], " ");
-            let inputs = match &probe.inputs {
-                ProbeInputs::Listed(inputs) => input_names(inputs),
-                ProbeInputs::NotReported => "-".to_owned(),
-                ProbeInputs::Unreadable => "unreadable".to_owned(),
+            let one_line = |text: &str| text.replace(['\r', '\n', '\t'], " ");
+            let (reported, inputs) = match &probe.inputs {
+                ProbeInputs::Listed(inputs) => (
+                    inputs
+                        .iter()
+                        .map(|input| format!("0x{:02X}", input.value()))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    input_names(inputs),
+                ),
+                ProbeInputs::NotReported => ("-".to_owned(), "-".to_owned()),
+                ProbeInputs::Unreadable => ("unreadable".to_owned(), "unreadable".to_owned()),
             };
+            let identity = &probe.identity;
             writeln!(
                 stdout,
-                "{}\tinput-source=0x{:04x}\tmaximum=0x{:04x}\tinputs={inputs}\tcapabilities={capabilities}",
-                probe.monitor_id, probe.input_source.current, probe.input_source.maximum
+                "{}\tmanufacturer={}\tproduct=0x{:04X}\tmodel={}\treported={reported}\tcurrent=0x{:02X}\t\
+                 input-source=0x{:04x}\tmaximum=0x{:04x}\tinputs={inputs}\tcapabilities={}",
+                probe.monitor_id,
+                one_line(&identity.manufacturer_id),
+                identity.product_code,
+                identity.model_name.as_deref().map_or("-".to_owned(), one_line),
+                probe.current_value(),
+                probe.input_source.current,
+                probe.input_source.maximum,
+                one_line(&probe.capabilities),
             )
             .map_err(|error| AppError::Output(error.to_string()))
         }),

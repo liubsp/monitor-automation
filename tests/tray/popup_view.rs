@@ -83,7 +83,7 @@ fn unknown_and_failed_reads_keep_every_verified_input_and_show_the_failure() {
         assert_eq!(
             rows(&section.body)
                 .iter()
-                .map(|row| row.input)
+                .map(|row| row.input.clone())
                 .collect::<Vec<_>>(),
             [VENDOR, DISPLAYPORT, HDMI]
         );
@@ -182,10 +182,10 @@ fn current_inputs(state: &PopupState) -> Vec<Option<Input>> {
             let current = rows(&section.body)
                 .iter()
                 .filter(|row| row.current)
-                .map(|row| row.input)
+                .map(|row| row.input.clone())
                 .collect::<Vec<_>>();
             assert!(current.len() <= 1, "{current:?}");
-            current.first().copied()
+            current.first().cloned()
         })
         .collect()
 }
