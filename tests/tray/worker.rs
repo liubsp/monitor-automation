@@ -275,9 +275,10 @@ fn read_and_write_errors_are_plain_per_monitor_results() {
             .recv_timeout(Duration::from_secs(2))
             .expect("read error"),
         WorkerEvent::InputRead {
-            result: Err(ref error),
+            result: Err(ref problem),
             ..
-        } if error.contains("synthetic read failure")
+        } if problem.message == "The current input couldn't be read."
+            && problem.detail.as_deref().is_some_and(|detail| detail.contains("synthetic read failure"))
     ));
 
     devices[0].lock().expect("device").read_error = None;
@@ -296,9 +297,10 @@ fn read_and_write_errors_are_plain_per_monitor_results() {
             .recv_timeout(Duration::from_secs(2))
             .expect("write error"),
         WorkerEvent::SetReadBack {
-            result: Err(ref error),
+            result: Err(ref problem),
             ..
-        } if error.contains("synthetic write failure")
+        } if problem.message == "The input couldn't be switched."
+            && problem.detail.as_deref().is_some_and(|detail| detail.contains("synthetic write failure"))
     ));
 }
 
@@ -358,8 +360,8 @@ fn a_panic_while_running_a_command_is_reported_and_the_worker_keeps_going() {
     ));
     assert!(matches!(
         next(),
-        WorkerEvent::SetReadBack { generation: 5, operation: 2, result: Err(ref error), .. }
-            if error.contains("synthetic set panic")
+        WorkerEvent::SetReadBack { generation: 5, operation: 2, result: Err(ref problem), .. }
+            if problem.detail.as_deref().is_some_and(|detail| detail.contains("synthetic set panic"))
     ));
     assert!(matches!(
         next(),
@@ -540,8 +542,8 @@ fn a_failed_capabilities_read_is_retried_at_the_next_enumeration() {
             if monitors[0].inputs.is_empty()
                 && monitors[0]
                     .input_error
-                    .as_deref()
-                    .is_some_and(|error| error.contains("synthetic capabilities failure"))
+                    .as_ref()
+                    .is_some_and(|error| error.to_string().contains("synthetic capabilities failure"))
     ));
 
     devices[0].lock().expect("device").capabilities =

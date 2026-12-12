@@ -228,7 +228,7 @@ mod render {
             let result = service
                 .get_input(summary.id.as_str())
                 .map(|reading| reading.input)
-                .map_err(|error| error.to_string());
+                .map_err(|error| error.problem());
             state.apply(WorkerEvent::InputRead {
                 generation,
                 operation: monitor.operation,

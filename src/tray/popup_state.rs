@@ -1,5 +1,5 @@
 use crate::{
-    app::MonitorSummary,
+    app::{MonitorSummary, Problem},
     identity::MonitorId,
     input::{Input, InputName},
     tray::worker::{WorkerCommand, WorkerEvent},
@@ -127,7 +127,7 @@ impl PopupState {
         generation: u64,
         operation: u64,
         monitor_id: &MonitorId,
-        result: Result<Input, String>,
+        result: Result<Input, Problem>,
     ) -> bool {
         if generation != self.generation {
             return false;
@@ -159,5 +159,5 @@ pub struct MonitorState {
     pub summary: MonitorSummary,
     pub operation: u64,
     pub current_input: Option<Input>,
-    pub error: Option<String>,
+    pub error: Option<Problem>,
 }

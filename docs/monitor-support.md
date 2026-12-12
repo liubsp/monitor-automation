@@ -16,6 +16,17 @@ A monitor does not work when:
 Such monitors still appear in `list` and in the popup, with a note on what is
 missing.
 
+### Troubleshooting
+
+- "This display doesn't respond to DDC/CI" means Windows sent the display a
+  DDC/CI request and nothing answered. Look for a DDC/CI setting in the
+  display's menu and turn it on. Many TVs don't support DDC/CI at all.
+- A display can only be controlled while Windows uses it as part of the
+  desktop. A display that Windows has turned off, for example the second
+  screen in "PC screen only" mode, can't be reached.
+- `probe` prints the identity even when DDC/CI fails, so you can see which
+  display is which.
+
 The app does not detect which ports carry a signal. It offers every input
 the monitor lists.
 
@@ -86,6 +97,7 @@ the error in Settings.
    manufacturer=XEX
    product=0x0001
    model=Example 27Q
+   connection=DisplayPort
    reported=0x0F,0x11
    current=0x1B
    input-source=0x001b

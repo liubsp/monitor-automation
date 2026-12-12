@@ -1,5 +1,5 @@
 use monitor_automation::{
-    app::{AppError, MonitorService, ProbeInputs},
+    app::{AppError, DdcOperation, MonitorService, ProbeInputs},
     capabilities::{InputValues, input_values},
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
@@ -374,8 +374,8 @@ fn monitors_without_input_switching_offer_no_inputs_and_leave_others_unaffected(
     assert!(
         summaries[2]
             .input_error
-            .as_deref()
-            .is_some_and(|error| error.contains("synthetic capabilities failure"))
+            .as_ref()
+            .is_some_and(|error| error.to_string() == "synthetic capabilities failure")
     );
     assert!(summaries[3].inputs.is_empty());
     assert_eq!(summaries[3].ddc_error.as_deref(), Some("DDC unavailable"));
@@ -797,7 +797,7 @@ fn read_and_write_errors_name_the_selected_monitor_and_operation() {
         read_error,
         AppError::Ddc {
             monitor_id,
-            operation: "read VCP 0x60",
+            operation: DdcOperation::ReadInput,
             ..
         } if monitor_id == read_id
     ));
@@ -815,7 +815,7 @@ fn read_and_write_errors_name_the_selected_monitor_and_operation() {
         write_error,
         AppError::Ddc {
             monitor_id,
-            operation: "write VCP 0x60",
+            operation: DdcOperation::WriteInput,
             ..
         } if monitor_id == write_id
     ));
@@ -829,12 +829,13 @@ fn probe_returns_capabilities_the_inputs_they_report_and_the_raw_input_source() 
 
     let result = service.probe(&selector).expect("probe");
 
-    assert_eq!(result.capabilities, CAPABILITIES);
-    let ProbeInputs::Listed(inputs) = &result.inputs else {
-        panic!("the inputs are listed: {:?}", result.inputs);
+    let capabilities = result.capabilities.expect("capabilities");
+    assert_eq!(capabilities.text, CAPABILITIES);
+    let ProbeInputs::Listed(inputs) = &capabilities.inputs else {
+        panic!("the inputs are listed: {:?}", capabilities.inputs);
     };
     assert_eq!(names(inputs), ["displayport-1", "hdmi-1", "input-0x1b"]);
-    assert_eq!(result.input_source.current, 0x12);
+    assert_eq!(result.input_source.expect("input source").current, 0x12);
 }
 
 #[test]

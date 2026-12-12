@@ -5,7 +5,7 @@ use super::{components, theme::Look};
 use crate::{
     identity::MonitorId,
     input::Input,
-    tray::popup_view::{InputRow, MessageKind, MonitorSection, PopupContent, SectionBody},
+    tray::popup_view::{InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody},
 };
 use cpui::{Color, IconName, Response, Style, Ui};
 
@@ -55,13 +55,13 @@ fn body(
     focus_first: &mut bool,
 ) -> Option<PopupAction> {
     match content {
-        PopupContent::Message { kind, text } => {
+        PopupContent::Message { kind, note } => {
             let icon = match kind {
                 MessageKind::Loading => None,
                 MessageKind::Empty => Some(IconName::Monitor),
                 MessageKind::Error => Some(IconName::Error),
             };
-            status(ui, look, text, icon);
+            status(ui, look, note, icon);
             None
         }
         PopupContent::Monitors(sections) => {
@@ -82,7 +82,7 @@ fn body(
 }
 
 /// A message in place of the monitors, with a spinner when there is no icon.
-fn status(ui: &mut Ui<'_>, look: &Look, text: &str, icon: Option<IconName>) {
+fn status(ui: &mut Ui<'_>, look: &Look, note: &Note, icon: Option<IconName>) {
     let theme = ui.theme();
     let secondary = look.palette(&theme).text_secondary;
     ui.container(
@@ -103,7 +103,15 @@ fn status(ui: &mut Ui<'_>, look: &Look, text: &str, icon: Option<IconName>) {
                     });
                 }
             }
-            ui.text(text).text_color(secondary).w_fill();
+            ui.column().w_fill().gap(look.space.lines).children(|ui| {
+                ui.text(&note.text).text_color(secondary).w_fill();
+                if let Some(detail) = &note.detail {
+                    ui.text(detail)
+                        .text_size(look.text.caption)
+                        .text_color(secondary)
+                        .w_fill();
+                }
+            });
         });
     });
 }
@@ -135,8 +143,8 @@ fn monitor_card(
                 notice(ui, look, error, IconName::Error, palette.danger);
             }
             match &section.body {
-                SectionBody::Notice(text) => {
-                    notice(ui, look, text, IconName::Warning, palette.warning);
+                SectionBody::Notice(note) => {
+                    notice(ui, look, note, IconName::Warning, palette.warning);
                     None
                 }
                 SectionBody::Inputs(rows) => {
@@ -160,9 +168,11 @@ fn monitor_card(
         })
 }
 
-/// A short message inside a card, aligned with the title.
-fn notice(ui: &mut Ui<'_>, look: &Look, text: &str, icon: IconName, color: Color) {
-    let secondary = look.palette(&ui.theme()).text_secondary;
+/// A short message inside a card, aligned with the title, with its detail
+/// below it in secondary text.
+fn notice(ui: &mut Ui<'_>, look: &Look, note: &Note, icon: IconName, color: Color) {
+    let palette = look.palette(&ui.theme());
+    let (primary, secondary) = (palette.foreground, palette.text_secondary);
     ui.row()
         .w_fill()
         .px(look.space.s)
@@ -171,10 +181,18 @@ fn notice(ui: &mut Ui<'_>, look: &Look, text: &str, icon: IconName, color: Color
         .items_start()
         .children(|ui| {
             components::icon_slot(ui, look, icon, look.sizes.icon_small, color);
-            ui.text(text)
-                .text_size(look.text.caption)
-                .text_color(secondary)
-                .w_fill();
+            ui.column().w_fill().gap(look.space.lines).children(|ui| {
+                ui.text(&note.text)
+                    .text_size(look.text.caption)
+                    .text_color(primary)
+                    .w_fill();
+                if let Some(detail) = &note.detail {
+                    ui.text(detail)
+                        .text_size(look.text.caption)
+                        .text_color(secondary)
+                        .w_fill();
+                }
+            });
         });
 }
 

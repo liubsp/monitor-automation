@@ -1,5 +1,5 @@
 use crate::{
-    app::{CapabilityCache, MonitorService, MonitorSummary},
+    app::{CapabilityCache, DdcOperation, MonitorService, MonitorSummary, Problem},
     config::Config,
     identity::MonitorId,
     input::{Input, InputName},
@@ -41,13 +41,13 @@ pub enum WorkerEvent {
         generation: u64,
         operation: u64,
         monitor_id: MonitorId,
-        result: Result<Input, String>,
+        result: Result<Input, Problem>,
     },
     SetReadBack {
         generation: u64,
         operation: u64,
         monitor_id: MonitorId,
-        result: Result<Input, String>,
+        result: Result<Input, Problem>,
     },
     EnumerationError {
         generation: u64,
@@ -204,22 +204,27 @@ fn run_worker<E, EnumerateError, Wake>(
                 monitor_id,
                 input,
             } => {
+                let switch_failed = |detail: String| Problem {
+                    message: DdcOperation::WriteInput.failed().to_owned(),
+                    detail: Some(detail),
+                };
                 let result = caught(|| {
                     enumerate()
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| switch_failed(error.to_string()))
                         .and_then(|monitors| {
                             let mut service =
                                 MonitorService::new(monitors, config.clone(), profiles.clone())
                                     .with_capability_cache(capabilities.clone());
                             let set = service.set_input(monitor_id.as_str(), &input);
                             capabilities = service.capability_cache().clone();
-                            set.map_err(|error| error.to_string())?;
+                            set.map_err(|error| error.problem())?;
                             service
                                 .get_input(monitor_id.as_str())
                                 .map(|reading| reading.input)
-                                .map_err(|error| error.to_string())
+                                .map_err(|error| error.problem())
                         })
                 })
+                .map_err(switch_failed)
                 .and_then(|result| result);
                 if !send_event(
                     &events,
@@ -304,7 +309,7 @@ where
         let result = service
             .get_input(summary.id.as_str())
             .map(|reading| reading.input)
-            .map_err(|error| error.to_string());
+            .map_err(|error| error.problem());
         if !send_event(
             events,
             wake,

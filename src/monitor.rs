@@ -16,6 +16,8 @@ pub struct DdcValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DdcError {
     message: String,
+    /// The operating system's error code, when it gave one.
+    code: Option<u32>,
 }
 
 impl DdcError {
@@ -23,7 +25,28 @@ impl DdcError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            code: None,
         }
+    }
+
+    /// An error with the operating system's error code.
+    #[must_use]
+    pub fn with_code(message: impl Into<String>, code: u32) -> Self {
+        Self {
+            message: message.into(),
+            code: Some(code),
+        }
+    }
+
+    /// Whether the display didn't answer at all: Windows reports an I2C
+    /// failure, such as `ERROR_GRAPHICS_I2C_ERROR_TRANSMITTING_DATA`, when
+    /// nothing replies on the bus DDC/CI uses.
+    #[must_use]
+    pub fn is_no_response(&self) -> bool {
+        // ERROR_GRAPHICS_I2C_NOT_SUPPORTED, _I2C_DEVICE_DOES_NOT_EXIST,
+        // _I2C_ERROR_TRANSMITTING_DATA and _I2C_ERROR_RECEIVING_DATA.
+        self.code
+            .is_some_and(|code| (0xC026_2580..=0xC026_2583).contains(&code))
     }
 }
 

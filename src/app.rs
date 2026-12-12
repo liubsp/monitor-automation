@@ -3,13 +3,71 @@ use crate::{
     config::Config,
     identity::{MonitorId, MonitorIdentity},
     input::{Input, InputName},
-    monitor::{DdcError, DdcValue, DetectedMonitor},
+    monitor::{Connection, DdcError, DdcValue, DetectedMonitor},
     profile::ProfileRegistry,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 use thiserror::Error;
 
 const INPUT_SOURCE_VCP_CODE: u8 = 0x60;
+
+/// What people are told about a display that doesn't answer DDC/CI.
+pub const NO_DDC_RESPONSE: &str = "This display doesn't respond to DDC/CI, so its input can't \
+                                   be switched. Some displays have a DDC/CI setting in their menu.";
+
+/// A failure as people read it: a plain sentence, then the error behind it
+/// for diagnosis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub message: String,
+    pub detail: Option<String>,
+}
+
+impl Problem {
+    /// A failed DDC/CI `operation`, or a display that doesn't answer at all.
+    #[must_use]
+    pub fn ddc(operation: DdcOperation, error: &DdcError) -> Self {
+        let message = if error.is_no_response() {
+            NO_DDC_RESPONSE
+        } else {
+            operation.failed()
+        };
+        Self {
+            message: message.to_owned(),
+            detail: Some(error.to_string()),
+        }
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)?;
+        match &self.detail {
+            Some(detail) => write!(formatter, " Details: {detail}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A DDC/CI call the app makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DdcOperation {
+    ReadCapabilities,
+    ReadInput,
+    WriteInput,
+}
+
+impl DdcOperation {
+    /// The plain sentence for when it fails.
+    #[must_use]
+    pub fn failed(self) -> &'static str {
+        match self {
+            Self::ReadCapabilities => "This monitor's inputs couldn't be read.",
+            Self::ReadInput => "The current input couldn't be read.",
+            Self::WriteInput => "The input couldn't be switched.",
+        }
+    }
+}
 
 /// The input values each monitor's capabilities report, by stable ID. Failed
 /// reads are not kept, so they are tried again. An unreadable input list is
@@ -77,7 +135,7 @@ impl MonitorService {
                 let (inputs, input_error) = match self.inputs(index) {
                     Ok(inputs) => (inputs, None),
                     Err(InputsError::DdcUnavailable(_)) => (Vec::new(), None),
-                    Err(InputsError::Capabilities(error)) => (Vec::new(), Some(error.to_string())),
+                    Err(InputsError::Capabilities(error)) => (Vec::new(), Some(error)),
                 };
                 let monitor = &self.monitors[index];
                 Some(MonitorSummary {
@@ -108,7 +166,7 @@ impl MonitorService {
             .get_vcp_feature(INPUT_SOURCE_VCP_CODE)
             .map_err(|source| AppError::Ddc {
                 monitor_id: monitor_id.clone(),
-                operation: "read VCP 0x60",
+                operation: DdcOperation::ReadInput,
                 source,
             })?
             .current;
@@ -131,7 +189,7 @@ impl MonitorService {
             },
             InputsError::Capabilities(source) => AppError::Ddc {
                 monitor_id: monitor_id.clone(),
-                operation: "read capabilities",
+                operation: DdcOperation::ReadCapabilities,
                 source,
             },
         })?;
@@ -160,50 +218,43 @@ impl MonitorService {
             .set_vcp_feature(INPUT_SOURCE_VCP_CODE, u16::from(input.value()))
             .map_err(|source| AppError::Ddc {
                 monitor_id,
-                operation: "write VCP 0x60",
+                operation: DdcOperation::WriteInput,
                 source,
             })
     }
 
+    /// Reads what it can of the monitor; a read that fails is reported in
+    /// the result, so the identity is there even when DDC/CI is not.
     pub fn probe(&mut self, selector: &str) -> Result<ProbeResult, AppError> {
         let index = self.resolve_index(selector)?;
-        let monitor_id = self.monitors[index].id.clone();
-        let handle =
-            self.monitors[index]
-                .ddc
-                .handle_mut()
-                .map_err(|source| AppError::DdcUnavailable {
-                    monitor_id: monitor_id.clone(),
-                    source: source.clone(),
-                })?;
-        let capabilities = handle.capabilities().map_err(|source| AppError::Ddc {
-            monitor_id: monitor_id.clone(),
-            operation: "read capabilities",
-            source,
-        })?;
-        let input_source = handle
-            .get_vcp_feature(INPUT_SOURCE_VCP_CODE)
-            .map_err(|source| AppError::Ddc {
-                monitor_id: monitor_id.clone(),
-                operation: "read VCP 0x60",
-                source,
-            })?;
-        let inputs = match capabilities::input_values(&capabilities) {
-            InputValues::Listed(values) => ProbeInputs::Listed(
-                values
-                    .into_iter()
-                    .map(|value| self.input(index, value))
-                    .collect(),
+        let monitor = &mut self.monitors[index];
+        let (capabilities, input_source) = match monitor.ddc.handle_mut() {
+            Ok(handle) => (
+                handle.capabilities(),
+                handle.get_vcp_feature(INPUT_SOURCE_VCP_CODE),
             ),
-            InputValues::NotReported => ProbeInputs::NotReported,
-            InputValues::Unreadable => ProbeInputs::Unreadable,
+            Err(error) => (Err(error.clone()), Err(error.clone())),
         };
+        let capabilities = capabilities.map(|text| {
+            let inputs = match capabilities::input_values(&text) {
+                InputValues::Listed(values) => ProbeInputs::Listed(
+                    values
+                        .into_iter()
+                        .map(|value| self.input(index, value))
+                        .collect(),
+                ),
+                InputValues::NotReported => ProbeInputs::NotReported,
+                InputValues::Unreadable => ProbeInputs::Unreadable,
+            };
+            ProbeCapabilities { text, inputs }
+        });
+        let monitor = &self.monitors[index];
 
         Ok(ProbeResult {
-            monitor_id,
-            identity: self.monitors[index].identity.clone(),
+            monitor_id: monitor.id.clone(),
+            identity: monitor.identity.clone(),
+            connection: monitor.connection.clone(),
             capabilities,
-            inputs,
             input_source,
         })
     }
@@ -329,7 +380,7 @@ pub struct MonitorSummary {
     /// no DDC/CI, doesn't report input switching, or its capabilities failed.
     pub inputs: Vec<Input>,
     /// Why the capabilities couldn't be read.
-    pub input_error: Option<String>,
+    pub input_error: Option<DdcError>,
     pub ddc_error: Option<String>,
 }
 
@@ -345,17 +396,27 @@ pub struct ProbeResult {
     pub monitor_id: MonitorId,
     /// What a profile for the monitor matches on.
     pub identity: MonitorIdentity,
-    pub capabilities: String,
-    pub inputs: ProbeInputs,
-    pub input_source: DdcValue,
+    pub connection: Connection,
+    pub capabilities: Result<ProbeCapabilities, DdcError>,
+    pub input_source: Result<DdcValue, DdcError>,
 }
 
 impl ProbeResult {
-    /// The input value the monitor is on.
+    /// The input value the monitor is on, when it could be read.
     #[must_use]
-    pub fn current_value(&self) -> u8 {
-        input_value(self.input_source.current)
+    pub fn current_value(&self) -> Option<u8> {
+        self.input_source
+            .as_ref()
+            .ok()
+            .map(|value| input_value(value.current))
     }
+}
+
+/// The capabilities string and the inputs it lists.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbeCapabilities {
+    pub text: String,
+    pub inputs: ProbeInputs,
 }
 
 /// What the capabilities say about the inputs, named as the monitor's
@@ -388,19 +449,42 @@ pub enum AppError {
         input: InputName,
         available: String,
     },
-    #[error("DDC/CI is unavailable for monitor {monitor_id}: {source}")]
+    #[error("monitor {monitor_id}: {}", self.problem())]
     DdcUnavailable {
         monitor_id: MonitorId,
         #[source]
         source: DdcError,
     },
-    #[error("failed to {operation} on monitor {monitor_id}: {source}")]
+    #[error("monitor {monitor_id}: {}", self.problem())]
     Ddc {
         monitor_id: MonitorId,
-        operation: &'static str,
+        operation: DdcOperation,
         #[source]
         source: DdcError,
     },
     #[error("failed to write command output: {0}")]
     Output(String),
+}
+
+impl AppError {
+    /// The error as people read it. Errors that already read plainly have no
+    /// detail.
+    #[must_use]
+    pub fn problem(&self) -> Problem {
+        match self {
+            Self::Ddc {
+                operation, source, ..
+            } => Problem::ddc(*operation, source),
+            Self::DdcUnavailable { source, .. } => Problem {
+                message: "Windows gives no DDC/CI access to this display, so its input can't be \
+                          switched."
+                    .to_owned(),
+                detail: Some(source.to_string()),
+            },
+            other => Problem {
+                message: other.to_string(),
+                detail: None,
+            },
+        }
+    }
 }

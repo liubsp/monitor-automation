@@ -92,6 +92,8 @@ alias does not break it.
   uses the built-in profiles. See
   [Monitor support](monitor-support.md#your-own-profiles).
 - One monitor's error never hides the others.
+- If Windows can't list the displays at all, the popup says "Couldn't read
+  the connected displays." with the Windows error below it.
 
 To log what the tray app does, set the environment variable
 `MONITOR_AUTOMATION_TRAY_LOG` to a file path before starting it. The app

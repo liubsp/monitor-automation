@@ -2,6 +2,7 @@
 //! platform code.
 
 use crate::{
+    app::{DdcOperation, NO_DDC_RESPONSE, Problem},
     identity::MonitorId,
     input::Input,
     tray::{
@@ -14,7 +15,7 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupContent {
     /// A message in place of the monitors.
-    Message { kind: MessageKind, text: String },
+    Message { kind: MessageKind, note: Note },
     /// One section per connected monitor.
     Monitors(Vec<MonitorSection>),
 }
@@ -35,7 +36,7 @@ pub struct MonitorSection {
     /// The model.
     pub subtitle: String,
     /// A failed read or write, shown above the inputs.
-    pub error: Option<String>,
+    pub error: Option<Note>,
     pub body: SectionBody,
 }
 
@@ -43,7 +44,33 @@ pub struct MonitorSection {
 pub enum SectionBody {
     Inputs(Vec<InputRow>),
     /// Why the monitor offers no inputs.
-    Notice(String),
+    Notice(Note),
+}
+
+/// A short message in a monitor's card, with the error behind it as a
+/// secondary detail where that helps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub text: String,
+    pub detail: Option<String>,
+}
+
+impl Note {
+    fn plain(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            detail: None,
+        }
+    }
+}
+
+impl From<&Problem> for Note {
+    fn from(problem: &Problem) -> Self {
+        Self {
+            text: problem.message.clone(),
+            detail: problem.detail.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,18 +85,24 @@ pub struct InputRow {
 /// The content for `state`, with the active `shortcuts` as input hints.
 #[must_use]
 pub fn popup_content(state: &PopupState, shortcuts: &[ShortcutRegistration]) -> PopupContent {
-    let message = |kind, text: String| PopupContent::Message { kind, text };
+    let message = |kind, text| PopupContent::Message {
+        kind,
+        note: Note::plain(text),
+    };
     if let Some(error) = state.error() {
-        return message(
-            MessageKind::Error,
-            format!("Could not refresh monitors: {error}"),
-        );
+        return PopupContent::Message {
+            kind: MessageKind::Error,
+            note: Note {
+                text: "Couldn't read the connected displays.".to_owned(),
+                detail: Some(error.to_owned()),
+            },
+        };
     }
     if state.is_loading() {
-        return message(MessageKind::Loading, "Loading monitors…".to_owned());
+        return message(MessageKind::Loading, "Loading monitors…");
     }
     if state.monitors().is_empty() {
-        return message(MessageKind::Empty, "No monitors found.".to_owned());
+        return message(MessageKind::Empty, "No monitors found.");
     }
     PopupContent::Monitors(
         state
@@ -107,23 +140,25 @@ fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> Monito
             .model_name
             .clone()
             .unwrap_or_else(|| summary.description.clone()),
-        error: monitor
-            .error
-            .as_ref()
-            .map(|error| format!("Current input unavailable: {error}")),
+        error: monitor.error.as_ref().map(Note::from),
         body,
     }
 }
 
 /// Why `monitor` offers no inputs, if it offers none.
-fn notice(monitor: &MonitorState) -> Option<String> {
+fn notice(monitor: &MonitorState) -> Option<Note> {
     let summary = &monitor.summary;
     if summary.ddc_error.is_some() {
-        Some("This monitor doesn't answer DDC/CI.".to_owned())
+        Some(Note::plain(NO_DDC_RESPONSE))
     } else if let Some(error) = &summary.input_error {
-        Some(format!("Couldn't read this monitor's inputs: {error}"))
+        // A display that doesn't answer is fully explained without the error.
+        let problem = Problem::ddc(DdcOperation::ReadCapabilities, error);
+        Some(Note {
+            text: problem.message,
+            detail: problem.detail.filter(|_| !error.is_no_response()),
+        })
     } else if summary.inputs.is_empty() {
-        Some("This monitor doesn't report input switching.".to_owned())
+        Some(Note::plain("This monitor doesn't report input switching."))
     } else {
         None
     }

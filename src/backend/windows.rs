@@ -282,11 +282,8 @@ fn acquire_ddc_handles(
     monitor_handle: usize,
 ) -> Result<Vec<NativePhysicalMonitor>, DdcError> {
     let mut count = 0;
-    unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmonitor, &mut count) }.map_err(|error| {
-        DdcError::new(format!(
-            "GetNumberOfPhysicalMonitorsFromHMONITOR failed: {error}"
-        ))
-    })?;
+    unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmonitor, &mut count) }
+        .map_err(|error| ddc_error("GetNumberOfPhysicalMonitorsFromHMONITOR", &error))?;
     if count == 0 {
         return Ok(Vec::new());
     }
@@ -317,9 +314,7 @@ fn acquire_ddc_handles(
             })
         })
         .collect::<Vec<_>>();
-    result.map_err(|error| {
-        DdcError::new(format!("GetPhysicalMonitorsFromHMONITOR failed: {error}"))
-    })?;
+    result.map_err(|error| ddc_error("GetPhysicalMonitorsFromHMONITOR", &error))?;
     if handles.len() != count as usize {
         return Err(DdcError::new(format!(
             "GetPhysicalMonitorsFromHMONITOR returned {} valid handles after reporting {count}",
@@ -389,11 +384,17 @@ fn check_ddc(operation: &str, result: i32) -> Result<(), DdcError> {
     if result != 0 {
         Ok(())
     } else {
-        Err(DdcError::new(format!(
-            "{operation} failed: {}",
-            WindowsError::from_thread()
-        )))
+        Err(ddc_error(operation, &WindowsError::from_thread()))
     }
+}
+
+/// A failed DDC/CI call, with the Windows error code so that a display that
+/// doesn't answer can be told from other failures.
+fn ddc_error(operation: &str, error: &WindowsError) -> DdcError {
+    DdcError::with_code(
+        format!("{operation} failed: {error}"),
+        error.code().0 as u32,
+    )
 }
 
 fn check_status(operation: &'static str, status: u32) -> Result<(), BackendError> {

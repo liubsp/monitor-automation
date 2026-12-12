@@ -1,10 +1,16 @@
 use crate::support::{HDMI_1, connected, generation, monitor_id, registration, summary, usb_c};
-use monitor_automation::tray::{
-    popup_state::PopupState,
-    popup_view::{InputRow, MessageKind, MonitorSection, PopupContent, SectionBody, popup_content},
-    settings_controller::RegistrationState,
-    worker::WorkerEvent,
+use monitor_automation::{
+    monitor::DdcError,
+    tray::{
+        popup_state::PopupState,
+        popup_view::{
+            InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody, popup_content,
+        },
+        settings_controller::RegistrationState,
+        worker::WorkerEvent,
+    },
 };
+
 #[test]
 fn loading_shows_until_a_structure_arrives_and_an_empty_one_says_no_monitors() {
     let mut state = PopupState::default();
@@ -29,9 +35,15 @@ fn an_enumeration_error_is_shown_in_place_of_the_monitors() {
         error: "synthetic enumeration failure".to_owned(),
     });
 
-    let (kind, text) = message(&state);
+    let (kind, note) = message(&state);
     assert_eq!(kind, MessageKind::Error);
-    assert!(text.contains("synthetic enumeration failure"), "{text}");
+    assert_eq!(
+        note,
+        Note {
+            text: "Couldn't read the connected displays.".to_owned(),
+            detail: Some("synthetic enumeration failure".to_owned()),
+        }
+    );
 }
 
 #[test]
@@ -56,27 +68,57 @@ fn monitors_without_ddc_or_input_switching_each_show_one_message_and_no_inputs()
     no_ddc.ddc_error = Some("synthetic DDC failure".to_owned());
     let mut unreadable = summary("THREE");
     unreadable.inputs.clear();
-    unreadable.input_error = Some("synthetic capabilities failure".to_owned());
-    let state = connected(vec![no_switching, no_ddc, unreadable, summary("FOUR")]);
+    unreadable.input_error = Some(DdcError::new("synthetic capabilities failure"));
+    let mut silent = summary("FIVE");
+    silent.inputs.clear();
+    silent.input_error = Some(DdcError::with_code(
+        "GetCapabilitiesStringLength failed: synthetic I2C failure",
+        0xC026_2582,
+    ));
+    let state = connected(vec![
+        no_switching,
+        no_ddc,
+        unreadable,
+        silent,
+        summary("FOUR"),
+    ]);
 
     let sections = sections(&state);
-    let notices = sections[..3]
+    let notices = sections[..4]
         .iter()
         .map(|section| match &section.body {
-            SectionBody::Notice(text) => text.clone(),
+            SectionBody::Notice(note) => note.clone(),
             SectionBody::Inputs(rows) => panic!("expected a notice, got {rows:?}"),
         })
         .collect::<Vec<_>>();
-    assert_eq!(notices[0], "This monitor doesn't report input switching.");
-    assert!(notices[1].contains("DDC/CI"), "{}", notices[1]);
-    assert!(
-        notices[2].contains("synthetic capabilities failure"),
-        "{}",
-        notices[2]
-    );
-    assert!(sections[..3].iter().all(|section| section.error.is_none()));
     assert_eq!(
-        rows(&sections[3].body).len(),
+        notices[0].text,
+        "This monitor doesn't report input switching."
+    );
+    assert_eq!(
+        notices[1], notices[3],
+        "a display without DDC/CI reads the same as one that doesn't answer"
+    );
+    assert_eq!(
+        notices[2],
+        Note {
+            text: "This monitor's inputs couldn't be read.".to_owned(),
+            detail: Some("synthetic capabilities failure".to_owned()),
+        },
+        "another failure leads with a plain sentence and keeps the error as a detail"
+    );
+    assert_eq!(
+        notices[3],
+        Note {
+            text: "This display doesn't respond to DDC/CI, so its input can't be switched. Some \
+                   displays have a DDC/CI setting in their menu."
+                .to_owned(),
+            detail: None,
+        }
+    );
+    assert!(sections[..4].iter().all(|section| section.error.is_none()));
+    assert_eq!(
+        rows(&sections[4].body).len(),
         3,
         "other monitors keep their inputs"
     );
@@ -104,9 +146,9 @@ fn only_active_shortcuts_appear_as_input_hints() {
     assert_eq!(hints, [Some("Ctrl+Alt+1".to_owned()), None, None]);
 }
 
-fn message(state: &PopupState) -> (MessageKind, String) {
+fn message(state: &PopupState) -> (MessageKind, Note) {
     match popup_content(state, &[]) {
-        PopupContent::Message { kind, text } => (kind, text),
+        PopupContent::Message { kind, note } => (kind, note),
         other => panic!("expected a message, got {other:?}"),
     }
 }
@@ -121,6 +163,6 @@ fn sections(state: &PopupState) -> Vec<MonitorSection> {
 fn rows(body: &SectionBody) -> &[InputRow] {
     match body {
         SectionBody::Inputs(rows) => rows,
-        SectionBody::Notice(text) => panic!("expected inputs, got notice {text:?}"),
+        SectionBody::Notice(note) => panic!("expected inputs, got notice {note:?}"),
     }
 }

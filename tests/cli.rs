@@ -16,6 +16,8 @@ struct FakeState {
     writes: Vec<(u8, u16)>,
     /// Replaces the default capabilities string.
     capabilities: Option<String>,
+    /// Makes every DDC/CI call fail.
+    error: Option<DdcError>,
 }
 
 struct FakeHandle {
@@ -28,12 +30,14 @@ impl DdcHandle for FakeHandle {
     }
 
     fn capabilities(&mut self) -> Result<String, DdcError> {
+        self.fail()?;
         let replacement = self.state.lock().expect("state").capabilities.clone();
         Ok(replacement.unwrap_or_else(|| "(prot(monitor)vcp(10 60(0f 11 1b)))".to_owned()))
     }
 
     fn get_vcp_feature(&mut self, code: u8) -> Result<DdcValue, DdcError> {
         assert_eq!(code, 0x60);
+        self.fail()?;
         Ok(DdcValue {
             current: 0x010f,
             maximum: 0x1b,
@@ -41,9 +45,38 @@ impl DdcHandle for FakeHandle {
     }
 
     fn set_vcp_feature(&mut self, code: u8, value: u16) -> Result<(), DdcError> {
+        self.fail()?;
         self.state.lock().expect("state").writes.push((code, value));
         Ok(())
     }
+}
+
+impl FakeHandle {
+    fn fail(&self) -> Result<(), DdcError> {
+        self.state
+            .lock()
+            .expect("state")
+            .error
+            .clone()
+            .map_or(Ok(()), Err)
+    }
+}
+
+/// What Windows reports for a display that doesn't answer on the I2C bus.
+const I2C_TRANSMIT_FAILED: u32 = 0xC026_2582;
+const RAW_I2C_FAILURE: &str = "GetCapabilitiesStringLength failed: synthetic I2C failure";
+const NO_RESPONSE: &str = "This display doesn't respond to DDC/CI, so its input can't be switched. \
+                           Some displays have a DDC/CI setting in their menu.";
+
+/// A monitor whose every DDC/CI call fails with `error`.
+fn failing_monitor(error: DdcError) -> DetectedMonitor {
+    let (monitor, state) = fake_monitor();
+    state.lock().expect("state").error = Some(error);
+    monitor
+}
+
+fn silent_monitor() -> DetectedMonitor {
+    failing_monitor(DdcError::with_code(RAW_I2C_FAILURE, I2C_TRANSMIT_FAILED))
 }
 
 fn fake_monitor() -> (DetectedMonitor, Arc<Mutex<FakeState>>) {
@@ -245,11 +278,112 @@ fn probe_prints_everything_a_profile_entry_needs() {
         "\tmanufacturer=SYN\t",
         "\tproduct=0x0001\t",
         "\tmodel=PANEL\t",
+        "\tconnection=DisplayPort\t",
         "\treported=0x0F,0x11,0x1B\t",
         "\tcurrent=0x0F\t",
     ] {
         assert!(probe.stdout.contains(field), "{field}: {}", probe.stdout);
     }
+}
+
+#[test]
+fn a_display_that_doesnt_answer_ddc_ci_is_explained_before_the_raw_error() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let id = fake_monitor().0.id.to_string();
+
+    for (args, code) in [
+        (vec!["list"], 0),
+        (vec!["get", id.as_str()], 1),
+        (vec!["set", id.as_str(), "hdmi-1"], 1),
+    ] {
+        let mut monitor = Some(silent_monitor());
+        let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+        let result = invoke(
+            std::iter::once("monitor-automation").chain(args.iter().copied()),
+            &store,
+            &mut enumerate,
+        );
+
+        assert_eq!(result.code, code, "{args:?}: {}", result.stderr);
+        let plain = result.stderr.find(NO_RESPONSE);
+        let raw = result.stderr.find(RAW_I2C_FAILURE);
+        assert!(
+            plain.is_some() && raw.is_some() && plain < raw,
+            "{args:?}: {}",
+            result.stderr
+        );
+        assert!(
+            !result.stdout.contains(RAW_I2C_FAILURE),
+            "{}",
+            result.stdout
+        );
+    }
+}
+
+#[test]
+fn list_names_a_failed_input_read_in_plain_words() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let mut monitors = vec![
+        failing_monitor(DdcError::with_code("synthetic bus failure", 0x8000_4005)),
+        silent_monitor(),
+    ];
+    let mut enumerate = || Ok::<_, String>(std::mem::take(&mut monitors));
+
+    let listed = invoke(["monitor-automation", "list"], &store, &mut enumerate);
+
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let rows = listed.stdout.lines().collect::<Vec<_>>();
+    assert!(
+        rows[0].contains("\tinputs=error:This monitor's inputs couldn't be read.\t"),
+        "{}",
+        rows[0]
+    );
+    assert!(
+        rows[1].contains(&format!("\tinputs=error:{NO_RESPONSE}\t")),
+        "{}",
+        rows[1]
+    );
+    assert!(
+        listed.stderr.contains("synthetic bus failure"),
+        "{}",
+        listed.stderr
+    );
+}
+
+#[test]
+fn probe_of_a_display_that_doesnt_answer_still_prints_its_identity() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let monitor = silent_monitor();
+    let id = monitor.id.to_string();
+    let mut monitor = Some(monitor);
+    let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+
+    let probe = invoke(
+        ["monitor-automation", "probe", id.as_str()],
+        &store,
+        &mut enumerate,
+    );
+
+    assert_eq!(probe.code, 1, "{}", probe.stderr);
+    assert!(
+        probe.stdout.starts_with(&format!("{id}\t")),
+        "{}",
+        probe.stdout
+    );
+    for field in [
+        "\tmanufacturer=SYN\t".to_owned(),
+        "\tproduct=0x0001\t".to_owned(),
+        "\tmodel=PANEL\t".to_owned(),
+        "\tconnection=DisplayPort\t".to_owned(),
+        format!("\tcurrent=error:{NO_RESPONSE}\t"),
+        format!("\tcapabilities=error:{NO_RESPONSE}\n"),
+    ] {
+        assert!(probe.stdout.contains(&field), "{field}: {}", probe.stdout);
+    }
+    assert!(probe.stderr.contains(RAW_I2C_FAILURE), "{}", probe.stderr);
 }
 
 const PANEL_PROFILE: &str = "(version: 1, profiles: [(name: \"Synthetic panel\", \

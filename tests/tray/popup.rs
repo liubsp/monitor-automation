@@ -2,7 +2,7 @@ use crate::support::{DISPLAYPORT, connected, generation, monitor_id, summary, us
 use cpui::{Key, Ui, Window, accesskit::AriaCurrent};
 use cpui_test::{Harness, Role, Setup};
 use monitor_automation::{
-    app::MonitorSummary,
+    app::{MonitorSummary, Problem},
     identity::MonitorId,
     input::{Input, InputName},
     tray::{
@@ -149,14 +149,24 @@ fn unknown_and_failed_reads_keep_inputs_enabled_and_unusable_monitors_only_expla
         generation,
         operation: 2,
         monitor_id: monitor_id("TWO"),
-        result: Err("synthetic read failure".to_owned()),
+        result: Err(Problem {
+            message: "The current input couldn't be read.".to_owned(),
+            detail: Some("synthetic read failure".to_owned()),
+        }),
     });
     harness.frame();
 
     let links = harness.all(Role::Link);
     assert_eq!(links.len(), 6, "only the two usable monitors offer inputs");
     assert!(links.iter().all(|link| !link.node.is_disabled()));
-    assert!(label_containing(&harness, "synthetic read failure"));
+    assert!(
+        label_is(&harness, "The current input couldn't be read."),
+        "the plain sentence leads"
+    );
+    assert!(
+        label_is(&harness, "synthetic read failure"),
+        "the error follows as its own detail"
+    );
     assert!(label_containing(&harness, "input switching"));
     assert!(label_containing(&harness, "DDC/CI"));
 }
@@ -734,6 +744,13 @@ fn current_links(harness: &Harness<PopupApp>) -> Vec<String> {
         .filter(|link| link.node.aria_current() == Some(AriaCurrent::Page))
         .filter_map(|link| link.name().map(str::to_owned))
         .collect()
+}
+
+fn label_is(harness: &Harness<PopupApp>, text: &str) -> bool {
+    harness
+        .all(Role::Label)
+        .iter()
+        .any(|label| label.name().is_some_and(|name| name == text))
 }
 
 fn label_containing(harness: &Harness<PopupApp>, text: &str) -> bool {

@@ -28,7 +28,9 @@ has no alias, followed by these fields:
 - `model`: the model name.
 - `inputs`: the input names the monitor offers, comma-separated; `-` when
   it offers none; or `error:<message>` when its capabilities could not be
-  read.
+  read. The message is a plain sentence, such as the one for a display that
+  doesn't respond to DDC/CI; `list` also prints it on stderr, followed by
+  the error Windows reported.
 - `ddc`: `available`, or `error:<message>` when DDC/CI does not work for the
   monitor.
 - `connection`: the Windows display name.
@@ -37,6 +39,9 @@ has no alias, followed by these fields:
 
 Reads the current input (VCP code `0x60`) and prints the stable ID, the
 input name, and the raw value.
+
+When `get` or `set` fails, stderr says why in a plain sentence, then gives
+the error Windows reported after `Details:`.
 
 ### set
 
@@ -57,6 +62,14 @@ reaching the monitor. Keep the monitor's own buttons in reach to switch back.
 Reads the monitor's identity, its capabilities string, and its current input
 without changing anything. Use it to write a monitor profile; see
 [Monitor support](monitor-support.md#write-a-profile-entry).
+
+The identity fields (`manufacturer`, `product`, `model` and `connection`)
+are always printed. When the capabilities can't be read, the line has
+`capabilities=error:<message>` in place of `reported`, `inputs` and
+`capabilities`; when the current input can't be read, it has
+`current=error:<message>` in place of `current`, `input-source` and
+`maximum`. The errors Windows reported go to stderr, and the exit status
+is `1`.
 
 Stable IDs and `probe` output can contain serial numbers. Check them before
 you share logs or bug reports.

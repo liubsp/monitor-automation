@@ -1,9 +1,9 @@
 use crate::{
-    app::{AppError, MonitorService, ProbeInputs},
+    app::{AppError, DdcOperation, MonitorService, ProbeInputs, ProbeResult, Problem},
     config::{Config, ConfigError, ConfigStore},
     identity::MonitorId,
     input::{Input, InputName},
-    monitor::DetectedMonitor,
+    monitor::{Connection, DetectedMonitor},
     profile::ProfileRegistry,
 };
 use clap::{Parser, Subcommand};
@@ -148,7 +148,11 @@ fn run_monitor<Out: Write, ErrOut: Write>(
             for monitor in service.list() {
                 let label = monitor.alias.as_deref().unwrap_or(monitor.id.as_str());
                 let inputs = match &monitor.input_error {
-                    Some(error) => format!("error:{error}"),
+                    Some(error) => {
+                        let problem = Problem::ddc(DdcOperation::ReadCapabilities, error);
+                        let _ = writeln!(stderr, "{label}: {problem}");
+                        format!("error:{}", problem.message)
+                    }
                     None => input_names(&monitor.inputs),
                 };
 
@@ -190,38 +194,10 @@ fn run_monitor<Out: Write, ErrOut: Write>(
             writeln!(stdout, "{monitor}\tinput={input}")
                 .map_err(|error| AppError::Output(error.to_string()))
         }),
-        // Prints everything a profile entry needs, so a user can write one
-        // after switching to an unnamed input.
-        Command::Probe { monitor } => service.probe(&monitor).and_then(|probe| {
-            let one_line = |text: &str| text.replace(['\r', '\n', '\t'], " ");
-            let (reported, inputs) = match &probe.inputs {
-                ProbeInputs::Listed(inputs) => (
-                    inputs
-                        .iter()
-                        .map(|input| format!("0x{:02X}", input.value()))
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    input_names(inputs),
-                ),
-                ProbeInputs::NotReported => ("-".to_owned(), "-".to_owned()),
-                ProbeInputs::Unreadable => ("unreadable".to_owned(), "unreadable".to_owned()),
-            };
-            let identity = &probe.identity;
-            writeln!(
-                stdout,
-                "{}\tmanufacturer={}\tproduct=0x{:04X}\tmodel={}\treported={reported}\tcurrent=0x{:02X}\t\
-                 input-source=0x{:04x}\tmaximum=0x{:04x}\tinputs={inputs}\tcapabilities={}",
-                probe.monitor_id,
-                one_line(&identity.manufacturer_id),
-                identity.product_code,
-                identity.model_name.as_deref().map_or("-".to_owned(), one_line),
-                probe.current_value(),
-                probe.input_source.current,
-                probe.input_source.maximum,
-                one_line(&probe.capabilities),
-            )
-            .map_err(|error| AppError::Output(error.to_string()))
-        }),
+        Command::Probe { monitor } => match service.probe(&monitor) {
+            Ok(probe) => return print_probe(&probe, stdout, stderr),
+            Err(error) => Err(error),
+        },
         Command::Alias { .. } => unreachable!("alias commands are handled before enumeration"),
     };
 
@@ -233,6 +209,94 @@ fn run_monitor<Out: Write, ErrOut: Write>(
             code
         }
     }
+}
+
+/// Prints everything a profile entry needs, so a user can write one after
+/// switching to an unnamed input. A read that failed is marked in its field,
+/// with the error on stderr, and the identity is printed all the same.
+fn print_probe<Out: Write, ErrOut: Write>(
+    probe: &ProbeResult,
+    stdout: &mut Out,
+    stderr: &mut ErrOut,
+) -> i32 {
+    let one_line = |text: &str| text.replace(['\r', '\n', '\t'], " ");
+    let identity = &probe.identity;
+    let mut problems = Vec::new();
+    let mut failed = |operation, error| {
+        let problem = Problem::ddc(operation, error);
+        let field = format!("error:{}", problem.message);
+        problems.push(problem);
+        field
+    };
+    let mut fields = vec![
+        probe.monitor_id.to_string(),
+        format!("manufacturer={}", one_line(&identity.manufacturer_id)),
+        format!("product=0x{:04X}", identity.product_code),
+        format!(
+            "model={}",
+            identity
+                .model_name
+                .as_deref()
+                .map_or("-".to_owned(), one_line)
+        ),
+        format!("connection={}", connection_name(&probe.connection)),
+    ];
+    let inputs = probe
+        .capabilities
+        .as_ref()
+        .ok()
+        .map(|capabilities| match &capabilities.inputs {
+            ProbeInputs::Listed(inputs) => (
+                inputs
+                    .iter()
+                    .map(|input| format!("0x{:02X}", input.value()))
+                    .collect::<Vec<_>>()
+                    .join(","),
+                input_names(inputs),
+            ),
+            ProbeInputs::NotReported => ("-".to_owned(), "-".to_owned()),
+            ProbeInputs::Unreadable => ("unreadable".to_owned(), "unreadable".to_owned()),
+        });
+    if let Some((reported, _)) = &inputs {
+        fields.push(format!("reported={reported}"));
+    }
+    match (&probe.input_source, probe.current_value()) {
+        (Ok(source), Some(current)) => fields.extend([
+            format!("current=0x{current:02X}"),
+            format!("input-source=0x{:04x}", source.current),
+            format!("maximum=0x{:04x}", source.maximum),
+        ]),
+        (Err(error), _) => fields.push(format!(
+            "current={}",
+            failed(DdcOperation::ReadInput, error)
+        )),
+        (Ok(_), None) => unreachable!("a read input source has a current value"),
+    }
+    if let Some((_, names)) = &inputs {
+        fields.push(format!("inputs={names}"));
+    }
+    fields.push(format!(
+        "capabilities={}",
+        match &probe.capabilities {
+            Ok(capabilities) => one_line(&capabilities.text),
+            Err(error) => failed(DdcOperation::ReadCapabilities, error),
+        }
+    ));
+    if writeln!(stdout, "{}", fields.join("\t")).is_err() {
+        return output_error(stderr);
+    }
+    for problem in &problems {
+        let _ = writeln!(stderr, "monitor {}: {problem}", probe.monitor_id);
+    }
+    i32::from(!problems.is_empty())
+}
+
+/// The connection type, or else the display source's name.
+fn connection_name(connection: &Connection) -> &str {
+    connection
+        .target_name
+        .as_deref()
+        .unwrap_or(&connection.source_name)
 }
 
 /// The inputs' config names, comma-separated, or `-` when there are none.

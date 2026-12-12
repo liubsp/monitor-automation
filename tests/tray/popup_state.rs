@@ -1,8 +1,12 @@
 use crate::support::{DISPLAYPORT, HDMI_1, connected, monitor_id, summary, usb_c};
-use monitor_automation::tray::{
-    popup_state::PopupState,
-    worker::{WorkerCommand, WorkerEvent},
+use monitor_automation::{
+    app::Problem,
+    tray::{
+        popup_state::PopupState,
+        worker::{WorkerCommand, WorkerEvent},
+    },
 };
+
 #[test]
 fn opening_advances_generation_clears_markers_and_stops_loading_at_structure() {
     let mut state = PopupState::default();
@@ -189,11 +193,11 @@ fn read_or_write_failure_unmarks_only_the_matching_monitor() {
         generation: 1,
         operation: 1,
         monitor_id: monitor_id("ONE"),
-        result: Err("read failed".to_owned()),
+        result: Err(problem("read failed")),
     });
 
     assert_eq!(state.monitors()[0].current_input, None);
-    assert_eq!(state.monitors()[0].error.as_deref(), Some("read failed"));
+    assert_eq!(state.monitors()[0].error, Some(problem("read failed")));
     assert_eq!(state.monitors()[1].current_input, Some(DISPLAYPORT));
     assert_eq!(state.monitors()[1].error, None);
 
@@ -202,11 +206,18 @@ fn read_or_write_failure_unmarks_only_the_matching_monitor() {
         generation: 1,
         operation: 2,
         monitor_id: monitor_id("TWO"),
-        result: Err("write failed".to_owned()),
+        result: Err(problem("write failed")),
     });
 
     assert_eq!(state.monitors()[1].current_input, None);
-    assert_eq!(state.monitors()[1].error.as_deref(), Some("write failed"));
+    assert_eq!(state.monitors()[1].error, Some(problem("write failed")));
+}
+
+fn problem(message: &str) -> Problem {
+    Problem {
+        message: message.to_owned(),
+        detail: None,
+    }
 }
 
 #[test]
