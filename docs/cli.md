@@ -32,8 +32,11 @@ has no alias, followed by these fields:
   doesn't respond to DDC/CI; `list` also prints it on stderr, followed by
   the error Windows reported.
 - `ddc`: `available`; `not-in-use` for a display that is plugged in but that
-  Windows isn't using, which has `inputs=-`; or `error:<message>` when
-  DDC/CI does not work for the monitor.
+  Windows isn't using; `duplicated` for a display that shows the same picture
+  as another; `ambiguous` for a display that Windows gives several DDC/CI
+  connections for without saying which is its own; or `error:<message>` when
+  DDC/CI does not work for the monitor. Not-in-use, duplicated, and
+  ambiguous displays have `inputs=-`.
 - `connection`: the Windows display name.
 
 ### get
@@ -43,7 +46,7 @@ input name, and the raw value.
 
 When `get` or `set` fails, stderr says why in a plain sentence, then gives
 the error Windows reported after `Details:`. On a display that Windows isn't
-using, both fail and say so.
+using, or one it duplicates, both fail and say so.
 
 ### set
 

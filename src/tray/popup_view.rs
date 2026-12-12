@@ -2,9 +2,10 @@
 //! platform code.
 
 use crate::{
-    app::{DdcOperation, NO_DDC_RESPONSE, Problem},
+    app::{AMBIGUOUS_HANDLE, DUPLICATED, DdcOperation, NO_DDC_RESPONSE, Problem},
     identity::MonitorId,
     input::Input,
+    monitor::NoHandle,
     tray::{
         popup_state::{MonitorState, PopupState},
         settings_controller::{RegistrationState, ShortcutRegistration},
@@ -110,7 +111,7 @@ pub fn popup_content(state: &PopupState, shortcuts: &[ShortcutRegistration]) -> 
     let (in_use, idle): (Vec<_>, Vec<_>) = state
         .monitors()
         .iter()
-        .partition(|monitor| monitor.summary.in_use);
+        .partition(|monitor| monitor.summary.in_use());
     PopupContent::Monitors(
         in_use
             .into_iter()
@@ -147,12 +148,12 @@ fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> Monito
             .model_name
             .clone()
             .unwrap_or_else(|| summary.description.clone()),
-        // The card of a display Windows isn't using already says why a
-        // shortcut for it can't switch.
+        // The card of a display without DDC/CI already says why a shortcut
+        // for it can't switch.
         error: monitor
             .error
             .as_ref()
-            .filter(|_| summary.in_use)
+            .filter(|_| summary.no_ddc.is_none())
             .map(Note::from),
         body,
     }
@@ -161,10 +162,13 @@ fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> Monito
 /// Why `monitor` offers no inputs, if it offers none.
 fn notice(monitor: &MonitorState) -> Option<SectionBody> {
     let summary = &monitor.summary;
-    let note = if !summary.in_use {
-        return Some(SectionBody::NotInUse);
-    } else if summary.ddc_error.is_some() {
-        Note::plain(NO_DDC_RESPONSE)
+    let note = if let Some(reason) = &summary.no_ddc {
+        match reason {
+            NoHandle::NotInUse => return Some(SectionBody::NotInUse),
+            NoHandle::Mirrored => Note::plain(DUPLICATED),
+            NoHandle::Ambiguous => Note::plain(AMBIGUOUS_HANDLE),
+            NoHandle::Unavailable(_) => Note::plain(NO_DDC_RESPONSE),
+        }
     } else if let Some(error) = &summary.input_error {
         // A display that doesn't answer is fully explained without the error.
         let problem = Problem::ddc(DdcOperation::ReadCapabilities, error);

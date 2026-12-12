@@ -26,6 +26,15 @@ missing.
   example the second screen in "PC screen only" mode, shows as not in use
   (`ddc=not-in-use` in `list`) and can't be reached until you turn it on in
   Display settings. Its alias and stable ID stay the same either way.
+- While Windows duplicates displays ("Duplicate these displays"), the
+  duplicated displays are listed but their inputs can't be switched
+  (`ddc=duplicated` in `list`). Windows gives a DDC/CI handle for each of
+  them but doesn't say which handle belongs to which display, and the app
+  doesn't guess. Other displays keep working. Switch to "Extend these
+  displays" to control them.
+- If Windows reports more than one DDC/CI connection for one display
+  (`ddc=ambiguous` in `list`), the app can't tell which is that display's,
+  so it leaves the display's input alone. Other displays keep working.
 - `probe` prints the identity even when DDC/CI fails, so you can see which
   display is which.
 

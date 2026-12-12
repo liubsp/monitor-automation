@@ -5,6 +5,7 @@ use monitor_automation::{
     app::{MonitorSummary, Problem},
     identity::MonitorId,
     input::{Input, InputName},
+    monitor::{DdcError, NoHandle},
     tray::{
         geometry::{Point, Rect, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, Trigger},
@@ -131,7 +132,9 @@ fn unknown_and_failed_reads_keep_inputs_enabled_and_unusable_monitors_only_expla
     let mut unsupported = summary("THREE");
     unsupported.inputs.clear();
     let mut no_ddc = summary("FOUR");
-    no_ddc.ddc_error = Some("synthetic DDC failure".to_owned());
+    no_ddc.no_ddc = Some(NoHandle::Unavailable(DdcError::new(
+        "synthetic DDC failure",
+    )));
     let mut harness = popup(FakeSource::connected(vec![
         summary("ONE"),
         summary("TWO"),

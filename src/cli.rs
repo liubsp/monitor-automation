@@ -3,7 +3,7 @@ use crate::{
     config::{Config, ConfigError, ConfigStore},
     identity::MonitorId,
     input::{Input, InputName},
-    monitor::DetectedMonitor,
+    monitor::{DetectedMonitor, NoHandle},
     profile::ProfileRegistry,
 };
 use clap::{Parser, Subcommand};
@@ -160,10 +160,12 @@ fn run_monitor<Out: Write, ErrOut: Write>(
                     monitor.target_name.as_deref(),
                     monitor.source_name.as_deref(),
                 );
-                let ddc = match &monitor.ddc_error {
-                    _ if !monitor.in_use => "not-in-use".to_owned(),
-                    Some(error) => format!("error:{error}"),
+                let ddc = match &monitor.no_ddc {
                     None => "available".to_owned(),
+                    Some(NoHandle::NotInUse) => "not-in-use".to_owned(),
+                    Some(NoHandle::Mirrored) => "duplicated".to_owned(),
+                    Some(NoHandle::Ambiguous) => "ambiguous".to_owned(),
+                    Some(NoHandle::Unavailable(error)) => format!("error:{error}"),
                 };
                 if writeln!(
                     stdout,

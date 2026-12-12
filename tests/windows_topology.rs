@@ -5,7 +5,7 @@ use monitor_automation::{
         decode_edid_manufacturer,
         edid::{device_instance_from_path, parse_edid_identity},
         topology::{
-            GdiMonitorRecord, PathRecord, PhysicalHandleRecord, TargetRecord, TopologyError,
+            GdiMonitorRecord, PathRecord, PhysicalHandleRecord, PhysicalMonitor, TargetRecord,
             associate_topology, inactive_targets,
         },
     },
@@ -33,7 +33,7 @@ fn one_target_is_associated_with_its_gdi_monitor() {
         "DISPLAY#ACM1234#INSTANCE1"
     );
     assert_eq!(associations[0].monitor_handle, 101);
-    assert_eq!(associations[0].physical_handle, Some(1001));
+    assert_eq!(associations[0].physical, PhysicalMonitor::Handle(1001));
 }
 
 #[test]
@@ -50,8 +50,8 @@ fn two_independent_targets_keep_their_own_handles() {
 
     assert_eq!(associations[0].monitor_handle, 101);
     assert_eq!(associations[1].monitor_handle, 202);
-    assert_eq!(associations[0].physical_handle, Some(1001));
-    assert_eq!(associations[1].physical_handle, Some(2002));
+    assert_eq!(associations[0].physical, PhysicalMonitor::Handle(1001));
+    assert_eq!(associations[1].physical, PhysicalMonitor::Handle(2002));
 }
 
 #[test]
@@ -63,43 +63,65 @@ fn display_without_a_physical_ddc_handle_is_still_associated() {
     )
     .expect("display remains enumerable");
 
-    assert_eq!(associations[0].physical_handle, None);
+    assert_eq!(associations[0].physical, PhysicalMonitor::Missing);
 }
 
 #[test]
-fn cloned_source_is_rejected_instead_of_paired_by_order() {
-    let error = associate_topology(
+fn duplicated_targets_are_listed_without_guessing_their_handles_and_others_keep_theirs() {
+    // Duplicate mode: one source on two targets, one GDI monitor with a
+    // physical monitor for each, in no documented order.
+    let associations = associate_topology(
         &[
             path("DISPLAY1", "DISPLAY#ACM1234#INSTANCE1"),
             path("DISPLAY1", "DISPLAY#ACM5678#INSTANCE2"),
+            path("DISPLAY2", "DISPLAY#ACM9999#INSTANCE3"),
         ],
-        &[gdi("DISPLAY1", 101)],
-        &[physical(101, 1001)],
+        &[gdi("DISPLAY1", 101), gdi("DISPLAY2", 202)],
+        &[
+            physical(101, 1001),
+            physical(101, 1002),
+            physical(202, 2002),
+        ],
     )
-    .expect_err("clone is ambiguous");
+    .expect("duplicate mode is enumerable");
 
-    assert!(matches!(
-        error,
-        TopologyError::SourceHasMultipleTargets(source) if source == "DISPLAY1"
-    ));
+    let found = associations
+        .iter()
+        .map(|association| {
+            (
+                association.target_device_path.as_str(),
+                association.physical.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        [
+            ("DISPLAY#ACM1234#INSTANCE1", PhysicalMonitor::Mirrored),
+            ("DISPLAY#ACM5678#INSTANCE2", PhysicalMonitor::Mirrored),
+            ("DISPLAY#ACM9999#INSTANCE3", PhysicalMonitor::Handle(2002)),
+        ]
+    );
 }
 
 #[test]
-fn multiple_physical_handles_are_rejected_instead_of_paired_by_order() {
-    let error = associate_topology(
-        &[path("DISPLAY1", "DISPLAY#ACM1234#INSTANCE1")],
-        &[gdi("DISPLAY1", 101)],
-        &[physical(101, 1001), physical(101, 1002)],
+fn a_display_with_several_physical_handles_gets_none_and_others_keep_theirs() {
+    let associations = associate_topology(
+        &[
+            path("DISPLAY1", "DISPLAY#ACM1234#INSTANCE1"),
+            path("DISPLAY2", "DISPLAY#ACM5678#INSTANCE2"),
+        ],
+        &[gdi("DISPLAY1", 101), gdi("DISPLAY2", 202)],
+        &[
+            physical(101, 1001),
+            physical(101, 1002),
+            physical(202, 2002),
+        ],
     )
-    .expect_err("multiple handles are ambiguous");
+    .expect("one ambiguous display doesn't stop the others");
 
-    assert!(matches!(
-        error,
-        TopologyError::MultiplePhysicalMonitors {
-            source_name,
-            count: 2
-        } if source_name == "DISPLAY1"
-    ));
+    assert_eq!(associations[0].physical, PhysicalMonitor::Ambiguous);
+    assert_eq!(associations[1].physical, PhysicalMonitor::Handle(2002));
 }
 
 #[test]

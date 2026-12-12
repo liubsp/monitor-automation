@@ -77,6 +77,16 @@ pub enum DdcAccess {
     NotInUse {
         description: String,
     },
+    /// Windows shows the same picture on this display as on another, and
+    /// doesn't say which DDC/CI handle belongs to which.
+    Mirrored {
+        description: String,
+    },
+    /// Windows gives several DDC/CI handles for this display and doesn't say
+    /// which is its own.
+    Ambiguous {
+        description: String,
+    },
 }
 
 /// Why a monitor has no DDC/CI handle.
@@ -84,6 +94,8 @@ pub enum DdcAccess {
 pub enum NoHandle {
     Unavailable(DdcError),
     NotInUse,
+    Mirrored,
+    Ambiguous,
 }
 
 impl DdcAccess {
@@ -91,30 +103,30 @@ impl DdcAccess {
     pub fn description(&self) -> &str {
         match self {
             Self::Available(handle) => handle.description(),
-            Self::Unavailable { description, .. } | Self::NotInUse { description } => description,
+            Self::Unavailable { description, .. }
+            | Self::NotInUse { description }
+            | Self::Mirrored { description }
+            | Self::Ambiguous { description } => description,
         }
     }
 
     pub fn handle_mut(&mut self) -> Result<&mut (dyn DdcHandle + '_), NoHandle> {
         match self {
             Self::Available(handle) => Ok(handle.as_mut()),
-            Self::Unavailable { error, .. } => Err(NoHandle::Unavailable(error.clone())),
-            Self::NotInUse { .. } => Err(NoHandle::NotInUse),
+            _ => Err(self.no_handle().expect("only a handle is available")),
         }
     }
 
+    /// Why there is no handle, if there isn't one.
     #[must_use]
-    pub fn error(&self) -> Option<&DdcError> {
+    pub fn no_handle(&self) -> Option<NoHandle> {
         match self {
-            Self::Unavailable { error, .. } => Some(error),
-            Self::Available(_) | Self::NotInUse { .. } => None,
+            Self::Available(_) => None,
+            Self::Unavailable { error, .. } => Some(NoHandle::Unavailable(error.clone())),
+            Self::NotInUse { .. } => Some(NoHandle::NotInUse),
+            Self::Mirrored { .. } => Some(NoHandle::Mirrored),
+            Self::Ambiguous { .. } => Some(NoHandle::Ambiguous),
         }
-    }
-
-    /// Whether the display is part of the desktop.
-    #[must_use]
-    pub fn in_use(&self) -> bool {
-        !matches!(self, Self::NotInUse { .. })
     }
 }
 

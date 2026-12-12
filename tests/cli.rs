@@ -88,6 +88,75 @@ fn idle_monitor() -> DetectedMonitor {
 const NOT_IN_USE: &str =
     "Windows isn't using this display. Turn it on in Display settings to control it.";
 
+/// A display that Windows shows the same picture on as another.
+fn mirrored_monitor() -> DetectedMonitor {
+    let (mut monitor, _) = fake_monitor();
+    monitor.identity.serial_number = Some("MIRROR".to_owned());
+    monitor.id = MonitorId::from_identity(&monitor.identity);
+    monitor.ddc = DdcAccess::Mirrored {
+        description: "PANEL".to_owned(),
+    };
+    monitor
+}
+
+const DUPLICATED: &str = "Windows is duplicating this display, so its input can't be switched.";
+
+#[test]
+fn a_duplicated_display_is_listed_and_says_why_it_cant_switch_while_others_still_work() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let mirrored = mirrored_monitor().id.to_string();
+    let other = fake_monitor().0.id.to_string();
+    let run = |args: &[&str]| {
+        let mut monitors = Some(vec![fake_monitor().0, mirrored_monitor()]);
+        let mut enumerate = || Ok::<_, String>(monitors.take().expect("one enumeration"));
+        invoke(
+            std::iter::once("monitor-automation").chain(args.iter().copied()),
+            &store,
+            &mut enumerate,
+        )
+    };
+
+    let listed = run(&["list"]);
+    assert_eq!(listed.code, 0, "{}", listed.stderr);
+    let line = |id: &str| {
+        listed
+            .stdout
+            .lines()
+            .find(|line| line.starts_with(id))
+            .unwrap_or_else(|| panic!("{id} is listed: {}", listed.stdout))
+            .to_owned()
+    };
+    assert!(
+        line(&mirrored).contains("\tinputs=-\tddc=duplicated\t"),
+        "{}",
+        listed.stdout
+    );
+    assert!(
+        line(&other).contains("\tddc=available\t"),
+        "{}",
+        listed.stdout
+    );
+
+    for args in [
+        vec!["get", mirrored.as_str()],
+        vec!["set", mirrored.as_str(), "hdmi-1"],
+    ] {
+        let result = run(&args);
+        assert_eq!(result.code, 1, "{args:?}");
+        assert!(
+            result.stderr.contains(DUPLICATED),
+            "{args:?}: {}",
+            result.stderr
+        );
+    }
+    assert_eq!(
+        run(&["get", other.as_str()]).code,
+        0,
+        "the other monitor still works"
+    );
+}
+
 fn silent_monitor() -> DetectedMonitor {
     failing_monitor(DdcError::with_code(RAW_I2C_FAILURE, I2C_TRANSMIT_FAILED))
 }

@@ -4,8 +4,8 @@ pub mod topology;
 use self::{
     edid::{device_instance_from_path, load_edid_identity},
     topology::{
-        GdiMonitorRecord, PathRecord, PhysicalHandleRecord, TargetRecord, TopologyError,
-        associate_topology, inactive_targets,
+        GdiMonitorRecord, PathRecord, PhysicalHandleRecord, PhysicalMonitor, TargetRecord,
+        TopologyError, associate_topology, inactive_targets,
     },
 };
 use crate::{
@@ -90,21 +90,27 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
                 .target;
             let identity = identity(details);
             let id = MonitorId::from_identity(&identity);
-            let ddc = if let Some(physical_handle) = association.physical_handle {
-                DdcAccess::Available(Box::new(
+            let ddc = match association.physical {
+                PhysicalMonitor::Handle(physical_handle) => DdcAccess::Available(Box::new(
                     ddc_by_handle
                         .remove(&physical_handle)
                         .expect("association handle came from physical monitor enumeration"),
-                ))
-            } else {
-                DdcAccess::Unavailable {
+                )),
+                // Its physical monitors' handles are closed when they drop.
+                PhysicalMonitor::Mirrored => DdcAccess::Mirrored {
+                    description: details.friendly_name.clone(),
+                },
+                PhysicalMonitor::Ambiguous => DdcAccess::Ambiguous {
+                    description: details.friendly_name.clone(),
+                },
+                PhysicalMonitor::Missing => DdcAccess::Unavailable {
                     description: details.friendly_name.clone(),
                     error: physical_errors
                         .remove(&association.monitor_handle)
                         .unwrap_or_else(|| {
                             DdcError::new("Windows reported no physical DDC/CI monitor")
                         }),
-                }
+                },
             };
 
             Ok(DetectedMonitor {

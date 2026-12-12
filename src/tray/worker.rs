@@ -293,7 +293,7 @@ where
 
     let readable = summaries
         .into_iter()
-        .filter(|summary| summary.ddc_error.is_none() && !summary.inputs.is_empty())
+        .filter(|summary| summary.no_ddc.is_none() && !summary.inputs.is_empty())
         .collect::<Vec<_>>();
 
     for (index, summary) in readable.into_iter().enumerate() {

@@ -6,6 +6,7 @@ use monitor_automation::{
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
     input::Input,
+    monitor::NoHandle,
     profile::ProfilesFileError,
     shortcut::Shortcut,
     tray::{
@@ -66,8 +67,7 @@ pub fn summary(serial: &str) -> MonitorSummary {
         alias: None,
         inputs: vec![usb_c(), DISPLAYPORT, HDMI_1],
         input_error: None,
-        ddc_error: None,
-        in_use: true,
+        no_ddc: None,
     }
 }
 
@@ -76,7 +76,7 @@ pub fn not_in_use(serial: &str) -> MonitorSummary {
     MonitorSummary {
         source_name: None,
         inputs: Vec::new(),
-        in_use: false,
+        no_ddc: Some(NoHandle::NotInUse),
         ..summary(serial)
     }
 }

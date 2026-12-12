@@ -24,7 +24,22 @@ pub struct Association {
     pub source_name: String,
     pub target_device_path: String,
     pub monitor_handle: usize,
-    pub physical_handle: Option<usize>,
+    pub physical: PhysicalMonitor,
+}
+
+/// The physical monitor that belongs to a target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PhysicalMonitor {
+    Handle(usize),
+    /// Windows reported none.
+    Missing,
+    /// The target shows a source that other targets show too (duplicate
+    /// mode). Windows gives one physical monitor per target but doesn't say
+    /// which is which, so none is used.
+    Mirrored,
+    /// Windows gives several physical monitors for the target's only source,
+    /// and doesn't say which is the target's, so none is used.
+    Ambiguous,
 }
 
 pub fn associate_topology(
@@ -32,13 +47,11 @@ pub fn associate_topology(
     gdi_monitors: &[GdiMonitorRecord],
     physical_handles: &[PhysicalHandleRecord],
 ) -> Result<Vec<Association>, TopologyError> {
-    let mut path_sources = HashSet::new();
+    let mut targets_by_source = HashMap::<&str, usize>::new();
     for path in paths {
-        if !path_sources.insert(path.source_name.as_str()) {
-            return Err(TopologyError::SourceHasMultipleTargets(
-                path.source_name.clone(),
-            ));
-        }
+        *targets_by_source
+            .entry(path.source_name.as_str())
+            .or_default() += 1;
     }
 
     let mut monitors_by_source = HashMap::new();
@@ -67,22 +80,25 @@ pub fn associate_topology(
             let monitor = monitors_by_source
                 .get(path.source_name.as_str())
                 .ok_or_else(|| TopologyError::MissingGdiMonitor(path.source_name.clone()))?;
-            let physical = physical_by_monitor
+            let handles = physical_by_monitor
                 .get(&monitor.monitor_handle)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            if physical.len() > 1 {
-                return Err(TopologyError::MultiplePhysicalMonitors {
-                    source_name: path.source_name.clone(),
-                    count: physical.len(),
-                });
-            }
+            let physical = if targets_by_source[path.source_name.as_str()] > 1 {
+                PhysicalMonitor::Mirrored
+            } else {
+                match handles {
+                    [] => PhysicalMonitor::Missing,
+                    [handle] => PhysicalMonitor::Handle(*handle),
+                    _ => PhysicalMonitor::Ambiguous,
+                }
+            };
 
             Ok(Association {
                 source_name: path.source_name.clone(),
                 target_device_path: path.target_device_path.clone(),
                 monitor_handle: monitor.monitor_handle,
-                physical_handle: physical.first().copied(),
+                physical,
             })
         })
         .collect()
@@ -123,12 +139,8 @@ pub fn inactive_targets(targets: &[TargetRecord]) -> Vec<usize> {
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum TopologyError {
-    #[error("display source '{0}' has multiple active targets")]
-    SourceHasMultipleTargets(String),
     #[error("display source '{0}' appears more than once in GDI enumeration")]
     DuplicateGdiSource(String),
     #[error("display source '{0}' has no matching GDI monitor")]
     MissingGdiMonitor(String),
-    #[error("display source '{source_name}' exposes {count} physical monitors")]
-    MultiplePhysicalMonitors { source_name: String, count: usize },
 }

@@ -183,7 +183,7 @@ impl SettingsModel {
         self.connected = monitors
             .iter()
             .map(|monitor| ConnectedMonitor {
-                in_use: monitor.in_use,
+                in_use: monitor.in_use(),
                 monitor_id: monitor.id.clone(),
                 model: monitor
                     .identity

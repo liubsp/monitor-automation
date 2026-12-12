@@ -19,6 +19,16 @@ pub const NO_DDC_RESPONSE: &str = "This display doesn't respond to DDC/CI, so it
 pub const NOT_IN_USE: &str =
     "Windows isn't using this display. Turn it on in Display settings to control it.";
 
+/// What people are told about a display Windows shows the same picture on
+/// as on another.
+pub const DUPLICATED: &str = "Windows is duplicating this display, so its input can't be switched.";
+
+/// What people are told about a display Windows gives several DDC/CI
+/// handles for.
+pub const AMBIGUOUS_HANDLE: &str = "Windows reports more than one DDC/CI connection for this \
+                                    display and doesn't say which is its own, so its input \
+                                    can't be switched.";
+
 /// A failure as people read it: a plain sentence, then the error behind it
 /// for diagnosis.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,14 +60,16 @@ impl Problem {
                 message: NOT_IN_USE.to_owned(),
                 detail: None,
             },
-            NoHandle::Unavailable(error) if error.is_no_response() => Self {
-                message: NO_DDC_RESPONSE.to_owned(),
-                detail: Some(error.to_string()),
+            NoHandle::Mirrored => Self {
+                message: DUPLICATED.to_owned(),
+                detail: None,
+            },
+            NoHandle::Ambiguous => Self {
+                message: AMBIGUOUS_HANDLE.to_owned(),
+                detail: None,
             },
             NoHandle::Unavailable(error) => Self {
-                message: "Windows gives no DDC/CI access to this display, so its input can't be \
-                          switched."
-                    .to_owned(),
+                message: NO_DDC_RESPONSE.to_owned(),
                 detail: Some(error.to_string()),
             },
         }
@@ -172,8 +184,7 @@ impl MonitorService {
                     alias: self.config.alias_for(&monitor.id).map(ToOwned::to_owned),
                     inputs,
                     input_error,
-                    ddc_error: monitor.ddc.error().map(ToString::to_string),
-                    in_use: monitor.ddc.in_use(),
+                    no_ddc: monitor.ddc.no_handle(),
                 })
             })
             .collect()
@@ -298,8 +309,10 @@ impl MonitorService {
     fn inputs(&mut self, index: usize) -> Result<Vec<Input>, InputsError> {
         let monitor = &mut self.monitors[index];
         // A profile's list would offer inputs that can't be reached.
-        if !monitor.ddc.in_use() {
-            return Err(InputsError::NoHandle(NoHandle::NotInUse));
+        if let Some(reason @ (NoHandle::NotInUse | NoHandle::Mirrored | NoHandle::Ambiguous)) =
+            monitor.ddc.no_handle()
+        {
+            return Err(InputsError::NoHandle(reason));
         }
         let profile = self.profiles.profile_for(&monitor.identity);
         let profile_values = profile
@@ -415,10 +428,17 @@ pub struct MonitorSummary {
     pub inputs: Vec<Input>,
     /// Why the capabilities couldn't be read.
     pub input_error: Option<DdcError>,
-    pub ddc_error: Option<String>,
+    /// Why the monitor has no DDC/CI handle, if it has none.
+    pub no_ddc: Option<NoHandle>,
+}
+
+impl MonitorSummary {
     /// Whether the display is part of the desktop. One that isn't is
     /// connected but can't be controlled.
-    pub in_use: bool,
+    #[must_use]
+    pub fn in_use(&self) -> bool {
+        self.no_ddc != Some(NoHandle::NotInUse)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -20,6 +20,8 @@ The popup has one card per connected monitor:
 - A monitor that does not answer DDC/CI, or does not report any inputs,
   shows a short notice instead of rows. When the cause is a Windows error,
   the error follows in smaller text.
+- A display that Windows duplicates says that its input can't be switched
+  while it does.
 - A display that is plugged in but that Windows isn't using, such as the
   second screen in "PC screen only" mode, comes last and greyed out, with a
   link to **Display settings**, where you can turn it on. It has no rows.
@@ -88,8 +90,8 @@ shortcut, the row shows the conflict and the other shortcuts still work.
 Pressing a shortcut switches its monitor to its input, whether the popup is
 open or not. A shortcut belongs to the monitor's stable ID, so renaming the
 alias does not break it. The shortcuts of a display that Windows isn't using
-stay registered, but pressing one changes nothing until you turn the display
-on in Display settings; its card in the popup says so.
+or duplicates stay registered, but pressing one changes nothing while that
+lasts; its card in the popup says why.
 
 ## Problems
 

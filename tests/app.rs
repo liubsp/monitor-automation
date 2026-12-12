@@ -4,7 +4,7 @@ use monitor_automation::{
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
     input::{Input, InputName},
-    monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
+    monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor, NoHandle},
     profile::ProfileRegistry,
 };
 use std::{
@@ -369,7 +369,7 @@ fn monitors_without_input_switching_offer_no_inputs_and_leave_others_unaffected(
     assert_eq!(summaries[0].inputs.len(), 3);
     assert!(summaries[1].inputs.is_empty());
     assert_eq!(summaries[1].input_error, None);
-    assert_eq!(summaries[1].ddc_error, None);
+    assert_eq!(summaries[1].no_ddc, None);
     assert!(summaries[2].inputs.is_empty());
     assert!(
         summaries[2]
@@ -378,7 +378,10 @@ fn monitors_without_input_switching_offer_no_inputs_and_leave_others_unaffected(
             .is_some_and(|error| error.to_string() == "synthetic capabilities failure")
     );
     assert!(summaries[3].inputs.is_empty());
-    assert_eq!(summaries[3].ddc_error.as_deref(), Some("DDC unavailable"));
+    assert_eq!(
+        summaries[3].no_ddc,
+        Some(NoHandle::Unavailable(DdcError::new("DDC unavailable")))
+    );
 }
 
 #[test]
@@ -854,11 +857,14 @@ fn list_includes_aliases_and_unavailable_displays() {
 
     assert_eq!(summaries.len(), 2);
     assert_eq!(summaries[0].alias.as_deref(), Some("desk"));
-    assert!(summaries[0].ddc_error.is_none());
+    assert!(summaries[0].no_ddc.is_none());
     assert_eq!(summaries[1].id, tv_id);
     assert_eq!(summaries[1].alias, None);
     assert!(summaries[1].inputs.is_empty());
-    assert_eq!(summaries[1].ddc_error.as_deref(), Some("DDC unavailable"));
+    assert_eq!(
+        summaries[1].no_ddc,
+        Some(NoHandle::Unavailable(DdcError::new("DDC unavailable")))
+    );
 }
 
 #[test]

@@ -27,7 +27,11 @@ monitor software is needed. It also reports displays that are connected but
 on no active path; they get the same stable ID as when they are in use, but
 no DDC/CI handle. If Windows can't list those, the displays in use are still
 listed, and the problem goes to stderr from the command line and to the log
-from the tray app.
+from the tray app. Displays that Windows duplicates share one GDI monitor,
+and Windows doesn't say which of its physical monitors belongs to which
+display, so they are listed without a DDC/CI handle rather than paired by
+guess. The same goes for a display whose GDI monitor has several physical
+monitors.
 
 ## Tray app
 
