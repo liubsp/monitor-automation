@@ -11,18 +11,26 @@ reports its inputs through DDC/CI, with no other monitor software installed.
 
 ## Quick start
 
-Build both programs from source with Rust 1.89 or later:
+You need Git, and Rust 1.89 or later from [rustup](https://rustup.rs/) with
+the Microsoft C++ build tools. Get the source and build both programs:
 
 ```text
+git clone https://github.com/liubsp/monitor-automation.git
+cd monitor-automation
 cargo build --release --locked
 ```
 
-Start `target/release/monitor-automation-tray.exe`. Click its tray icon to
-see each monitor's inputs, and click an input to switch to it. Use Settings
-in the popup to name monitors, assign shortcuts, and start the tray with
-Windows.
+Copy `monitor-automation-tray.exe` and `monitor-automation.exe` from
+`target\release\` into a folder of their own, such as
+`%LOCALAPPDATA%\Programs\Monitor Automation\`, and add that folder to your
+user `Path`. [Installation](docs/installation.md) has the full steps, along
+with how to update and uninstall.
 
-The command line does the same from a terminal:
+Start `monitor-automation-tray.exe`. Click its tray icon to see each
+monitor's inputs, and click an input to switch to it. Use Settings in the
+popup to name monitors, assign shortcuts, and start the tray with Windows.
+
+The command line does the same from a new terminal:
 
 ```text
 monitor-automation list
