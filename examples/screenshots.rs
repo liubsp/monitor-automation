@@ -1,0 +1,495 @@
+//! Renders the tray popup and Settings offscreen, in the light and dark
+//! themes, from fictional monitors, and writes them as PNG files to the
+//! directory given on the command line:
+//!
+//! ```text
+//! cargo run --example screenshots -- docs/images
+//! ```
+//!
+//! The monitors are fakes behind the DDC/CI interface. Everything above them
+//! is the app's own code: the monitor service and profiles, the popup state
+//! and its worker events, the settings controller, and the Settings window.
+
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    let Some(directory) = std::env::args_os().nth(1) else {
+        eprintln!("usage: screenshots <output directory>");
+        return std::process::ExitCode::from(2);
+    };
+    match render::render_all(std::path::Path::new(&directory)) {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn main() -> std::process::ExitCode {
+    eprintln!("the screenshots use the Windows look and render only on Windows");
+    std::process::ExitCode::FAILURE
+}
+
+#[cfg(windows)]
+mod render {
+    use cpui::{App, Bitmap, ClipboardImage, Theme, Ui};
+    use cpui_test::{Harness, Setup};
+    use monitor_automation::{
+        app::{MonitorService, MonitorSummary},
+        config::Config,
+        identity::{MonitorId, MonitorIdentity},
+        monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
+        profile::{ProfileRegistry, ProfilesFileError},
+        tray::{
+            popup_state::PopupState,
+            popup_view::{PopupContent, popup_content},
+            settings_controller::{
+                HotkeyRegistrar, SettingsController, SettingsSaveError, SettingsStorage,
+                SettingsUpdate, ShortcutBinding, ShortcutRegistration, WorkerTarget,
+            },
+            settings_model::{CaptureInput, StartupPresentation, read_startup},
+            startup::{StartupState, StartupTarget},
+            ui::{
+                popup,
+                settings_window::{CaptureNative, SettingsSource, SettingsWindow},
+                theme::{Accent, Look},
+            },
+            worker::{WorkerCommand, WorkerEvent},
+        },
+    };
+    use std::{fs, path::Path, path::PathBuf};
+
+    const SCALE: f32 = 1.5;
+    /// Tall enough for the whole Settings form without scrolling.
+    const SETTINGS_HEIGHT: f32 = 1100.0;
+
+    /// The fictional model's USB-C port uses a vendor code, which its profile
+    /// names.
+    const PROFILES: &str = r#"(
+        version: 1,
+        profiles: [
+            (
+                name: "Example 27Q",
+                manufacturer_id: "XEX",
+                product_code: 0x0001,
+                model_name: "Example 27Q",
+                names: [(value: 0x1B, name: "usb-c", label: "USB-C")],
+            ),
+        ],
+    )"#;
+
+    /// A fictional monitor's identity, capabilities, and current input.
+    struct Fake {
+        manufacturer: &'static str,
+        product_code: u16,
+        model: &'static str,
+        serial: &'static str,
+        capabilities: &'static str,
+        current: u16,
+    }
+
+    const MONITORS: [Fake; 3] = [
+        Fake {
+            manufacturer: "XEX",
+            product_code: 0x0001,
+            model: "Example 27Q",
+            serial: "0001",
+            capabilities: "(prot(monitor)type(lcd)model(Example 27Q)vcp(10 12 60(0F 1B 11))mccs_ver(2.2))",
+            current: 0x0f,
+        },
+        Fake {
+            manufacturer: "XEX",
+            product_code: 0x0002,
+            model: "Example 32U",
+            serial: "0002",
+            capabilities: "(prot(monitor)type(lcd)model(Example 32U)vcp(10 12 60(0F 11 1D))mccs_ver(2.2))",
+            current: 0x11,
+        },
+        Fake {
+            manufacturer: "XSM",
+            product_code: 0x0003,
+            model: "Sample 24",
+            serial: "0003",
+            capabilities: "(prot(monitor)type(lcd)model(Sample 24)vcp(10 12)mccs_ver(2.2))",
+            current: 0x0f,
+        },
+    ];
+
+    struct FakeDdc {
+        model: &'static str,
+        capabilities: &'static str,
+        current: u16,
+    }
+
+    impl DdcHandle for FakeDdc {
+        fn description(&self) -> &str {
+            self.model
+        }
+
+        fn capabilities(&mut self) -> Result<String, DdcError> {
+            Ok(self.capabilities.to_owned())
+        }
+
+        fn get_vcp_feature(&mut self, _code: u8) -> Result<DdcValue, DdcError> {
+            Ok(DdcValue {
+                current: self.current,
+                maximum: 0,
+            })
+        }
+
+        fn set_vcp_feature(&mut self, _code: u8, _value: u16) -> Result<(), DdcError> {
+            Err(DdcError::new("the screenshots never switch inputs"))
+        }
+    }
+
+    fn identity(fake: &Fake) -> MonitorIdentity {
+        MonitorIdentity {
+            manufacturer_id: fake.manufacturer.to_owned(),
+            product_code: fake.product_code,
+            model_name: Some(fake.model.to_owned()),
+            serial_number: Some(fake.serial.to_owned()),
+            numeric_serial: None,
+            os_instance_id: None,
+        }
+    }
+
+    fn detected(fake: &Fake, index: usize) -> DetectedMonitor {
+        let identity = identity(fake);
+        DetectedMonitor {
+            id: MonitorId::from_identity(&identity),
+            identity,
+            connection: Connection {
+                source_name: format!(r"\\.\DISPLAY{}", index + 1),
+                target_name: None,
+            },
+            ddc: DdcAccess::Available(Box::new(FakeDdc {
+                model: fake.model,
+                capabilities: fake.capabilities,
+                current: fake.current,
+            })),
+        }
+    }
+
+    fn id(fake: &Fake) -> MonitorId {
+        MonitorId::from_identity(&identity(fake))
+    }
+
+    /// The first monitor has an alias and two shortcuts; the second has one
+    /// shortcut and no alias.
+    fn config() -> Config {
+        let [desk, side, _] = &MONITORS;
+        let mut config = Config::default();
+        config
+            .set_alias(id(desk), "desk", &[])
+            .expect("a valid alias");
+        for (monitor, input, shortcut) in [
+            (desk, "displayport-1", "Ctrl+Alt+1"),
+            (desk, "usb-c", "Ctrl+Alt+2"),
+            (side, "hdmi-1", "Win+F13"),
+        ] {
+            config
+                .monitors
+                .entry(id(monitor))
+                .or_default()
+                .shortcuts
+                .insert(
+                    input.parse().expect("a valid input name"),
+                    shortcut.parse().expect("a valid shortcut"),
+                );
+        }
+        config
+    }
+
+    /// The popup state after an opening whose worker events all arrived: the
+    /// monitors, then each monitor's current input.
+    fn popup_state() -> PopupState {
+        let profiles = ProfileRegistry::from_ron(PROFILES).expect("valid profiles");
+        let monitors = MONITORS
+            .iter()
+            .enumerate()
+            .map(|(index, fake)| detected(fake, index))
+            .collect();
+        let mut service = MonitorService::new(monitors, config(), profiles);
+        let summaries: Vec<MonitorSummary> = service.list();
+
+        let mut state = PopupState::default();
+        let WorkerCommand::Refresh { generation, .. } = state.open() else {
+            unreachable!("opening the popup refreshes it");
+        };
+        state.apply(WorkerEvent::Structure {
+            generation,
+            monitors: summaries.clone(),
+        });
+        for (summary, monitor) in summaries.iter().zip(state.monitors().to_vec()) {
+            if summary.inputs.is_empty() {
+                continue;
+            }
+            let result = service
+                .get_input(summary.id.as_str())
+                .map(|reading| reading.input)
+                .map_err(|error| error.to_string());
+            state.apply(WorkerEvent::InputRead {
+                generation,
+                operation: monitor.operation,
+                monitor_id: summary.id.clone(),
+                result,
+            });
+        }
+        state
+    }
+
+    struct Storage;
+
+    impl SettingsStorage for Storage {
+        fn load(&mut self) -> Result<Config, String> {
+            Ok(config())
+        }
+
+        fn save(&mut self, _config: &Config) -> Result<(), String> {
+            Err("the screenshots never save".to_owned())
+        }
+
+        fn backup_path(&self) -> PathBuf {
+            PathBuf::from("config.ron.bak")
+        }
+
+        fn back_up(&mut self) -> Result<(), String> {
+            Err("the screenshots never save".to_owned())
+        }
+    }
+
+    struct Worker;
+
+    impl WorkerTarget for Worker {
+        fn reload_config(&mut self, _config: Config) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// Accepts every shortcut, as when no other program holds them.
+    struct Hotkeys;
+
+    impl HotkeyRegistrar for Hotkeys {
+        fn clear(&mut self) {}
+
+        fn register(&mut self, _binding: &ShortcutBinding) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    struct Startup;
+
+    impl StartupTarget for Startup {
+        fn state(&self) -> Result<StartupState, String> {
+            Ok(StartupState::Enabled)
+        }
+
+        fn enable(&mut self) -> Result<StartupState, String> {
+            Ok(StartupState::Enabled)
+        }
+
+        fn disable(&mut self) -> Result<StartupState, String> {
+            Ok(StartupState::Disabled)
+        }
+    }
+
+    /// The tray's state for one screenshot.
+    struct Tray {
+        popup: PopupState,
+        settings: SettingsController<Storage, Worker, Hotkeys>,
+        startup: StartupPresentation,
+    }
+
+    impl Tray {
+        fn new() -> Self {
+            Self {
+                popup: popup_state(),
+                settings: SettingsController::load(Storage, Worker, Hotkeys),
+                startup: read_startup(&Startup),
+            }
+        }
+
+        fn popup_content(&self) -> PopupContent {
+            popup_content(&self.popup, self.settings.registrations())
+        }
+    }
+
+    impl SettingsSource for Tray {
+        fn popup(&self) -> &PopupState {
+            &self.popup
+        }
+
+        fn active_config(&self) -> Option<&Config> {
+            self.settings.active_config()
+        }
+
+        fn load_error(&self) -> Option<&str> {
+            self.settings.load_error()
+        }
+
+        fn profile_error(&self) -> Option<&ProfilesFileError> {
+            None
+        }
+
+        fn backup_path(&self) -> PathBuf {
+            self.settings.backup_path()
+        }
+
+        fn registrations(&self) -> &[ShortcutRegistration] {
+            self.settings.registrations()
+        }
+
+        // The state already holds a finished refresh.
+        fn open_popup(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn reload_settings(&mut self) {}
+
+        fn save(&mut self, _candidate: Config) -> Result<SettingsUpdate, SettingsSaveError> {
+            Err(SettingsSaveError::Storage(
+                "the screenshots never save".to_owned(),
+            ))
+        }
+
+        fn read_startup(&self) -> StartupPresentation {
+            self.startup.clone()
+        }
+
+        fn change_startup(
+            &mut self,
+            current: &StartupPresentation,
+            _enable: bool,
+        ) -> StartupPresentation {
+            current.clone()
+        }
+
+        fn suspend_shortcuts(&mut self) {}
+
+        fn resume_shortcuts(&mut self) {}
+    }
+
+    struct NoCapture;
+
+    impl CaptureNative for NoCapture {
+        fn start(&mut self) -> Result<(), String> {
+            Err("the screenshots never capture".to_owned())
+        }
+
+        fn stop(&mut self) {}
+
+        fn take(&mut self) -> Vec<CaptureInput> {
+            Vec::new()
+        }
+    }
+
+    fn look() -> Look {
+        Look::windows_11(Accent::WINDOWS_DEFAULT)
+    }
+
+    struct Popup {
+        content: PopupContent,
+        height: f32,
+    }
+
+    impl App for Popup {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.height = popup::show(ui, &look(), &self.content, &mut false).content_height;
+        }
+    }
+
+    struct Settings {
+        tray: Tray,
+        window: SettingsWindow,
+    }
+
+    impl App for Settings {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            self.window.ui(ui, &look(), &mut self.tray, &mut NoCapture);
+        }
+    }
+
+    fn setup(theme: Theme, width: f32, height: f32) -> Setup {
+        Setup::new()
+            .size(width, height)
+            .scale(SCALE)
+            .theme(theme)
+            .fonts(look().font_set())
+    }
+
+    fn render_popup(theme: Theme) -> Harness<Popup> {
+        let width = look().sizes.popup_width;
+        let popup = || Popup {
+            content: Tray::new().popup_content(),
+            height: 0.0,
+        };
+        // Lay the popup out tall once, then render it at the height it asks
+        // for, as the tray does.
+        let mut probe = Harness::with(setup(theme, width, 2000.0), popup());
+        probe.frame();
+        probe.frame();
+        let height = probe.app.height.ceil();
+        let mut harness = Harness::with(setup(theme, width, height), popup());
+        harness.frame();
+        harness.settle();
+        harness
+    }
+
+    fn render_settings(theme: Theme) -> Harness<Settings> {
+        let width = look().sizes.settings_window.0;
+        let mut harness = Harness::with(
+            setup(theme, width, SETTINGS_HEIGHT),
+            Settings {
+                tray: Tray::new(),
+                window: SettingsWindow::new(),
+            },
+        );
+        harness.frame();
+        harness.settle();
+        harness
+    }
+
+    fn save<A: App>(harness: &Harness<A>, path: &Path) -> Result<(), String> {
+        let snapshot = harness.snapshot();
+        let rgba = snapshot
+            .pixels
+            .iter()
+            .flat_map(|&pixel| {
+                let [_, red, green, blue] = pixel.to_be_bytes();
+                [red, green, blue, 0xff]
+            })
+            .collect::<Vec<_>>();
+        let png = Bitmap::from_rgba(snapshot.width, snapshot.height, rgba)
+            .as_ref()
+            .and_then(ClipboardImage::from_bitmap)
+            .ok_or("the snapshot is empty")?
+            .into_png();
+        fs::write(path, png)
+            .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+        println!(
+            "{} ({}x{})",
+            path.display(),
+            snapshot.width,
+            snapshot.height
+        );
+        Ok(())
+    }
+
+    pub fn render_all(directory: &Path) -> Result<(), String> {
+        fs::create_dir_all(directory)
+            .map_err(|error| format!("failed to create {}: {error}", directory.display()))?;
+        let (light, dark) = look().themes();
+        for (name, theme) in [("light", light), ("dark", dark)] {
+            save(
+                &render_popup(theme),
+                &directory.join(format!("popup-{name}.png")),
+            )?;
+            save(
+                &render_settings(theme),
+                &directory.join(format!("settings-{name}.png")),
+            )?;
+        }
+        Ok(())
+    }
+}

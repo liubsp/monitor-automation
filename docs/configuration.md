@@ -1,0 +1,71 @@
+# Configuration
+
+The tray app and the command line share one configuration file, `config.ron`.
+It holds each monitor's alias and shortcuts. Settings and the `alias`
+commands write it; you rarely need to edit it by hand.
+
+## Location
+
+By default the file is `%APPDATA%\monitor-automation\config\config.ron`. The
+same folder holds `config.ron.bak`, when the tray app has made a backup, and
+your own `profiles.ron`, if you write one (see
+[Monitor support](monitor-support.md#your-own-profiles)).
+
+To use another file, set `MONITOR_AUTOMATION_CONFIG` to its path. The backup
+and `profiles.ron` move with it, since both sit beside the configuration
+file. The backup is always the configuration file's name with `.bak`
+added. An empty value counts as unset. This is useful to try the tools
+without touching your real settings.
+
+A missing file counts as an empty configuration.
+
+## Format
+
+The file is [RON](https://github.com/ron-rs/ron). For example:
+
+```text
+(
+    version: 2,
+    monitors: {
+        "XEX-EXAMPLE-27Q-0001": (
+            alias: Some("desk"),
+            shortcuts: {
+                "displayport-1": "Ctrl+Alt+1",
+                "usb-c": "Ctrl+Alt+2",
+            },
+        ),
+    },
+)
+```
+
+- `monitors` is keyed by stable monitor ID.
+- `alias` is `Some("name")` or `None`. Each monitor has at most one alias,
+  and aliases are unique. They use lowercase letters, digits, `-`, and `_`.
+- `shortcuts` maps an input name to a shortcut. A shortcut stays with the
+  stable ID, so renaming an alias does not affect it. No two entries may
+  share a shortcut. See [Shortcuts](tray.md#shortcuts) for the syntax.
+
+Writes go to a temporary file first and then replace `config.ron`, so a
+failed write leaves the old file intact.
+
+The tray app reads the file again each time Settings opens, so changes made
+with the command line or by hand while it runs take effect then. If the file
+changes while Settings is open, Save refuses to overwrite it and keeps your
+edits; close and reopen Settings to see the changes, then make your edits
+again.
+
+If a shortcut names an input the monitor no longer offers, for example after
+a profile renames it, Settings still lists it so that you can clear it.
+
+## Version 2 and older files
+
+Version 2 replaced the earlier file, which held only aliases and had no
+`version` field. The tools do not read the old file. They report that it has
+no version:
+
+- The command line exits with that error for every command, including
+  `alias`. Move the old file away, then set the aliases again with
+  `alias set`.
+- The tray app opens Settings with the error, and no shortcuts are active.
+  Saving in Settings first copies the old file to its backup, by default
+  `config.ron.bak`, and then writes a version 2 file.
