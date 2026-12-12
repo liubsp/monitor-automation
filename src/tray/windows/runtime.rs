@@ -3,9 +3,8 @@
 //! events, and the runtime that drains them into the coordinator.
 
 use super::{
-    hotkeys::{HotkeyApi, HotkeyRegistrarHandle, WindowsHotkeyApi},
+    hotkeys::{HotkeyRegistrarHandle, WindowsHotkeyApi},
     icon::{NIN_KEYSELECT, NotifyIcon, callback_point, decode_notify_callback},
-    instance::{InstanceState, StartupAction, startup_action},
     popup::double_click_time,
     startup::{Startup, WindowsRunStore, current_startup},
     wide::nul_terminated,
@@ -18,7 +17,7 @@ use crate::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Rect},
         popup_policy::Trigger,
-        settings::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
+        settings_controller::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
         startup::StartupTarget,
         worker::Worker,
     },
@@ -259,15 +258,6 @@ pub trait HotkeyBindings: HotkeyRegistrar + Clone {
     fn binding(&self, native_id: usize) -> Option<ShortcutBinding>;
 }
 
-impl<Api> HotkeyBindings for HotkeyRegistrarHandle<Api>
-where
-    Api: HotkeyApi,
-{
-    fn binding(&self, native_id: usize) -> Option<ShortcutBinding> {
-        self.binding_for_message(WPARAM(native_id))
-    }
-}
-
 /// What the presentation must do after a drain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeRequest {
@@ -387,10 +377,6 @@ where
         requests
     }
 
-    pub fn exit(self) {
-        drop(self);
-    }
-
     fn hotkey(&mut self, native_id: usize) -> Result<(), String> {
         let binding = self
             .hotkeys
@@ -443,14 +429,13 @@ where
 /// the running one to show itself; otherwise runs the UI and releases the
 /// instance guard only after it returns.
 pub fn launch<Guard>(
-    claim: impl FnOnce() -> Result<(InstanceState, Option<Guard>), String>,
+    claim: impl FnOnce() -> Result<Option<Guard>, String>,
     notify_running: impl FnOnce() -> Result<(), String>,
     run_ui: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    let (state, guard) = claim()?;
-    if startup_action(state) == StartupAction::Exit {
+    let Some(guard) = claim()? else {
         return notify_running();
-    }
+    };
     let result = run_ui();
     drop(guard);
     result
@@ -481,10 +466,7 @@ pub fn start(
     wake: impl Fn() + Send + Sync + Clone + 'static,
     log: Log,
 ) -> Result<NativeRuntime, String> {
-    let queue = EventQueue::new({
-        let wake = wake.clone();
-        move || wake()
-    });
+    let queue = EventQueue::new(wake.clone());
     let taskbar_created = register_taskbar_created()
         .map_err(|error| format!("failed to register TaskbarCreated: {error}"))?;
     let repeat = double_click_time();
@@ -502,10 +484,12 @@ pub fn start(
     let store = ConfigStore::from_environment()
         .map_err(|error| format!("failed to locate the settings file: {error}"))?;
     let startup = current_startup()?;
+    // shortcut: profiles load once per run, so an edit to the profiles file
+    // takes a restart, as the docs say. Reloading them with the settings
+    // would matter once people edit profiles often.
     let (profiles, profile_error) = ProfileRegistry::load(&store.profiles_path());
     let worker = Worker::spawn(Config::default(), profiles, backend::enumerate, wake);
-    let coordinator = Coordinator::new(store, worker, hotkeys.clone(), startup)?
-        .with_profile_error(profile_error);
+    let coordinator = Coordinator::new(store, worker, hotkeys.clone(), startup, profile_error)?;
     Ok(Runtime::new(queue, log, window, icon, hotkeys, coordinator))
 }
 

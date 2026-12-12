@@ -1,4 +1,4 @@
-use super::{appearance, runtime::TrayIcon, wide::nul_terminated};
+use super::{appearance, from_rect, runtime::TrayIcon, wide::nul_terminated};
 use crate::tray::geometry::{Point, Rect};
 use std::mem;
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
@@ -111,12 +111,7 @@ impl TrayIcon for NotifyIcon {
             ..Default::default()
         };
         let rect = unsafe { Shell_NotifyIconGetRect(&identifier) }.ok()?;
-        Some(Rect {
-            left: rect.left,
-            top: rect.top,
-            right: rect.right,
-            bottom: rect.bottom,
-        })
+        Some(from_rect(rect))
     }
 
     fn remove(&mut self) {
@@ -134,6 +129,7 @@ impl Drop for NotifyIcon {
         self.destroy_image();
     }
 }
+
 fn make_data(hwnd: HWND, id: u32, callback_message: u32, icon: HICON) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: mem::size_of::<NOTIFYICONDATAW>() as u32,

@@ -159,7 +159,7 @@ fn list_prints_a_row_for_each_detected_monitor() {
     assert!(
         result
             .stdout
-            .contains("\tinputs=displayport-1,hdmi-1,input-0x1b\tsupported=yes\t"),
+            .contains("\tinputs=displayport-1,hdmi-1,input-0x1b\tddc="),
         "{}",
         result.stdout
     );

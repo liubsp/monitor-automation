@@ -86,35 +86,6 @@ impl Config {
             .and_then(|monitor| monitor.alias.as_deref())
     }
 
-    #[must_use]
-    pub fn monitor_label<'a>(&'a self, monitor_id: &'a MonitorId) -> &'a str {
-        self.alias_for(monitor_id)
-            .unwrap_or_else(|| monitor_id.as_str())
-    }
-
-    pub fn set_shortcut(
-        &mut self,
-        monitor_id: MonitorId,
-        input: InputName,
-        shortcut: Shortcut,
-    ) -> Result<Option<Shortcut>, ConfigError> {
-        let duplicate = self.monitors.iter().any(|(candidate_id, monitor)| {
-            monitor.shortcuts.iter().any(|(candidate_input, value)| {
-                *value == shortcut && (candidate_id != &monitor_id || *candidate_input != input)
-            })
-        });
-        if duplicate {
-            return Err(ConfigError::DuplicateShortcut(shortcut));
-        }
-
-        Ok(self
-            .monitors
-            .entry(monitor_id)
-            .or_default()
-            .shortcuts
-            .insert(input, shortcut))
-    }
-
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
         self.validate_with_connected_ids(&[])
     }
@@ -174,10 +145,30 @@ impl<'de> Deserialize<'de> for Config {
     }
 }
 
-/// Only the version of a configuration file, whatever its other fields.
-#[derive(Deserialize)]
-struct VersionOnly {
-    version: Option<u32>,
+/// Checks the `version` of a RON file before the whole file is parsed, so a
+/// file in another format is reported by its version rather than as a
+/// field-by-field mismatch. Contents that aren't a struct pass, for the full
+/// parse to report.
+pub(crate) fn check_version<E>(
+    contents: &str,
+    expected: u32,
+    missing: impl FnOnce() -> E,
+    unsupported: impl FnOnce(u32) -> E,
+) -> Result<(), E> {
+    /// Only the version, whatever the other fields.
+    #[derive(Deserialize)]
+    struct VersionOnly {
+        version: Option<u32>,
+    }
+
+    let peek = ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME);
+    match peek.from_str(contents) {
+        Ok(VersionOnly { version: None }) => Err(missing()),
+        Ok(VersionOnly {
+            version: Some(version),
+        }) if version != expected => Err(unsupported(version)),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -253,21 +244,15 @@ impl ConfigStore {
             }
         };
 
-        // Name the version first, so a file in an older format isn't reported
-        // as a field-by-field mismatch.
-        let peek = ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME);
-        if let Ok(VersionOnly { version }) = peek.from_str(&contents) {
-            match version {
-                None => return Err(ConfigError::MissingVersion(self.path.clone())),
-                Some(version) if version != CONFIG_VERSION => {
-                    return Err(ConfigError::UnsupportedVersion {
-                        path: self.path.clone(),
-                        version,
-                    });
-                }
-                Some(_) => {}
-            }
-        }
+        check_version(
+            &contents,
+            CONFIG_VERSION,
+            || ConfigError::MissingVersion(self.path.clone()),
+            |version| ConfigError::UnsupportedVersion {
+                path: self.path.clone(),
+                version,
+            },
+        )?;
         ron::from_str(&contents).map_err(|source| ConfigError::Parse {
             path: self.path.clone(),
             source: Box::new(source),

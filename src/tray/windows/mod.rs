@@ -9,3 +9,15 @@ pub mod popup;
 pub mod runtime;
 pub mod startup;
 mod wide;
+
+use crate::tray::geometry::Rect;
+use windows::Win32::Foundation::RECT;
+
+fn from_rect(rect: RECT) -> Rect {
+    Rect {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    }
+}

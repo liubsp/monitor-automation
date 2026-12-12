@@ -37,7 +37,7 @@ fn a_monitor_owns_one_unique_alias_that_can_be_renamed_and_cleared() {
 
     assert_eq!(config.resolve_alias("desk"), None);
     assert_eq!(config.resolve_alias("work"), Some(&first));
-    assert_eq!(config.monitor_label(&first), "work");
+    assert_eq!(config.alias_for(&first), Some("work"));
 
     let error = config
         .set_alias(second, "work", &[])
@@ -46,7 +46,7 @@ fn a_monitor_owns_one_unique_alias_that_can_be_renamed_and_cleared() {
 
     assert_eq!(config.remove_alias("work"), Some(first.clone()));
     assert_eq!(config.resolve_alias("work"), None);
-    assert_eq!(config.monitor_label(&first), first.as_str());
+    assert_eq!(config.alias_for(&first), None);
 }
 
 #[test]
@@ -86,8 +86,11 @@ fn version_two_round_trips_monitor_settings_with_command_input_names() {
         .set_alias(target.clone(), "laptop", &[])
         .expect("valid alias");
     config
-        .set_shortcut(target.clone(), input("input-0x1b"), shortcut)
-        .expect("unique shortcut");
+        .monitors
+        .get_mut(&target)
+        .expect("aliased monitor")
+        .shortcuts
+        .insert(input("input-0x1b"), shortcut);
 
     store.save(&config).expect("save config");
     let persisted = fs::read_to_string(path).expect("read config");
@@ -205,8 +208,11 @@ fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
         .set_alias(first.clone(), "desk", &[])
         .expect("initial alias");
     config
-        .set_shortcut(first.clone(), input("displayport-1"), shortcut)
-        .expect("first shortcut");
+        .monitors
+        .get_mut(&first)
+        .expect("aliased monitor")
+        .shortcuts
+        .insert(input("displayport-1"), shortcut);
 
     config
         .set_alias(first.clone(), "work", &[])
@@ -218,8 +224,15 @@ fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
             .get(&input("displayport-1")),
         Some(&shortcut)
     );
-    let error = config
-        .set_shortcut(second, input("hdmi-1"), shortcut)
+    config
+        .monitors
+        .entry(second)
+        .or_default()
+        .shortcuts
+        .insert(input("hdmi-1"), shortcut);
+    let temp = TempDir::new().expect("temporary directory");
+    let error = ConfigStore::at(temp.path().join("config.ron"))
+        .save(&config)
         .expect_err("duplicate shortcut");
     assert!(matches!(
         error,
@@ -289,5 +302,53 @@ fn assert_file_still_contains_alias(path: &Path, serial: &str) {
     assert!(
         contents.contains(serial),
         "preserved config did not contain {serial}: {contents}"
+    );
+}
+
+#[test]
+fn shortcuts_accept_supported_modifiers_and_keys() {
+    for shortcut in [
+        "Ctrl+A",
+        "Alt+0",
+        "Shift+F1",
+        "Win+F24",
+        "Ctrl+Alt+Shift+Win+Z",
+    ] {
+        assert_eq!(
+            shortcut
+                .parse::<Shortcut>()
+                .expect("supported shortcut")
+                .to_string(),
+            shortcut
+        );
+    }
+}
+
+#[test]
+fn shortcuts_require_a_modifier_and_reject_reserved_f12() {
+    for shortcut in ["A", "1", "F1", "Ctrl", "Ctrl+F12", "Alt+Ctrl"] {
+        assert!(
+            shortcut.parse::<Shortcut>().is_err(),
+            "{shortcut} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn shortcuts_serialize_in_canonical_modifier_order() {
+    let shortcut = "Win+Shift+Alt+Ctrl+z"
+        .parse::<Shortcut>()
+        .expect("supported shortcut");
+
+    assert_eq!(shortcut.to_string(), "Ctrl+Alt+Shift+Win+Z");
+    assert_eq!(
+        ron::to_string(&shortcut).expect("serialize shortcut"),
+        "\"Ctrl+Alt+Shift+Win+Z\""
+    );
+    assert_eq!(
+        ron::from_str::<Shortcut>("\"Win+Alt+Ctrl+Shift+Z\"")
+            .expect("deserialize shortcut")
+            .to_string(),
+        "Ctrl+Alt+Shift+Win+Z"
     );
 }

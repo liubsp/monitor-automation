@@ -1,7 +1,8 @@
 //! The popup window's native side: tool-window style, rounded corners,
 //! monitors and their scale, moving, and the foreground.
 
-use crate::tray::geometry::{Point, Rect, Screen, WindowFrame};
+use super::from_rect;
+use crate::tray::geometry::{Point, Screen, WindowFrame};
 use std::{mem, time::Duration};
 use windows::{
     Win32::{
@@ -127,15 +128,6 @@ pub fn double_click_time() -> Duration {
 
 fn hwnd(window: isize) -> HWND {
     HWND(window as *mut _)
-}
-
-fn from_rect(rect: RECT) -> Rect {
-    Rect {
-        left: rect.left,
-        top: rect.top,
-        right: rect.right,
-        bottom: rect.bottom,
-    }
 }
 
 unsafe extern "system" fn add_screen(

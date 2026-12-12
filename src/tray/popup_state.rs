@@ -18,11 +18,6 @@ pub struct PopupState {
 
 impl PopupState {
     #[must_use]
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    #[must_use]
     pub fn is_loading(&self) -> bool {
         self.loading
     }
@@ -165,11 +160,4 @@ pub struct MonitorState {
     pub operation: u64,
     pub current_input: Option<Input>,
     pub error: Option<String>,
-}
-
-impl MonitorState {
-    #[must_use]
-    pub fn write_actions_enabled(&self) -> bool {
-        self.summary.ddc_error.is_none() && !self.summary.inputs.is_empty()
-    }
 }

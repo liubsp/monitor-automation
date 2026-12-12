@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     fmt,
     panic::{self, AssertUnwindSafe},
-    sync::mpsc::{self, Receiver, RecvError, RecvTimeoutError, SendError, Sender, TryRecvError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender, TryRecvError},
     thread::{self, JoinHandle, ThreadId},
     time::Duration,
 };
@@ -115,10 +115,6 @@ impl Worker {
         }
     }
 
-    pub fn recv(&self) -> Result<WorkerEvent, RecvError> {
-        self.events.recv()
-    }
-
     pub fn recv_timeout(&self, timeout: Duration) -> Result<WorkerEvent, RecvTimeoutError> {
         self.events.recv_timeout(timeout)
     }
@@ -137,10 +133,10 @@ impl Worker {
     }
 
     pub fn shutdown(&mut self) {
-        // shortcut: joining waits for the DDC/CI call in progress, which the
-        // worker can't interrupt; a capabilities read can take seconds. Stop is
-        // checked between monitors, so the wait is at most one call. Leaving
-        // the thread to finish on its own would matter if Exit feels slow.
+        // shortcut: the join has no bound. Stop is checked between monitors,
+        // but the DDC/CI call in progress can't be interrupted, so a stalled
+        // call blocks Exit. The fix is a bounded join, then exiting anyway;
+        // it matters once a monitor or driver is seen to hang a call.
         let _ = self.commands.send(WorkerCommand::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

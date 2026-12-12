@@ -1,13 +1,11 @@
+use super::runtime::HotkeyBindings;
 use crate::{
-    config::Config,
     shortcut::{Shortcut, ShortcutKey},
-    tray::settings::{
-        HotkeyRegistrar, ShortcutBinding, ShortcutRegistration, replace_registrations,
-    },
+    tray::settings_controller::{HotkeyRegistrar, ShortcutBinding},
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use windows::Win32::{
-    Foundation::{HWND, WPARAM},
+    Foundation::HWND,
     UI::Input::KeyboardAndMouse::{
         HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
         UnregisterHotKey,
@@ -54,16 +52,16 @@ where
             })),
         }
     }
+}
 
-    #[must_use]
-    pub fn binding_for_message(&self, wparam: WPARAM) -> Option<ShortcutBinding> {
-        i32::try_from(wparam.0)
+impl<Api> HotkeyBindings for HotkeyRegistrarHandle<Api>
+where
+    Api: HotkeyApi,
+{
+    fn binding(&self, native_id: usize) -> Option<ShortcutBinding> {
+        i32::try_from(native_id)
             .ok()
             .and_then(|id| self.shared.borrow().bindings.get(&id).cloned())
-    }
-
-    pub fn replace_config(&mut self, config: &Config) -> Vec<ShortcutRegistration> {
-        replace_registrations(self, config)
     }
 }
 
@@ -98,6 +96,10 @@ impl<Api> HotkeyState<Api>
 where
     Api: HotkeyApi,
 {
+    // shortcut: native IDs are never reused, so registering fails after
+    // 0xBFFF registrations in one run; each save registers every shortcut
+    // again. Reusing freed IDs would matter only for a very long-lived run
+    // with thousands of saves.
     fn allocate_id(&mut self) -> Result<i32, String> {
         if self.next_id > LAST_NATIVE_ID {
             return Err("no native hotkey IDs remain available".to_owned());

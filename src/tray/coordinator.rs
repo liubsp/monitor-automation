@@ -6,13 +6,13 @@ use crate::{
     input::InputName,
     profile::ProfilesFileError,
     tray::{
-        settings::{
+        popup_state::PopupState,
+        settings_controller::{
             HotkeyRegistrar, SettingsController, SettingsSaveError, SettingsStorage,
             SettingsUpdate, WorkerTarget,
         },
         settings_model::{StartupPresentation, change_startup, read_startup},
         startup::StartupTarget,
-        state::PopupState,
         worker::{Worker, WorkerCommand, WorkerCommandTarget, WorkerEvent},
     },
 };
@@ -66,12 +66,14 @@ where
     Startup: StartupTarget,
 {
     /// Loads the saved settings, activates their shortcuts, and requests the
-    /// first monitor refresh.
+    /// first monitor refresh. `profile_error` says why the user's monitor
+    /// profiles file was ignored, for Settings to show.
     pub fn new(
         storage: Storage,
         worker: Worker,
         registrar: Registrar,
         startup: Startup,
+        profile_error: Option<ProfilesFileError>,
     ) -> Result<Self, String> {
         let settings = SettingsController::load(storage, worker.command_target(), registrar);
         let mut popup = PopupState::default();
@@ -81,16 +83,8 @@ where
             worker,
             startup,
             popup,
-            profile_error: None,
+            profile_error,
         })
-    }
-
-    /// Records why the user's monitor profiles file was ignored, for Settings
-    /// to show.
-    #[must_use]
-    pub fn with_profile_error(mut self, error: Option<ProfilesFileError>) -> Self {
-        self.profile_error = error;
-        self
     }
 
     #[must_use]

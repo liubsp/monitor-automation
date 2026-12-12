@@ -2,57 +2,31 @@
 //! its alias and shortcuts, above an anchored Save and Cancel row.
 
 use super::{components, theme::Look};
-use crate::{input::InputName, shortcut::Shortcut};
+use crate::{
+    input::InputName,
+    tray::settings_model::{MonitorSettingsSection, ShortcutSettingsRow, StartupPresentation},
+};
 use cpui::{IconName, Style, Ui};
 
 /// What Settings shows. The alias fields edit it in place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsView {
-    pub startup: StartupView,
+    pub startup: StartupPresentation,
     /// A validation or save error for the whole form.
     pub banner: Option<Banner>,
     /// Why the user's monitor profiles file was ignored.
     pub profiles: Option<Banner>,
     /// What the last save did, beside the actions.
     pub saved: Option<String>,
-    pub monitors: Vec<MonitorCard>,
+    pub monitors: Vec<MonitorSettingsSection>,
     /// Why no monitor shows, when none does.
     pub no_monitors: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StartupView {
-    pub enabled: bool,
-    /// A stale, foreign, or failed startup entry.
-    pub status: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Banner {
     pub title: String,
     pub message: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MonitorCard {
-    pub model: String,
-    pub monitor_id: String,
-    pub alias: String,
-    pub shortcuts: Vec<ShortcutRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShortcutRow {
-    pub input: InputName,
-    pub label: String,
-    /// Whether the monitor offers the input now; a shortcut kept for one it
-    /// no longer offers can only be cleared.
-    pub offered: bool,
-    pub shortcut: Option<Shortcut>,
-    /// Waiting for the user to press a shortcut.
-    pub capturing: bool,
-    /// A registration conflict for this shortcut.
-    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,7 +69,7 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                         caption(ui, look, notice);
                     }
                     for (index, monitor) in view.monitors.iter_mut().enumerate() {
-                        let key = monitor.monitor_id.clone();
+                        let key = monitor.monitor_id.to_string();
                         ui.key(key, |ui| {
                             if let Some(changed) = monitor_card(ui, look, index, monitor) {
                                 action = Some(changed);
@@ -148,7 +122,11 @@ fn caption(ui: &mut Ui<'_>, look: &Look, text: &str) {
         .w_fill();
 }
 
-fn startup_card(ui: &mut Ui<'_>, look: &Look, startup: &StartupView) -> Option<SettingsAction> {
+fn startup_card(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    startup: &StartupPresentation,
+) -> Option<SettingsAction> {
     let theme = ui.theme();
     let palette = *look.palette(&theme);
     ui.container(components::card(look, &theme)).children(|ui| {
@@ -178,8 +156,8 @@ fn startup_card(ui: &mut Ui<'_>, look: &Look, startup: &StartupView) -> Option<S
                 }
             });
             ui.row().gap(look.space.m).children(|ui| {
-                ui.text(if startup.enabled { "On" } else { "Off" });
-                let mut enabled = startup.enabled;
+                ui.text(if startup.checked { "On" } else { "Off" });
+                let mut enabled = startup.checked;
                 let switch = ui.switch(&mut enabled, "");
                 switch
                     .changed()
@@ -193,7 +171,7 @@ fn monitor_card(
     ui: &mut Ui<'_>,
     look: &Look,
     index: usize,
-    monitor: &mut MonitorCard,
+    monitor: &mut MonitorSettingsSection,
 ) -> Option<SettingsAction> {
     let theme = ui.theme();
     let palette = *look.palette(&theme);
@@ -209,7 +187,7 @@ fn monitor_card(
             );
             labelled(ui, look, |ui| {
                 ui.text(&monitor.model).font_semibold().w_fill();
-                ui.text(&monitor.monitor_id)
+                ui.text(monitor.monitor_id.as_str())
                     .text_size(look.text.caption)
                     .text_color(palette.text_secondary)
                     .selectable()
@@ -248,14 +226,14 @@ fn shortcut_row(
     ui: &mut Ui<'_>,
     look: &Look,
     monitor: usize,
-    row: &ShortcutRow,
+    row: &ShortcutSettingsRow,
 ) -> Option<SettingsAction> {
     let palette = *look.palette(&ui.theme());
     let input = &row.input;
     nested_row(ui, look, |ui| {
         labelled(ui, look, |ui| {
             ui.text(format_args!("{} shortcut", row.label)).w_fill();
-            if let Some(error) = &row.error {
+            if let Some(error) = &row.status {
                 components::caption_with_icon(ui, look, IconName::Error, palette.danger, error);
             } else if row.capturing {
                 caption(ui, look, "Esc cancels, Backspace clears.");
@@ -272,7 +250,7 @@ fn shortcut_row(
         ui.row().gap(look.space.xs).children(|ui| {
             match &row.shortcut {
                 Some(shortcut) => {
-                    let frame = row.error.is_some().then_some(palette.danger);
+                    let frame = row.status.is_some().then_some(palette.danger);
                     components::key_caps(ui, look, &shortcut.to_string(), frame);
                 }
                 None => {

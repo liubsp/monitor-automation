@@ -1,31 +1,23 @@
+use crate::support::{
+    HDMI_1, HDMI_2, TestCoordinator, World, configured, monitor_config, monitor_id, shortcut,
+    summary, usb_c,
+};
 use cpui::{Key, Ui, accesskit::Toggled};
 use cpui_test::{Element, Harness, Role, Setup};
 use monitor_automation::{
-    app::MonitorSummary,
-    config::{Config, MonitorConfig},
-    identity::{MonitorId, MonitorIdentity},
-    input::Input,
+    config::Config,
     profile::{ProfileError, ProfilesFileError},
-    shortcut::Shortcut,
     tray::{
-        coordinator::{Coordinator, CoordinatorWorker},
-        settings::{HotkeyRegistrar, SettingsStorage, ShortcutBinding, WorkerTarget},
         settings_model::CaptureInput,
-        startup::{StartupState, StartupTarget},
+        startup::StartupState,
         ui::{
             settings_window::{CaptureNative, SettingsWindow},
             theme::{Accent, Look},
         },
-        worker::{WorkerCommand, WorkerEvent},
+        worker::WorkerEvent,
     },
 };
-use std::{
-    cell::RefCell,
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    path::PathBuf,
-    rc::Rc,
-};
-
+use std::collections::BTreeMap;
 const KEY_CONTROL: u32 = 0x11;
 const KEY_ESCAPE: u32 = 0x1b;
 const KEY_F13: u32 = 0x7c;
@@ -38,12 +30,12 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
     let mut config = configured(
         "ONE",
         Some("desk"),
-        &[(USB_C, "Ctrl+Alt+1"), (HDMI_2, "Ctrl+Alt+9")],
+        &[(usb_c(), "Ctrl+Alt+1"), (HDMI_2, "Ctrl+Alt+9")],
     );
     config
         .monitors
         .insert(monitor_id("TWO"), monitor_config(None, &[]));
-    let world = World::new(Ok(config));
+    let world = new_world(Ok(config));
     let mut harness = settings(&world, &["ONE", "TWO"]);
 
     assert!(label(&harness, "Start with Windows").is_some());
@@ -81,7 +73,7 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
 
     assert_eq!(
         world.storage.borrow().saved.last().unwrap().monitors[&monitor_id("ONE")].shortcuts,
-        BTreeMap::from([(USB_C.name(), shortcut("Ctrl+Alt+1"))])
+        BTreeMap::from([(usb_c().name(), shortcut("Ctrl+Alt+1"))])
     );
     harness.frame();
     assert!(
@@ -92,7 +84,7 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
 
 #[test]
 fn settings_opened_before_the_first_structure_offers_no_alias_field_until_it_arrives() {
-    let world = World::new(Ok(configured("ONE", Some("desk"), &[])));
+    let world = new_world(Ok(configured("ONE", Some("desk"), &[])));
     let coordinator = world.coordinator();
     let mut harness = open(&world, coordinator, look().sizes.settings_window);
 
@@ -117,7 +109,7 @@ fn settings_opened_before_the_first_structure_offers_no_alias_field_until_it_arr
 
 #[test]
 fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
-    let world = World::new(Ok(configured("ONE", None, &[(USB_C, "Ctrl+Alt+1")])));
+    let world = new_world(Ok(configured("ONE", None, &[(usb_c(), "Ctrl+Alt+1")])));
     let mut harness = settings(&world, &["ONE"]);
     let active = world.hotkeys.borrow().active.clone();
     assert_eq!(active.len(), 1);
@@ -160,7 +152,7 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
     assert_eq!(
         saved.monitors[&monitor_id("ONE")].shortcuts,
         BTreeMap::from([
-            (USB_C.name(), shortcut("Ctrl+Alt+1")),
+            (usb_c().name(), shortcut("Ctrl+Alt+1")),
             (HDMI_1.name(), shortcut("Win+F13")),
         ])
     );
@@ -169,12 +161,12 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
 
 #[test]
 fn a_failed_save_keeps_the_edits_and_the_active_hotkeys() {
-    let original = configured("ONE", Some("desk"), &[(USB_C, "Ctrl+Alt+1")]);
-    let world = World::new(Ok(original.clone()));
+    let original = configured("ONE", Some("desk"), &[(usb_c(), "Ctrl+Alt+1")]);
+    let world = new_world(Ok(original.clone()));
     let mut harness = settings(&world, &["ONE", "TWO"]);
     let active = world.hotkeys.borrow().active.clone();
 
-    world.storage.borrow_mut().fail = true;
+    world.storage.borrow_mut().save_error = Some("synthetic disk full".to_owned());
     set_alias(&mut harness, 0, "office");
     click_nth(&mut harness, "Change shortcut", 2);
     harness.click(Role::Button, "Save");
@@ -190,7 +182,7 @@ fn a_failed_save_keeps_the_edits_and_the_active_hotkeys() {
         Some(&original)
     );
 
-    world.storage.borrow_mut().fail = false;
+    world.storage.borrow_mut().save_error = None;
     let other = monitor_id("TWO").as_str().to_ascii_lowercase();
     set_alias(&mut harness, 0, &other);
     harness.click(Role::Button, "Save");
@@ -207,7 +199,7 @@ fn a_failed_save_keeps_the_edits_and_the_active_hotkeys() {
 
 #[test]
 fn a_registration_conflict_shows_only_on_its_own_row() {
-    let world = World::new(Ok(configured("ONE", None, &[(USB_C, "Ctrl+Alt+1")])));
+    let world = new_world(Ok(configured("ONE", None, &[(usb_c(), "Ctrl+Alt+1")])));
     world
         .hotkeys
         .borrow_mut()
@@ -241,7 +233,7 @@ fn a_registration_conflict_shows_only_on_its_own_row() {
 
 #[test]
 fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails() {
-    let world = World::new(Ok(Config::default()));
+    let world = new_world(Ok(Config::default()));
     let mut harness = settings(&world, &["ONE"]);
     assert_eq!(switch(&harness), Toggled::False);
 
@@ -260,7 +252,7 @@ fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails(
     );
     assert!(label(&harness, "synthetic registry failure").is_some());
 
-    let stale = World::new(Ok(Config::default()));
+    let stale = new_world(Ok(Config::default()));
     stale.startup.borrow_mut().state = StartupState::StaleApplicationPath;
     let harness = settings(&stale, &["ONE"]);
     assert_eq!(switch(&harness), Toggled::False);
@@ -269,10 +261,10 @@ fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails(
 
 #[test]
 fn closing_discards_the_edits_and_ends_a_capture_and_reopening_shows_the_active_settings() {
-    let world = World::new(Ok(configured(
+    let world = new_world(Ok(configured(
         "ONE",
         Some("desk"),
-        &[(USB_C, "Ctrl+Alt+1")],
+        &[(usb_c(), "Ctrl+Alt+1")],
     )));
     let mut harness = settings(&world, &["ONE"]);
     let active = world.hotkeys.borrow().active.clone();
@@ -307,13 +299,13 @@ fn closing_discards_the_edits_and_ends_a_capture_and_reopening_shows_the_active_
 
 #[test]
 fn reopening_settings_shows_an_edit_another_program_made_to_the_file() {
-    let world = World::new(Ok(configured(
+    let world = new_world(Ok(configured(
         "ONE",
         Some("desk"),
-        &[(USB_C, "Ctrl+Alt+1")],
+        &[(usb_c(), "Ctrl+Alt+1")],
     )));
     let mut harness = settings(&world, &["ONE"]);
-    let edited = configured("ONE", Some("office"), &[(USB_C, "Ctrl+Alt+3")]);
+    let edited = configured("ONE", Some("office"), &[(usb_c(), "Ctrl+Alt+3")]);
     world.storage.borrow_mut().load = Ok(edited.clone());
     harness.click(Role::Button, "Cancel");
     harness.frame();
@@ -328,10 +320,10 @@ fn reopening_settings_shows_an_edit_another_program_made_to_the_file() {
 
 #[test]
 fn a_save_over_a_file_changed_since_opening_is_refused_and_keeps_the_edits() {
-    let original = configured("ONE", Some("desk"), &[(USB_C, "Ctrl+Alt+1")]);
-    let world = World::new(Ok(original.clone()));
+    let original = configured("ONE", Some("desk"), &[(usb_c(), "Ctrl+Alt+1")]);
+    let world = new_world(Ok(original.clone()));
     let mut harness = settings(&world, &["ONE"]);
-    let external = configured("ONE", Some("lab"), &[(USB_C, "Ctrl+Alt+1")]);
+    let external = configured("ONE", Some("lab"), &[(usb_c(), "Ctrl+Alt+1")]);
     world.storage.borrow_mut().load = Ok(external.clone());
 
     set_alias(&mut harness, 0, "office");
@@ -346,7 +338,7 @@ fn a_save_over_a_file_changed_since_opening_is_refused_and_keeps_the_edits() {
 
 #[test]
 fn an_unreadable_settings_file_opens_settings_with_its_error_and_saving_keeps_a_copy() {
-    let world = World::new(Err("synthetic parse error at 1:5".to_owned()));
+    let world = new_world(Err("synthetic parse error at 1:5".to_owned()));
     let coordinator = world.coordinator();
     assert!(coordinator.settings().should_open_settings());
     assert!(world.hotkeys.borrow().active.is_empty());
@@ -363,22 +355,24 @@ fn an_unreadable_settings_file_opens_settings_with_its_error_and_saving_keeps_a_
     harness.frame();
 
     assert_eq!(world.storage.borrow().backups, 1);
-    assert_eq!(world.storage.borrow().saved.len(), 1);
+    assert_eq!(
+        world.storage.borrow().saved,
+        [configured("ONE", Some("desk"), &[])],
+        "the edits made over the unreadable file are saved"
+    );
     assert!(label(&harness, "The settings file couldn't be read").is_none());
 }
 
 #[test]
 fn an_ignored_profiles_file_is_shown_in_settings_and_stays_after_a_save() {
-    let world = World::new(Ok(Config::default()));
-    let coordinator = world
-        .coordinator()
-        .with_profile_error(Some(ProfilesFileError {
-            path: PROFILES.into(),
-            error: ProfileError::Invalid {
-                profile: "Synthetic panel".to_owned(),
-                problem: "names input 0x1B twice".to_owned(),
-            },
-        }));
+    let world = new_world(Ok(Config::default()));
+    let coordinator = world.coordinator_with(Some(ProfilesFileError {
+        path: PROFILES.into(),
+        error: ProfileError::Invalid {
+            profile: "Synthetic panel".to_owned(),
+            problem: "names input 0x1B twice".to_owned(),
+        },
+    }));
     assert!(!coordinator.settings().should_open_settings());
     let mut harness = open(&world, coordinator, look().sizes.settings_window);
     world.connect(&mut harness.app.coordinator, &["ONE"]);
@@ -408,7 +402,7 @@ fn settings_fits_its_default_and_minimum_sizes_in_both_themes_and_at_high_scale(
     for size in [look.sizes.settings_window, look.sizes.settings_min] {
         for theme in [light, dark] {
             for scale in [1.0, 1.5] {
-                let world = World::new(Err(
+                let world = new_world(Err(
                     "synthetic parse error with a long explanation of where the file went wrong"
                         .to_owned(),
                 ));
@@ -443,10 +437,10 @@ fn settings_fits_its_default_and_minimum_sizes_in_both_themes_and_at_high_scale(
 
 #[test]
 fn tab_reaches_every_control() {
-    let world = World::new(Ok(configured(
+    let world = new_world(Ok(configured(
         "ONE",
         Some("desk"),
-        &[(USB_C, "Ctrl+Alt+1")],
+        &[(usb_c(), "Ctrl+Alt+1")],
     )));
     let mut harness = settings(&world, &["ONE"]);
     let mut reached = Vec::new();
@@ -491,10 +485,10 @@ fn tab_reaches_every_control() {
 
 #[test]
 fn key_caps_hold_their_text_at_any_windows_text_size() {
-    let world = World::new(Ok(configured(
+    let world = new_world(Ok(configured(
         "ONE",
         Some("desk"),
-        &[(USB_C, "Ctrl+Alt+1")],
+        &[(usb_c(), "Ctrl+Alt+1")],
     )));
     let mut harness = settings(&world, &["ONE"]);
     for scale in [1.0, 1.5, 2.0, 3.0] {
@@ -699,242 +693,9 @@ impl CaptureNative for FakeCapture {
     }
 }
 
-type TestCoordinator = Coordinator<FakeStorage, FakeWorker, FakeHotkeys, FakeStartup>;
-
-/// The coordinator's surroundings, shared with the test.
-struct World {
-    storage: Rc<RefCell<StorageState>>,
-    hotkeys: Rc<RefCell<HotkeyState>>,
-    startup: Rc<RefCell<StartupFake>>,
-    commands: Rc<RefCell<Vec<WorkerCommand>>>,
-    events: Rc<RefCell<VecDeque<WorkerEvent>>>,
+/// A world whose backup path is as long as a real one.
+fn new_world(load: Result<Config, String>) -> World {
+    let world = World::new(load);
+    world.storage.borrow_mut().backup_path = BACKUP.into();
+    world
 }
-
-impl World {
-    fn new(load: Result<Config, String>) -> Self {
-        Self {
-            storage: Rc::new(RefCell::new(StorageState {
-                load,
-                saved: Vec::new(),
-                backups: 0,
-                fail: false,
-            })),
-            hotkeys: Rc::default(),
-            startup: Rc::new(RefCell::new(StartupFake {
-                state: StartupState::Disabled,
-                fail: None,
-            })),
-            commands: Rc::default(),
-            events: Rc::default(),
-        }
-    }
-
-    fn coordinator(&self) -> TestCoordinator {
-        Coordinator::new(
-            FakeStorage(Rc::clone(&self.storage)),
-            FakeWorker {
-                commands: Rc::clone(&self.commands),
-                events: Rc::clone(&self.events),
-            },
-            FakeHotkeys(Rc::clone(&self.hotkeys)),
-            FakeStartup(Rc::clone(&self.startup)),
-        )
-        .expect("coordinator")
-    }
-
-    fn connect(&self, coordinator: &mut TestCoordinator, serials: &[&str]) {
-        self.events.borrow_mut().push_back(WorkerEvent::Structure {
-            generation: coordinator.popup().generation(),
-            monitors: serials.iter().map(|serial| summary(serial)).collect(),
-        });
-        assert!(coordinator.drain_worker_events());
-    }
-
-    fn refreshes(&self) -> Vec<u64> {
-        self.commands
-            .borrow()
-            .iter()
-            .filter_map(|command| match command {
-                WorkerCommand::Refresh { generation, .. } => Some(*generation),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-struct StorageState {
-    load: Result<Config, String>,
-    saved: Vec<Config>,
-    backups: usize,
-    fail: bool,
-}
-
-struct FakeStorage(Rc<RefCell<StorageState>>);
-
-impl SettingsStorage for FakeStorage {
-    fn load(&mut self) -> Result<Config, String> {
-        self.0.borrow().load.clone()
-    }
-
-    fn save(&mut self, config: &Config) -> Result<(), String> {
-        let mut state = self.0.borrow_mut();
-        if state.fail {
-            return Err("synthetic disk full".to_owned());
-        }
-        state.saved.push(config.clone());
-        state.load = Ok(config.clone());
-        Ok(())
-    }
-
-    fn backup_path(&self) -> PathBuf {
-        BACKUP.into()
-    }
-
-    fn back_up(&mut self) -> Result<(), String> {
-        self.0.borrow_mut().backups += 1;
-        Ok(())
-    }
-}
-
-struct FakeWorker {
-    commands: Rc<RefCell<Vec<WorkerCommand>>>,
-    events: Rc<RefCell<VecDeque<WorkerEvent>>>,
-}
-
-struct FakeWorkerTarget;
-
-impl WorkerTarget for FakeWorkerTarget {
-    fn reload_config(&mut self, _config: Config) -> Result<(), String> {
-        Ok(())
-    }
-}
-
-impl CoordinatorWorker for FakeWorker {
-    type Target = FakeWorkerTarget;
-
-    fn command_target(&self) -> Self::Target {
-        FakeWorkerTarget
-    }
-
-    fn send(&self, command: WorkerCommand) -> Result<(), String> {
-        self.commands.borrow_mut().push(command);
-        Ok(())
-    }
-
-    fn try_recv(&self) -> Option<WorkerEvent> {
-        self.events.borrow_mut().pop_front()
-    }
-
-    fn shutdown(&mut self) {}
-}
-
-#[derive(Default)]
-struct HotkeyState {
-    active: BTreeSet<ShortcutBinding>,
-    conflicts: BTreeSet<Shortcut>,
-}
-
-struct FakeHotkeys(Rc<RefCell<HotkeyState>>);
-
-impl HotkeyRegistrar for FakeHotkeys {
-    fn clear(&mut self) {
-        self.0.borrow_mut().active.clear();
-    }
-
-    fn register(&mut self, binding: &ShortcutBinding) -> Result<(), String> {
-        let mut state = self.0.borrow_mut();
-        if state.conflicts.contains(&binding.shortcut) {
-            return Err("synthetic registration conflict".to_owned());
-        }
-        state.active.insert(binding.clone());
-        Ok(())
-    }
-}
-
-struct StartupFake {
-    state: StartupState,
-    fail: Option<String>,
-}
-
-struct FakeStartup(Rc<RefCell<StartupFake>>);
-
-impl FakeStartup {
-    fn change(&mut self, to: StartupState) -> Result<StartupState, String> {
-        let mut fake = self.0.borrow_mut();
-        if let Some(error) = &fake.fail {
-            return Err(error.clone());
-        }
-        fake.state = to;
-        Ok(to)
-    }
-}
-
-impl StartupTarget for FakeStartup {
-    fn state(&self) -> Result<StartupState, String> {
-        Ok(self.0.borrow().state)
-    }
-
-    fn enable(&mut self) -> Result<StartupState, String> {
-        self.change(StartupState::Enabled)
-    }
-
-    fn disable(&mut self) -> Result<StartupState, String> {
-        self.change(StartupState::Disabled)
-    }
-}
-
-fn configured(serial: &str, alias: Option<&str>, shortcuts: &[(Input, &str)]) -> Config {
-    Config {
-        version: 2,
-        monitors: BTreeMap::from([(monitor_id(serial), monitor_config(alias, shortcuts))]),
-    }
-}
-
-fn monitor_config(alias: Option<&str>, shortcuts: &[(Input, &str)]) -> MonitorConfig {
-    MonitorConfig {
-        alias: alias.map(str::to_owned),
-        shortcuts: shortcuts
-            .iter()
-            .map(|(input, value)| (input.name(), shortcut(value)))
-            .collect(),
-    }
-}
-
-fn shortcut(value: &str) -> Shortcut {
-    value.parse().expect("synthetic shortcut")
-}
-
-fn summary(serial: &str) -> MonitorSummary {
-    let identity = identity(serial);
-    MonitorSummary {
-        id: MonitorId::from_identity(&identity),
-        identity,
-        description: "Synthetic panel".to_owned(),
-        source_name: "SYNTHETIC".to_owned(),
-        target_name: None,
-        alias: None,
-        inputs: vec![USB_C, DISPLAYPORT, HDMI_1],
-        input_error: None,
-        ddc_error: None,
-    }
-}
-
-fn monitor_id(serial: &str) -> MonitorId {
-    MonitorId::from_identity(&identity(serial))
-}
-
-fn identity(serial: &str) -> MonitorIdentity {
-    MonitorIdentity {
-        manufacturer_id: "TST".to_owned(),
-        product_code: 0x1234,
-        model_name: Some(format!("Panel {serial}")),
-        serial_number: Some(serial.to_owned()),
-        numeric_serial: None,
-        os_instance_id: None,
-    }
-}
-
-const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");
-const DISPLAYPORT: Input = Input::standard(0x0f);
-const HDMI_1: Input = Input::standard(0x11);
-const HDMI_2: Input = Input::standard(0x12);

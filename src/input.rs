@@ -35,16 +35,6 @@ impl Input {
         }
     }
 
-    /// An input with a vendor-specific `name` and `label`. The name must be a
-    /// valid [`InputName`].
-    #[must_use]
-    pub const fn named(value: u8, name: &'static str, label: &'static str) -> Self {
-        Self {
-            value,
-            naming: Some((Cow::Borrowed(name), Cow::Borrowed(label))),
-        }
-    }
-
     /// An input named at run time, such as by a profile.
     #[must_use]
     pub fn with_name(value: u8, name: InputName, label: String) -> Self {

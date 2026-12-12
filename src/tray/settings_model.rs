@@ -5,7 +5,7 @@ use crate::{
     input::{Input, InputName},
     shortcut::Shortcut,
     tray::{
-        settings::{RegistrationState, SettingsSaveError, SettingsUpdate, ShortcutRegistration},
+        settings_controller::{RegistrationState, ShortcutRegistration},
         startup::{StartupState, StartupTarget},
     },
 };
@@ -77,11 +77,10 @@ impl CaptureInput {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureOutcome {
-    Ignored,
-    Cancelled,
-    Cleared,
-    Captured(Shortcut),
-    Rejected(String),
+    /// Still waiting for a shortcut; a rejected key says why on its row.
+    Waiting,
+    /// The capture is over: cancelled, cleared, or captured.
+    Ended,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -107,24 +106,14 @@ pub fn change_startup<Target: StartupTarget>(
     current: &StartupPresentation,
     enable: bool,
 ) -> StartupPresentation {
+    // Enabling and disabling fail unless the entry reads back as asked.
     let result = if enable {
         startup.enable()
     } else {
         startup.disable()
     };
-    let expected = if enable {
-        StartupState::Enabled
-    } else {
-        StartupState::Disabled
-    };
     match result {
-        Ok(state) if state == expected => startup_state_presentation(state),
-        Ok(state) => StartupPresentation {
-            checked: current.checked,
-            status: Some(format!(
-                "failed to verify startup change; read-back state was {state:?}"
-            )),
-        },
+        Ok(state) => startup_state_presentation(state),
         Err(error) => StartupPresentation {
             checked: current.checked,
             status: Some(error),
@@ -158,7 +147,6 @@ pub struct SettingsModel {
     connected: Vec<ConnectedMonitor>,
     drafts: BTreeMap<MonitorId, MonitorDraft>,
     capture: Option<CaptureTarget>,
-    overall_status: Option<String>,
     row_statuses: BTreeMap<(MonitorId, InputName), String>,
 }
 
@@ -241,27 +229,6 @@ impl SettingsModel {
         }
     }
 
-    #[must_use]
-    pub fn overall_status(&self) -> Option<&str> {
-        self.overall_status.as_deref()
-    }
-
-    pub fn record_save_error(&mut self, error: &SettingsSaveError) {
-        self.overall_status = Some(error.to_string());
-    }
-
-    pub fn record_load_error(&mut self, error: Option<&str>) {
-        self.overall_status = error.map(ToOwned::to_owned);
-    }
-
-    pub fn record_save_success(&mut self, update: &SettingsUpdate) {
-        self.record_registrations(&update.registrations);
-        self.overall_status = Some(match &update.worker_error {
-            Some(error) => format!("Settings saved, but the worker reload failed: {error}"),
-            None => "Settings saved.".to_owned(),
-        });
-    }
-
     pub fn record_registrations(&mut self, registrations: &[ShortcutRegistration]) {
         self.row_statuses.clear();
         for registration in registrations {
@@ -283,17 +250,8 @@ impl SettingsModel {
         input: &InputName,
         shortcut: Option<Shortcut>,
     ) {
-        self.set_named_shortcut(monitor_id, input.clone(), shortcut);
-    }
-
-    fn set_named_shortcut(
-        &mut self,
-        monitor_id: &MonitorId,
-        input: InputName,
-        shortcut: Option<Shortcut>,
-    ) {
         if let Some(draft) = self.drafts.get_mut(monitor_id) {
-            draft.shortcuts.insert(input, shortcut);
+            draft.shortcuts.insert(input.clone(), shortcut);
         }
     }
 
@@ -313,25 +271,20 @@ impl SettingsModel {
         }
     }
 
-    #[must_use]
-    pub fn is_capturing(&self) -> bool {
-        self.capture.is_some()
-    }
-
     pub fn capture(&mut self, input: CaptureInput) -> CaptureOutcome {
         let Some(target) = self.capture.clone() else {
-            return CaptureOutcome::Ignored;
+            return CaptureOutcome::Waiting;
         };
         match input.virtual_key {
-            0x10 | 0x11 | 0x12 | 0x5b | 0x5c => return CaptureOutcome::Ignored,
+            0x10 | 0x11 | 0x12 | 0x5b | 0x5c => return CaptureOutcome::Waiting,
             0x1b => {
                 self.capture = None;
-                return CaptureOutcome::Cancelled;
+                return CaptureOutcome::Ended;
             }
             0x08 | 0x2e => {
-                self.set_named_shortcut(&target.monitor_id, target.input, None);
+                self.set_shortcut(&target.monitor_id, &target.input, None);
                 self.capture = None;
-                return CaptureOutcome::Cleared;
+                return CaptureOutcome::Ended;
             }
             _ => {}
         }
@@ -379,9 +332,9 @@ impl SettingsModel {
         let shortcut = shortcut_text
             .parse()
             .expect("capture emits the existing shortcut syntax");
-        self.set_named_shortcut(&target.monitor_id, target.input, Some(shortcut));
+        self.set_shortcut(&target.monitor_id, &target.input, Some(shortcut));
         self.capture = None;
-        CaptureOutcome::Captured(shortcut)
+        CaptureOutcome::Ended
     }
 
     fn capture_rejected(&mut self, target: &CaptureTarget, message: &str) -> CaptureOutcome {
@@ -389,7 +342,7 @@ impl SettingsModel {
             (target.monitor_id.clone(), target.input.clone()),
             message.to_owned(),
         );
-        CaptureOutcome::Rejected(message.to_owned())
+        CaptureOutcome::Waiting
     }
 
     #[must_use]

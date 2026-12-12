@@ -3,16 +3,16 @@
 //! through [`CaptureNative`], so the behavior runs without a window.
 
 use super::{
-    settings::{self, Banner, MonitorCard, SettingsAction, SettingsView, ShortcutRow, StartupView},
+    settings::{self, Banner, SettingsAction, SettingsView},
     theme::Look,
 };
 use crate::{
     config::Config,
     profile::ProfilesFileError,
     tray::{
-        settings::{SettingsSaveError, SettingsUpdate, ShortcutRegistration},
+        popup_state::PopupState,
+        settings_controller::{SettingsSaveError, SettingsUpdate, ShortcutRegistration},
         settings_model::{CaptureInput, CaptureOutcome, SettingsModel, StartupPresentation},
-        state::PopupState,
     },
 };
 use cpui::Ui;
@@ -113,12 +113,9 @@ impl SettingsWindow {
         if session.capturing {
             if ui.window_focused() {
                 for input in native.take() {
-                    match session.model.capture(input) {
-                        CaptureOutcome::Ignored | CaptureOutcome::Rejected(_) => {}
-                        _ => {
-                            session.end_capture(source, native);
-                            break;
-                        }
+                    if session.model.capture(input) == CaptureOutcome::Ended {
+                        session.end_capture(source, native);
+                        break;
                     }
                 }
             } else {
@@ -167,38 +164,14 @@ impl Session {
     }
 
     fn view(&self, popup: &PopupState, profile_error: Option<&ProfilesFileError>) -> SettingsView {
-        let monitors = self
-            .model
-            .sections()
-            .into_iter()
-            .map(|section| MonitorCard {
-                model: section.model,
-                monitor_id: section.monitor_id.to_string(),
-                alias: section.alias,
-                shortcuts: section
-                    .shortcuts
-                    .into_iter()
-                    .map(|row| ShortcutRow {
-                        input: row.input,
-                        label: row.label,
-                        offered: row.offered,
-                        shortcut: row.shortcut,
-                        capturing: row.capturing,
-                        error: row.status,
-                    })
-                    .collect(),
-            })
-            .collect::<Vec<_>>();
+        let monitors = self.model.sections();
         let no_monitors = monitors.is_empty().then(|| match popup.error() {
             Some(error) => format!("The monitors couldn't be listed: {error}"),
             None if popup.is_loading() => "Looking for monitors…".to_owned(),
             None => "No monitors are connected.".to_owned(),
         });
         SettingsView {
-            startup: StartupView {
-                enabled: self.startup.checked,
-                status: self.startup.status.clone(),
-            },
+            startup: self.startup.clone(),
             banner: self.banner.clone(),
             profiles: profile_error.map(|ignored| Banner {
                 title: "The monitor profiles file was ignored".to_owned(),
@@ -276,7 +249,7 @@ impl Session {
         let candidate = self.model.candidate(source.active_config());
         match source.save(candidate) {
             Ok(update) => {
-                self.model.record_save_success(&update);
+                self.model.record_registrations(&update.registrations);
                 self.banner = update.worker_error.as_ref().map(|error| Banner {
                     title: "Settings were saved, but monitor switching didn't reload them"
                         .to_owned(),
@@ -293,7 +266,6 @@ impl Session {
                 });
             }
             Err(error) => {
-                self.model.record_save_error(&error);
                 self.saved = None;
                 self.banner = Some(Banner {
                     title: "Settings weren't saved".to_owned(),

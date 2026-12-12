@@ -1,0 +1,431 @@
+//! Synthetic monitors and settings, and the fakes around the coordinator,
+//! shared by the tray tests.
+
+use monitor_automation::{
+    app::MonitorSummary,
+    config::{Config, MonitorConfig},
+    identity::{MonitorId, MonitorIdentity},
+    input::Input,
+    profile::ProfilesFileError,
+    shortcut::Shortcut,
+    tray::{
+        coordinator::{Coordinator, CoordinatorWorker},
+        popup_state::PopupState,
+        settings_controller::{
+            HotkeyRegistrar, RegistrationState, SettingsController, SettingsStorage,
+            ShortcutBinding, ShortcutRegistration, WorkerTarget,
+        },
+        startup::{StartupState, StartupTarget},
+        worker::{WorkerCommand, WorkerEvent},
+    },
+};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    path::PathBuf,
+    rc::Rc,
+};
+
+pub const DISPLAYPORT: Input = Input::standard(0x0f);
+pub const HDMI_1: Input = Input::standard(0x11);
+pub const HDMI_2: Input = Input::standard(0x12);
+
+/// A vendor input, named the way a monitor profile names it.
+pub fn usb_c() -> Input {
+    Input::with_name(
+        0x1a,
+        "usb-c".parse().expect("synthetic input name"),
+        "USB-C".to_owned(),
+    )
+}
+
+pub fn identity(serial: &str) -> MonitorIdentity {
+    MonitorIdentity {
+        manufacturer_id: "TST".to_owned(),
+        product_code: 0x1234,
+        model_name: Some(format!("Panel {serial}")),
+        serial_number: Some(serial.to_owned()),
+        numeric_serial: None,
+        os_instance_id: None,
+    }
+}
+
+pub fn monitor_id(serial: &str) -> MonitorId {
+    MonitorId::from_identity(&identity(serial))
+}
+
+/// A monitor offering USB-C, DisplayPort 1, and HDMI 1.
+pub fn summary(serial: &str) -> MonitorSummary {
+    let identity = identity(serial);
+    MonitorSummary {
+        id: MonitorId::from_identity(&identity),
+        identity,
+        description: "Synthetic panel".to_owned(),
+        source_name: "SYNTHETIC".to_owned(),
+        target_name: None,
+        alias: None,
+        inputs: vec![usb_c(), DISPLAYPORT, HDMI_1],
+        input_error: None,
+        ddc_error: None,
+    }
+}
+
+pub fn shortcut(value: &str) -> Shortcut {
+    value.parse().expect("synthetic shortcut")
+}
+
+/// Settings for one monitor.
+pub fn configured(serial: &str, alias: Option<&str>, shortcuts: &[(Input, &str)]) -> Config {
+    Config {
+        version: 2,
+        monitors: BTreeMap::from([(monitor_id(serial), monitor_config(alias, shortcuts))]),
+    }
+}
+
+pub fn monitor_config(alias: Option<&str>, shortcuts: &[(Input, &str)]) -> MonitorConfig {
+    MonitorConfig {
+        alias: alias.map(str::to_owned),
+        shortcuts: shortcuts
+            .iter()
+            .map(|(input, value)| (input.name(), shortcut(value)))
+            .collect(),
+    }
+}
+
+/// A shortcut for an input of monitor `ONE`.
+pub fn binding(input: Input, value: &str) -> ShortcutBinding {
+    ShortcutBinding {
+        monitor_id: monitor_id("ONE"),
+        input: input.name(),
+        shortcut: shortcut(value),
+    }
+}
+
+pub fn registration(input: Input, value: &str, state: RegistrationState) -> ShortcutRegistration {
+    ShortcutRegistration {
+        binding: binding(input, value),
+        state,
+    }
+}
+
+/// The generation a refresh command starts.
+pub fn generation(command: &WorkerCommand) -> u64 {
+    match command {
+        WorkerCommand::Refresh { generation, .. } => *generation,
+        command => panic!("expected a refresh, got {command:?}"),
+    }
+}
+
+/// The popup after one opening whose structure arrived.
+pub fn connected(monitors: Vec<MonitorSummary>) -> PopupState {
+    let mut state = PopupState::default();
+    let generation = generation(&state.open());
+    state.apply(WorkerEvent::Structure {
+        generation,
+        monitors,
+    });
+    state
+}
+
+/// What the fakes did, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Load,
+    Save(Config),
+    Reload(Config),
+    ClearHotkeys,
+    Register(ShortcutBinding),
+}
+
+pub struct StorageState {
+    pub load: Result<Config, String>,
+    pub saved: Vec<Config>,
+    pub save_error: Option<String>,
+    pub backup_path: PathBuf,
+    pub backups: usize,
+}
+
+#[derive(Default)]
+pub struct HotkeyState {
+    pub active: BTreeSet<ShortcutBinding>,
+    pub conflicts: BTreeSet<Shortcut>,
+}
+
+pub struct StartupFake {
+    pub state: StartupState,
+    pub fail: Option<String>,
+}
+
+/// The coordinator's surroundings, shared with the test.
+pub struct World {
+    pub log: Rc<RefCell<Vec<Event>>>,
+    pub storage: Rc<RefCell<StorageState>>,
+    pub hotkeys: Rc<RefCell<HotkeyState>>,
+    pub startup: Rc<RefCell<StartupFake>>,
+    /// The settings each worker reload received.
+    pub reloads: Rc<RefCell<Vec<Config>>>,
+    /// Why worker reloads fail, while they do.
+    pub reload_error: Rc<RefCell<Option<String>>>,
+    pub commands: Rc<RefCell<Vec<WorkerCommand>>>,
+    /// Worker events waiting for the coordinator.
+    pub events: Rc<RefCell<VecDeque<WorkerEvent>>>,
+    pub shut_down: Rc<RefCell<bool>>,
+}
+
+pub type TestController<Storage = FakeStorage> =
+    SettingsController<Storage, FakeWorkerTarget, FakeHotkeys>;
+pub type TestCoordinator = Coordinator<FakeStorage, FakeWorker, FakeHotkeys, FakeStartup>;
+
+impl World {
+    /// A world whose settings file loads as `load`.
+    pub fn new(load: Result<Config, String>) -> Self {
+        Self {
+            log: Rc::default(),
+            storage: Rc::new(RefCell::new(StorageState {
+                load,
+                saved: Vec::new(),
+                save_error: None,
+                backup_path: "synthetic.bak".into(),
+                backups: 0,
+            })),
+            hotkeys: Rc::default(),
+            startup: Rc::new(RefCell::new(StartupFake {
+                state: StartupState::Disabled,
+                fail: None,
+            })),
+            reloads: Rc::default(),
+            reload_error: Rc::default(),
+            commands: Rc::default(),
+            events: Rc::default(),
+            shut_down: Rc::default(),
+        }
+    }
+
+    pub fn storage(&self) -> FakeStorage {
+        FakeStorage {
+            state: Rc::clone(&self.storage),
+            log: Rc::clone(&self.log),
+        }
+    }
+
+    pub fn worker(&self) -> FakeWorker {
+        FakeWorker {
+            reloads: Rc::clone(&self.reloads),
+            reload_error: Rc::clone(&self.reload_error),
+            log: Rc::clone(&self.log),
+            commands: Rc::clone(&self.commands),
+            events: Rc::clone(&self.events),
+            shut_down: Rc::clone(&self.shut_down),
+        }
+    }
+
+    pub fn target(&self) -> FakeWorkerTarget {
+        FakeWorkerTarget {
+            reloads: Rc::clone(&self.reloads),
+            error: Rc::clone(&self.reload_error),
+            log: Rc::clone(&self.log),
+        }
+    }
+
+    pub fn hotkeys(&self) -> FakeHotkeys {
+        FakeHotkeys {
+            state: Rc::clone(&self.hotkeys),
+            log: Rc::clone(&self.log),
+        }
+    }
+
+    pub fn startup(&self) -> FakeStartup {
+        FakeStartup(Rc::clone(&self.startup))
+    }
+
+    pub fn controller(&self) -> TestController {
+        self.controller_over(self.storage())
+    }
+
+    pub fn controller_over<Storage: SettingsStorage>(
+        &self,
+        storage: Storage,
+    ) -> TestController<Storage> {
+        SettingsController::load(storage, self.target(), self.hotkeys())
+    }
+
+    pub fn coordinator(&self) -> TestCoordinator {
+        self.coordinator_with(None)
+    }
+
+    pub fn coordinator_with(&self, profile_error: Option<ProfilesFileError>) -> TestCoordinator {
+        Coordinator::new(
+            self.storage(),
+            self.worker(),
+            self.hotkeys(),
+            self.startup(),
+            profile_error,
+        )
+        .expect("coordinator")
+    }
+
+    /// The generations of the refreshes sent to the worker.
+    pub fn refreshes(&self) -> Vec<u64> {
+        self.commands
+            .borrow()
+            .iter()
+            .filter(|command| matches!(command, WorkerCommand::Refresh { .. }))
+            .map(generation)
+            .collect()
+    }
+
+    /// The generation of the latest refresh.
+    pub fn generation(&self) -> u64 {
+        *self.refreshes().last().expect("a refresh was sent")
+    }
+
+    /// Reports `serials` as the connected monitors of the latest refresh.
+    pub fn connect<Storage, Worker, Registrar, Startup>(
+        &self,
+        coordinator: &mut Coordinator<Storage, Worker, Registrar, Startup>,
+        serials: &[&str],
+    ) where
+        Storage: SettingsStorage,
+        Worker: CoordinatorWorker,
+        Registrar: HotkeyRegistrar,
+        Startup: StartupTarget,
+    {
+        self.events.borrow_mut().push_back(WorkerEvent::Structure {
+            generation: self.generation(),
+            monitors: serials.iter().map(|serial| summary(serial)).collect(),
+        });
+        assert!(coordinator.drain_worker_events());
+    }
+}
+
+pub struct FakeStorage {
+    state: Rc<RefCell<StorageState>>,
+    log: Rc<RefCell<Vec<Event>>>,
+}
+
+impl SettingsStorage for FakeStorage {
+    fn load(&mut self) -> Result<Config, String> {
+        self.log.borrow_mut().push(Event::Load);
+        self.state.borrow().load.clone()
+    }
+
+    fn save(&mut self, config: &Config) -> Result<(), String> {
+        self.log.borrow_mut().push(Event::Save(config.clone()));
+        let mut state = self.state.borrow_mut();
+        if let Some(error) = state.save_error.clone() {
+            return Err(error);
+        }
+        state.saved.push(config.clone());
+        state.load = Ok(config.clone());
+        Ok(())
+    }
+
+    fn backup_path(&self) -> PathBuf {
+        self.state.borrow().backup_path.clone()
+    }
+
+    fn back_up(&mut self) -> Result<(), String> {
+        self.state.borrow_mut().backups += 1;
+        Ok(())
+    }
+}
+
+pub struct FakeWorkerTarget {
+    reloads: Rc<RefCell<Vec<Config>>>,
+    error: Rc<RefCell<Option<String>>>,
+    log: Rc<RefCell<Vec<Event>>>,
+}
+
+impl WorkerTarget for FakeWorkerTarget {
+    fn reload_config(&mut self, config: Config) -> Result<(), String> {
+        self.log.borrow_mut().push(Event::Reload(config.clone()));
+        if let Some(error) = self.error.borrow().clone() {
+            return Err(error);
+        }
+        self.reloads.borrow_mut().push(config);
+        Ok(())
+    }
+}
+
+pub struct FakeWorker {
+    reloads: Rc<RefCell<Vec<Config>>>,
+    reload_error: Rc<RefCell<Option<String>>>,
+    log: Rc<RefCell<Vec<Event>>>,
+    commands: Rc<RefCell<Vec<WorkerCommand>>>,
+    events: Rc<RefCell<VecDeque<WorkerEvent>>>,
+    shut_down: Rc<RefCell<bool>>,
+}
+
+impl CoordinatorWorker for FakeWorker {
+    type Target = FakeWorkerTarget;
+
+    fn command_target(&self) -> Self::Target {
+        FakeWorkerTarget {
+            reloads: Rc::clone(&self.reloads),
+            error: Rc::clone(&self.reload_error),
+            log: Rc::clone(&self.log),
+        }
+    }
+
+    fn send(&self, command: WorkerCommand) -> Result<(), String> {
+        self.commands.borrow_mut().push(command);
+        Ok(())
+    }
+
+    fn try_recv(&self) -> Option<WorkerEvent> {
+        self.events.borrow_mut().pop_front()
+    }
+
+    fn shutdown(&mut self) {
+        *self.shut_down.borrow_mut() = true;
+    }
+}
+
+pub struct FakeHotkeys {
+    state: Rc<RefCell<HotkeyState>>,
+    log: Rc<RefCell<Vec<Event>>>,
+}
+
+impl HotkeyRegistrar for FakeHotkeys {
+    fn clear(&mut self) {
+        self.log.borrow_mut().push(Event::ClearHotkeys);
+        self.state.borrow_mut().active.clear();
+    }
+
+    fn register(&mut self, binding: &ShortcutBinding) -> Result<(), String> {
+        self.log.borrow_mut().push(Event::Register(binding.clone()));
+        let mut state = self.state.borrow_mut();
+        if state.conflicts.contains(&binding.shortcut) {
+            return Err("synthetic registration conflict".to_owned());
+        }
+        state.active.insert(binding.clone());
+        Ok(())
+    }
+}
+
+pub struct FakeStartup(Rc<RefCell<StartupFake>>);
+
+impl FakeStartup {
+    fn change(&mut self, to: StartupState) -> Result<StartupState, String> {
+        let mut fake = self.0.borrow_mut();
+        if let Some(error) = &fake.fail {
+            return Err(error.clone());
+        }
+        fake.state = to;
+        Ok(to)
+    }
+}
+
+impl StartupTarget for FakeStartup {
+    fn state(&self) -> Result<StartupState, String> {
+        Ok(self.0.borrow().state)
+    }
+
+    fn enable(&mut self) -> Result<StartupState, String> {
+        self.change(StartupState::Enabled)
+    }
+
+    fn disable(&mut self) -> Result<StartupState, String> {
+        self.change(StartupState::Disabled)
+    }
+}

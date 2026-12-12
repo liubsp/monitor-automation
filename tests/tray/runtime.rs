@@ -1,17 +1,13 @@
+use crate::support::{FakeStartup, FakeStorage, World, binding, usb_c};
 use monitor_automation::{
     config::Config,
-    identity::MonitorId,
-    input::Input,
-    shortcut::Shortcut,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Rect},
         popup_policy::Trigger,
-        settings::{HotkeyRegistrar, SettingsStorage, ShortcutBinding, WorkerTarget},
-        startup::{StartupState, StartupTarget},
+        settings_controller::{HotkeyRegistrar, ShortcutBinding, WorkerTarget},
         windows::{
-            icon::{NIN_KEYSELECT, NotifyCallback, decode_notify_callback},
-            instance::{InstanceState, StartupAction, startup_action},
+            icon::NIN_KEYSELECT,
             runtime::{
                 Activation, EventQueue, HotkeyBindings, ICON_CALLBACK, ICON_ID, Log, NativeEvent,
                 REOPEN_MESSAGE, Runtime, RuntimeRequest, TrayIcon, WindowState, guarded, launch,
@@ -119,7 +115,7 @@ fn events_queued_while_the_runtime_drains_arrive_in_order() {
 fn a_hotkey_sets_its_bound_input_through_the_coordinator() {
     let harness = Harness::new(Ok(Config::default()));
     let mut runtime = harness.runtime();
-    let target = binding(USB_C, "Ctrl+Alt+1");
+    let target = binding(usb_c(), "Ctrl+Alt+1");
     let native_id = harness.hotkeys.bind(target.clone());
 
     harness.queue.push(NativeEvent::Hotkey(native_id));
@@ -136,7 +132,7 @@ fn a_hotkey_sets_its_bound_input_through_the_coordinator() {
     assert!(matches!(
         set_commands.as_slice(),
         [WorkerCommand::SetInput { monitor_id, input, .. }]
-            if *monitor_id == target.monitor_id && *input == USB_C.name()
+            if *monitor_id == target.monitor_id && *input == usb_c().name()
     ));
 }
 
@@ -345,18 +341,9 @@ fn a_fatal_event_reaches_the_ui_as_a_fatal_request() {
 
 #[test]
 fn a_second_instance_asks_the_first_to_show_itself_and_exits_before_any_ui() {
-    assert_eq!(
-        startup_action(InstanceState::AlreadyRunning),
-        StartupAction::Exit
-    );
-    assert_eq!(
-        InstanceState::name_for_session(73),
-        r"Local\monitor-automation-tray-73"
-    );
-
     let log = Rc::new(RefCell::new(Vec::new()));
     let second = launch(
-        || Ok((InstanceState::AlreadyRunning, None::<Guard>)),
+        || Ok(None::<Guard>),
         || {
             log.borrow_mut().push("first instance asked to show itself");
             Ok(())
@@ -375,12 +362,9 @@ fn a_second_instance_asks_the_first_to_show_itself_and_exits_before_any_ui() {
 
     let first = launch(
         || {
-            Ok((
-                InstanceState::Acquired,
-                Some(Guard {
-                    log: Rc::clone(&log),
-                }),
-            ))
+            Ok(Some(Guard {
+                log: Rc::clone(&log),
+            }))
         },
         || {
             log.borrow_mut().push("first instance asked to show itself");
@@ -401,7 +385,7 @@ fn exit_unregisters_hotkeys_and_removes_the_icon_before_joining_the_worker() {
     let runtime = harness.runtime();
     harness.log.borrow_mut().clear();
 
-    runtime.exit();
+    drop(runtime);
 
     assert_eq!(
         harness.log.borrow().as_slice(),
@@ -411,19 +395,6 @@ fn exit_unregisters_hotkeys_and_removes_the_icon_before_joining_the_worker() {
             "worker joined",
             "window destroyed"
         ]
-    );
-}
-
-#[test]
-fn version_four_callback_decodes_event_and_icon_id_from_lparam_words() {
-    let lparam = isize::try_from((0x42_u32 << 16) | WM_RBUTTONUP).unwrap();
-
-    assert_eq!(
-        decode_notify_callback(lparam),
-        NotifyCallback {
-            event: WM_RBUTTONUP,
-            icon_id: 0x42,
-        }
     );
 }
 
@@ -477,7 +448,7 @@ struct Harness {
     icon: Rc<RefCell<FakeIconState>>,
     hotkeys: FakeHotkeys,
     commands: Rc<RefCell<Vec<WorkerCommand>>>,
-    load: Result<Config, String>,
+    world: World,
 }
 
 impl Harness {
@@ -492,7 +463,7 @@ impl Harness {
             },
             commands: Rc::new(RefCell::new(Vec::new())),
             log,
-            load,
+            world: World::new(load),
         }
     }
 
@@ -502,10 +473,11 @@ impl Harness {
             log: Rc::clone(&self.log),
         };
         let coordinator = Coordinator::new(
-            FakeStorage(self.load.clone()),
+            self.world.storage(),
             worker,
             self.hotkeys.clone(),
-            FakeStartup,
+            self.world.startup(),
+            None,
         )
         .expect("coordinator");
         Runtime::new(
@@ -611,26 +583,6 @@ impl HotkeyBindings for FakeHotkeys {
     }
 }
 
-struct FakeStorage(Result<Config, String>);
-
-impl SettingsStorage for FakeStorage {
-    fn load(&mut self) -> Result<Config, String> {
-        self.0.clone()
-    }
-
-    fn save(&mut self, _config: &Config) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn backup_path(&self) -> std::path::PathBuf {
-        "synthetic.bak".into()
-    }
-
-    fn back_up(&mut self) -> Result<(), String> {
-        Ok(())
-    }
-}
-
 struct FakeTarget;
 
 impl WorkerTarget for FakeTarget {
@@ -664,31 +616,3 @@ impl CoordinatorWorker for FakeWorker {
         self.log.borrow_mut().push("worker joined");
     }
 }
-
-struct FakeStartup;
-
-impl StartupTarget for FakeStartup {
-    fn state(&self) -> Result<StartupState, String> {
-        Ok(StartupState::Disabled)
-    }
-
-    fn enable(&mut self) -> Result<StartupState, String> {
-        Ok(StartupState::Enabled)
-    }
-
-    fn disable(&mut self) -> Result<StartupState, String> {
-        Ok(StartupState::Disabled)
-    }
-}
-
-fn binding(input: Input, shortcut: &str) -> ShortcutBinding {
-    ShortcutBinding {
-        monitor_id: "TST-PANEL-SYNTHETIC"
-            .parse::<MonitorId>()
-            .expect("synthetic monitor ID"),
-        input: input.name(),
-        shortcut: shortcut.parse::<Shortcut>().expect("synthetic shortcut"),
-    }
-}
-
-const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");

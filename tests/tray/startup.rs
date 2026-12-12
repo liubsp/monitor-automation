@@ -1,5 +1,6 @@
-use monitor_automation::tray::windows::startup::{
-    RunKeyBackend, Startup, StartupState, StartupStore, WindowsRunStore,
+use monitor_automation::tray::{
+    startup::{StartupState, StartupTarget},
+    windows::startup::{Startup, StartupStore},
 };
 use std::{
     cell::RefCell,
@@ -114,38 +115,6 @@ fn disable_never_removes_a_foreign_value_and_failed_removal_is_not_success() {
     assert_eq!(owned_startup.state().unwrap(), StartupState::Enabled);
 }
 
-#[test]
-fn absent_run_key_is_disabled_and_enable_creates_it_without_touching_hkcu() {
-    let harness = RegistryHarness::new(false);
-    let mut startup = harness.startup();
-
-    assert_eq!(startup.state().unwrap(), StartupState::Disabled);
-    assert_eq!(harness.state.borrow().value_reads, 0);
-    assert_eq!(startup.disable().unwrap(), StartupState::Disabled);
-    assert_eq!(harness.state.borrow().key_creations, 0);
-    assert_eq!(harness.state.borrow().removals, 0);
-
-    assert_eq!(startup.enable().unwrap(), StartupState::Enabled);
-    let state = harness.state.borrow();
-    assert!(state.key_exists);
-    assert_eq!(state.key_creations, 1);
-    assert_eq!(
-        state.value,
-        Some(OsString::from(format!(r#""{CURRENT_EXE}""#)))
-    );
-}
-
-#[test]
-fn existing_run_key_without_the_value_is_disabled_after_reading_the_key() {
-    let harness = RegistryHarness::new(true);
-    let startup = harness.startup();
-
-    assert_eq!(startup.state().unwrap(), StartupState::Disabled);
-    let state = harness.state.borrow();
-    assert_eq!(state.value_reads, 1);
-    assert_eq!(state.key_creations, 0);
-}
-
 struct Harness {
     state: Rc<RefCell<FakeStoreState>>,
 }
@@ -167,80 +136,6 @@ impl Harness {
             },
             PathBuf::from(CURRENT_EXE),
         )
-    }
-}
-
-struct RegistryHarness {
-    state: Rc<RefCell<FakeRegistryState>>,
-}
-
-impl RegistryHarness {
-    fn new(key_exists: bool) -> Self {
-        Self {
-            state: Rc::new(RefCell::new(FakeRegistryState {
-                key_exists,
-                ..FakeRegistryState::default()
-            })),
-        }
-    }
-
-    fn startup(&self) -> Startup<WindowsRunStore<FakeRunKeyBackend>> {
-        Startup::new(
-            WindowsRunStore::with_backend(FakeRunKeyBackend {
-                state: Rc::clone(&self.state),
-            }),
-            PathBuf::from(CURRENT_EXE),
-        )
-    }
-}
-
-#[derive(Default)]
-struct FakeRegistryState {
-    key_exists: bool,
-    value: Option<OsString>,
-    value_reads: usize,
-    key_creations: usize,
-    removals: usize,
-}
-
-struct FakeRunKeyBackend {
-    state: Rc<RefCell<FakeRegistryState>>,
-}
-
-impl RunKeyBackend for FakeRunKeyBackend {
-    type Key = ();
-
-    fn open_read(&self) -> Result<Option<Self::Key>, String> {
-        Ok(self.state.borrow().key_exists.then_some(()))
-    }
-
-    fn open_write(&self) -> Result<Option<Self::Key>, String> {
-        Ok(self.state.borrow().key_exists.then_some(()))
-    }
-
-    fn create(&self) -> Result<Self::Key, String> {
-        let mut state = self.state.borrow_mut();
-        state.key_creations += 1;
-        state.key_exists = true;
-        Ok(())
-    }
-
-    fn read_value(&self, _key: &Self::Key) -> Result<Option<OsString>, String> {
-        let mut state = self.state.borrow_mut();
-        state.value_reads += 1;
-        Ok(state.value.clone())
-    }
-
-    fn write_value(&self, _key: &Self::Key, command: &OsStr) -> Result<(), String> {
-        self.state.borrow_mut().value = Some(command.to_os_string());
-        Ok(())
-    }
-
-    fn remove_value(&self, _key: &Self::Key) -> Result<(), String> {
-        let mut state = self.state.borrow_mut();
-        state.removals += 1;
-        state.value = None;
-        Ok(())
     }
 }
 

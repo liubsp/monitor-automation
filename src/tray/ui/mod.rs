@@ -25,13 +25,13 @@ use crate::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, Trigger},
-        settings::{
+        popup_state::PopupState,
+        settings_controller::{
             HotkeyRegistrar, SettingsSaveError, SettingsStorage, SettingsUpdate,
             ShortcutRegistration,
         },
         settings_model::{CaptureInput, StartupPresentation},
         startup::StartupTarget,
-        state::PopupState,
         windows::{
             appearance,
             capture::KeyCapture,
@@ -132,9 +132,8 @@ impl TrayApp {
             None => (self.log)("exit"),
         }
         self.close_settings();
-        if let Some(runtime) = self.runtime.take() {
-            runtime.exit();
-        }
+        // Dropping the runtime releases the native resources in Exit order.
+        self.runtime = None;
         *self.failure.borrow_mut() = failure;
         app.quit();
     }

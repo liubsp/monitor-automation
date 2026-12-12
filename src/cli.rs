@@ -151,11 +151,7 @@ fn run_monitor<Out: Write, ErrOut: Write>(
                     Some(error) => format!("error:{error}"),
                     None => input_names(&monitor.inputs),
                 };
-                let supported = if monitor.inputs.is_empty() {
-                    "no"
-                } else {
-                    "yes"
-                };
+
                 let connection = monitor
                     .target_name
                     .as_deref()
@@ -166,7 +162,7 @@ fn run_monitor<Out: Write, ErrOut: Write>(
                     .map_or("available".to_owned(), |error| format!("error:{error}"));
                 if writeln!(
                     stdout,
-                    "{label}\tmodel={}\tinputs={inputs}\tsupported={supported}\tddc={ddc}\tconnection={connection}",
+                    "{label}\tmodel={}\tinputs={inputs}\tddc={ddc}\tconnection={connection}",
                     monitor
                         .identity
                         .model_name

@@ -1,14 +1,15 @@
+use crate::support::{DISPLAYPORT, connected, generation, monitor_id, summary, usb_c};
 use cpui::{Key, Ui, Window, accesskit::AriaCurrent};
 use cpui_test::{Harness, Role, Setup};
 use monitor_automation::{
     app::MonitorSummary,
-    identity::{MonitorId, MonitorIdentity},
+    identity::MonitorId,
     input::{Input, InputName},
     tray::{
         geometry::{Point, Rect, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, Trigger},
-        settings::ShortcutRegistration,
-        state::PopupState,
+        popup_state::PopupState,
+        settings_controller::ShortcutRegistration,
         ui::{
             placement::Anchor,
             popup_window::{PopupNative, PopupRequest, PopupSource, PopupWindow, TrayActivation},
@@ -70,7 +71,7 @@ fn each_tray_activation_opens_the_popup_and_starts_exactly_one_fresh_generation(
 
     for sequence in [&left[..], &right[..], &double[..], &enter[..]] {
         let mut source = FakeSource::connected(vec![summary("ONE")]);
-        let before = source.popup().generation();
+        let before = source.generation();
         let mut window = PopupWindow::new(DOUBLE_CLICK);
         let start = Instant::now();
 
@@ -102,7 +103,7 @@ fn each_tray_activation_opens_the_popup_and_starts_exactly_one_fresh_generation(
 #[test]
 fn cached_sections_show_at_once_unmarked_until_a_matching_fresh_read() {
     let mut source = FakeSource::connected(vec![summary("ONE"), summary("TWO")]);
-    let generation = source.popup().generation();
+    let generation = source.generation();
     source.apply(read("ONE", generation, DISPLAYPORT));
     let mut harness = popup(source);
     show(&mut harness, false);
@@ -114,12 +115,12 @@ fn cached_sections_show_at_once_unmarked_until_a_matching_fresh_read() {
     );
     assert_eq!(current_links(&harness), Vec::<String>::new());
 
-    let fresh = harness.app.source.popup().generation();
+    let fresh = harness.app.source.generation();
     harness.app.source.apply(read("ONE", fresh, DISPLAYPORT));
     harness.frame();
     assert_eq!(current_links(&harness), ["DisplayPort 1"]);
 
-    harness.app.source.apply(read("TWO", fresh - 1, USB_C));
+    harness.app.source.apply(read("TWO", fresh - 1, usb_c()));
     harness.frame();
     assert_eq!(current_links(&harness), ["DisplayPort 1"]);
 }
@@ -137,7 +138,7 @@ fn unknown_and_failed_reads_keep_inputs_enabled_and_unusable_monitors_only_expla
         no_ddc,
     ]));
     show(&mut harness, false);
-    let generation = harness.app.source.popup().generation();
+    let generation = harness.app.source.generation();
     harness.app.source.apply(WorkerEvent::InputRead {
         generation,
         operation: 2,
@@ -164,7 +165,7 @@ fn unknown_and_failed_reads_keep_inputs_enabled_and_unusable_monitors_only_expla
 fn an_input_click_keeps_the_popup_open_clears_the_marker_and_sets_by_stable_id() {
     let mut harness = popup(FakeSource::connected(vec![summary("ONE")]));
     show(&mut harness, false);
-    let generation = harness.app.source.popup().generation();
+    let generation = harness.app.source.generation();
     harness
         .app
         .source
@@ -177,7 +178,7 @@ fn an_input_click_keeps_the_popup_open_clears_the_marker_and_sets_by_stable_id()
     assert_eq!(current_links(&harness), Vec::<String>::new());
     assert_eq!(
         harness.app.source.sets(),
-        [(monitor_id("ONE"), USB_C.name())]
+        [(monitor_id("ONE"), usb_c().name())]
     );
 }
 
@@ -239,6 +240,34 @@ fn a_tray_click_that_took_the_focus_away_does_not_reopen_the_popup() {
 
     assert_eq!(action, PopupToggleAction::RemainHidden);
     assert_eq!(harness.app.source.refreshes().len(), refreshes);
+
+    let app = &mut harness.app;
+    let action = app
+        .window
+        .activate(false, opening(Trigger::Click), now, &mut app.source)
+        .unwrap();
+    assert_eq!(
+        action,
+        PopupToggleAction::Show,
+        "only one click is held back"
+    );
+
+    harness.frame();
+    harness.ctx.set_window_focused(true);
+    harness.frame();
+    harness.ctx.set_window_focused(false);
+    assert!(harness.frame().hide_window);
+    let later = harness.app.now + 2 * DOUBLE_CLICK;
+    let app = &mut harness.app;
+    let action = app
+        .window
+        .activate(false, opening(Trigger::Click), later, &mut app.source)
+        .unwrap();
+    assert_eq!(
+        action,
+        PopupToggleAction::Show,
+        "a click after the double-click time opens the popup again"
+    );
 }
 
 #[test]
@@ -391,7 +420,7 @@ fn the_popup_opens_beside_the_icon_keeps_its_taskbar_edge_as_it_grows_and_asks_f
     );
     assert!(small.left >= work.left && small.right <= work.right);
 
-    let generation = harness.app.source.popup().generation();
+    let generation = harness.app.source.generation();
     harness.app.source.apply(WorkerEvent::Structure {
         generation,
         monitors: vec![summary("ONE"), summary("TWO")],
@@ -488,7 +517,7 @@ fn the_popup_takes_the_scale_of_the_monitor_it_opens_on_and_follows_a_scale_chan
     against_taskbar(&rescaled);
 
     // It grows at that scale, placed for its new size as that applies.
-    let generation = harness.app.source.popup().generation();
+    let generation = harness.app.source.generation();
     harness.app.source.apply(WorkerEvent::Structure {
         generation,
         monitors: vec![summary("ONE"), summary("TWO")],
@@ -859,20 +888,21 @@ impl PopupNative for FakeNative {
 struct FakeSource {
     state: PopupState,
     commands: Vec<WorkerCommand>,
+    generation: u64,
 }
 
 impl FakeSource {
     fn connected(monitors: Vec<MonitorSummary>) -> Self {
-        let mut state = PopupState::default();
-        state.open();
-        state.apply(WorkerEvent::Structure {
-            generation: state.generation(),
-            monitors,
-        });
         Self {
-            state,
+            state: connected(monitors),
             commands: Vec::new(),
+            generation: 1,
         }
+    }
+
+    /// The generation of the latest opening.
+    fn generation(&self) -> u64 {
+        self.generation
     }
 
     fn apply(&mut self, event: WorkerEvent) {
@@ -913,6 +943,7 @@ impl PopupSource for FakeSource {
 
     fn open_popup(&mut self) -> Result<(), String> {
         let command = self.state.open();
+        self.generation = generation(&command);
         self.commands.push(command);
         Ok(())
     }
@@ -933,37 +964,3 @@ fn read(serial: &str, generation: u64, input: Input) -> WorkerEvent {
         result: Ok(input),
     }
 }
-
-fn summary(serial: &str) -> MonitorSummary {
-    let identity = identity(serial);
-    MonitorSummary {
-        id: MonitorId::from_identity(&identity),
-        identity,
-        description: "Synthetic panel".to_owned(),
-        source_name: "SYNTHETIC".to_owned(),
-        target_name: None,
-        alias: None,
-        inputs: vec![DISPLAYPORT, USB_C, HDMI_1],
-        input_error: None,
-        ddc_error: None,
-    }
-}
-
-fn monitor_id(serial: &str) -> MonitorId {
-    MonitorId::from_identity(&identity(serial))
-}
-
-fn identity(serial: &str) -> MonitorIdentity {
-    MonitorIdentity {
-        manufacturer_id: "TST".to_owned(),
-        product_code: 0x1234,
-        model_name: Some("PANEL".to_owned()),
-        serial_number: Some(serial.to_owned()),
-        numeric_serial: None,
-        os_instance_id: None,
-    }
-}
-
-const USB_C: Input = Input::named(0x1a, "usb-c", "USB-C");
-const DISPLAYPORT: Input = Input::standard(0x0f);
-const HDMI_1: Input = Input::standard(0x11);

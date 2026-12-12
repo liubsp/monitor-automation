@@ -5,8 +5,8 @@ use crate::{
     identity::MonitorId,
     input::Input,
     tray::{
-        settings::{RegistrationState, ShortcutRegistration},
-        state::{MonitorState, PopupState},
+        popup_state::{MonitorState, PopupState},
+        settings_controller::{RegistrationState, ShortcutRegistration},
     },
 };
 

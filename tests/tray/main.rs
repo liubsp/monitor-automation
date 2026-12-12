@@ -1,13 +1,19 @@
 mod coordinator;
 #[cfg(windows)]
+mod hotkeys;
+#[cfg(windows)]
 mod placement;
 #[cfg(windows)]
 mod popup;
-mod popup_policy;
+mod popup_state;
 mod popup_view;
-mod settings;
+#[cfg(windows)]
+mod runtime;
+mod settings_controller;
 mod settings_model;
 #[cfg(windows)]
 mod settings_window;
-mod state;
+#[cfg(windows)]
+mod startup;
+mod support;
 mod worker;

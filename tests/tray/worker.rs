@@ -1,10 +1,11 @@
+use crate::support::{identity, monitor_id};
 use monitor_automation::{
     config::Config,
-    identity::{MonitorId, MonitorIdentity},
+    identity::MonitorId,
     input::{Input, InputName},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
     profile::ProfileRegistry,
-    tray::settings::WorkerTarget,
+    tray::settings_controller::WorkerTarget,
     tray::worker::{BetweenReads, CommandQueue, Worker, WorkerCommand, WorkerEvent},
 };
 use std::{
@@ -809,20 +810,5 @@ impl ReadGate {
     fn open(&self) {
         *self.open.lock().expect("gate") = true;
         self.changed.notify_all();
-    }
-}
-
-fn monitor_id(serial: &str) -> MonitorId {
-    MonitorId::from_identity(&identity(serial))
-}
-
-fn identity(serial: &str) -> MonitorIdentity {
-    MonitorIdentity {
-        manufacturer_id: "TST".to_owned(),
-        product_code: 0x1234,
-        model_name: Some("PANEL".to_owned()),
-        serial_number: Some(serial.to_owned()),
-        numeric_serial: None,
-        os_instance_id: None,
     }
 }

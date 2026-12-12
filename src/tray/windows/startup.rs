@@ -1,4 +1,4 @@
-pub use crate::tray::startup::{StartupState, StartupTarget};
+use crate::tray::startup::{StartupState, StartupTarget};
 use std::{
     ffi::{OsStr, OsString},
     io,
@@ -24,33 +24,18 @@ pub struct Startup<Store> {
     executable: PathBuf,
 }
 
+impl<Store> Startup<Store> {
+    #[must_use]
+    pub fn new(store: Store, executable: PathBuf) -> Self {
+        Self { store, executable }
+    }
+}
+
 impl<Store> StartupTarget for Startup<Store>
 where
     Store: StartupStore,
 {
     fn state(&self) -> Result<StartupState, String> {
-        Startup::state(self)
-    }
-
-    fn enable(&mut self) -> Result<StartupState, String> {
-        Startup::enable(self)
-    }
-
-    fn disable(&mut self) -> Result<StartupState, String> {
-        Startup::disable(self)
-    }
-}
-
-impl<Store> Startup<Store>
-where
-    Store: StartupStore,
-{
-    #[must_use]
-    pub fn new(store: Store, executable: PathBuf) -> Self {
-        Self { store, executable }
-    }
-
-    pub fn state(&self) -> Result<StartupState, String> {
         let Some(command) = self.store.read()? else {
             return Ok(StartupState::Disabled);
         };
@@ -69,7 +54,7 @@ where
         }
     }
 
-    pub fn enable(&mut self) -> Result<StartupState, String> {
+    fn enable(&mut self) -> Result<StartupState, String> {
         let command = quoted_command(&self.executable);
         self.store.write(&command)?;
         let state = self.state()?;
@@ -82,7 +67,7 @@ where
         }
     }
 
-    pub fn disable(&mut self) -> Result<StartupState, String> {
+    fn disable(&mut self) -> Result<StartupState, String> {
         match self.state()? {
             StartupState::Disabled => {}
             StartupState::Enabled | StartupState::StaleApplicationPath => self.store.remove()?,
@@ -101,82 +86,14 @@ where
     }
 }
 
-pub trait RunKeyBackend {
-    type Key;
+/// The `Monitor Automation` value under the current user's Run key.
+pub struct WindowsRunStore;
 
-    fn open_read(&self) -> Result<Option<Self::Key>, String>;
-    fn open_write(&self) -> Result<Option<Self::Key>, String>;
-    fn create(&self) -> Result<Self::Key, String>;
-    fn read_value(&self, key: &Self::Key) -> Result<Option<OsString>, String>;
-    fn write_value(&self, key: &Self::Key, command: &OsStr) -> Result<(), String>;
-    fn remove_value(&self, key: &Self::Key) -> Result<(), String>;
-}
-
-pub struct WindowsRunStore<Backend = WindowsRegistryBackend> {
-    backend: Backend,
-}
-
-impl WindowsRunStore<WindowsRegistryBackend> {
-    #[must_use]
-    pub fn open() -> Self {
-        Self {
-            backend: WindowsRegistryBackend,
-        }
-    }
-}
-
-impl<Backend> WindowsRunStore<Backend> {
-    #[must_use]
-    pub fn with_backend(backend: Backend) -> Self {
-        Self { backend }
-    }
-}
-
-impl<Backend> StartupStore for WindowsRunStore<Backend>
-where
-    Backend: RunKeyBackend,
-{
+impl StartupStore for WindowsRunStore {
     fn read(&self) -> Result<Option<OsString>, String> {
-        let Some(key) = self.backend.open_read()? else {
+        let Some(key) = open_run_key(KEY_READ)? else {
             return Ok(None);
         };
-        self.backend.read_value(&key)
-    }
-
-    fn write(&mut self, command: &OsStr) -> Result<(), String> {
-        let key = self.backend.create()?;
-        self.backend.write_value(&key, command)
-    }
-
-    fn remove(&mut self) -> Result<(), String> {
-        let Some(key) = self.backend.open_write()? else {
-            return Ok(());
-        };
-        self.backend.remove_value(&key)
-    }
-}
-
-pub struct WindowsRegistryBackend;
-
-impl RunKeyBackend for WindowsRegistryBackend {
-    type Key = RegKey;
-
-    fn open_read(&self) -> Result<Option<Self::Key>, String> {
-        open_run_key(KEY_READ)
-    }
-
-    fn open_write(&self) -> Result<Option<Self::Key>, String> {
-        open_run_key(KEY_READ | KEY_WRITE)
-    }
-
-    fn create(&self) -> Result<Self::Key, String> {
-        RegKey::predef(HKEY_CURRENT_USER)
-            .create_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE)
-            .map(|(key, _)| key)
-            .map_err(|error| format!("failed to create per-user startup registry key: {error}"))
-    }
-
-    fn read_value(&self, key: &Self::Key) -> Result<Option<OsString>, String> {
         match key.get_value(RUN_VALUE_NAME) {
             Ok(value) => Ok(Some(value)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -184,12 +101,18 @@ impl RunKeyBackend for WindowsRegistryBackend {
         }
     }
 
-    fn write_value(&self, key: &Self::Key, command: &OsStr) -> Result<(), String> {
+    fn write(&mut self, command: &OsStr) -> Result<(), String> {
+        let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
+            .create_subkey_with_flags(RUN_KEY, KEY_READ | KEY_WRITE)
+            .map_err(|error| format!("failed to create per-user startup registry key: {error}"))?;
         key.set_value(RUN_VALUE_NAME, &command)
             .map_err(|error| format!("failed to write startup registry value: {error}"))
     }
 
-    fn remove_value(&self, key: &Self::Key) -> Result<(), String> {
+    fn remove(&mut self) -> Result<(), String> {
+        let Some(key) = open_run_key(KEY_READ | KEY_WRITE)? else {
+            return Ok(());
+        };
         match key.delete_value(RUN_VALUE_NAME) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -201,7 +124,7 @@ impl RunKeyBackend for WindowsRegistryBackend {
 pub fn current_startup() -> Result<Startup<WindowsRunStore>, String> {
     let executable = std::env::current_exe()
         .map_err(|error| format!("failed to locate the tray executable: {error}"))?;
-    Ok(Startup::new(WindowsRunStore::open(), executable))
+    Ok(Startup::new(WindowsRunStore, executable))
 }
 
 fn open_run_key(flags: u32) -> Result<Option<RegKey>, String> {

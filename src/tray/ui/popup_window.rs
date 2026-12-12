@@ -13,9 +13,9 @@ use crate::{
     tray::{
         geometry::{Point, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, RecentDeactivation, Trigger, popup_toggle_action},
+        popup_state::PopupState,
         popup_view::popup_content,
-        settings::ShortcutRegistration,
-        state::PopupState,
+        settings_controller::ShortcutRegistration,
     },
 };
 use cpui::{Key, Ui};

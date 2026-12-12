@@ -4,6 +4,7 @@
 //! file adds models or replaces a built-in profile for the same model.
 
 use crate::{
+    config::check_version,
     identity::MonitorIdentity,
     input::{Input, InputName},
 };
@@ -56,7 +57,7 @@ impl MonitorProfile {
     }
 
     #[must_use]
-    pub fn matches(&self, identity: &MonitorIdentity) -> bool {
+    fn matches(&self, identity: &MonitorIdentity) -> bool {
         identity.manufacturer_id == self.manufacturer_id
             && identity.product_code == self.product_code
             && identity.model_name == self.model_name
@@ -184,12 +185,6 @@ struct ProfilesFile {
     profiles: Vec<MonitorProfile>,
 }
 
-/// Only the version of a profiles file, whatever its other fields.
-#[derive(Deserialize)]
-struct VersionOnly {
-    version: Option<u32>,
-}
-
 impl ProfileRegistry {
     /// The profiles that ship with the application.
     #[must_use]
@@ -230,18 +225,13 @@ impl ProfileRegistry {
 
     /// Reads a profiles file's contents.
     pub fn from_ron(contents: &str) -> Result<Self, ProfileError> {
+        check_version(
+            contents,
+            PROFILES_VERSION,
+            || ProfileError::MissingVersion,
+            ProfileError::UnsupportedVersion,
+        )?;
         let options = ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME);
-        // Name the version first, so a file in another format isn't reported
-        // as a field-by-field mismatch.
-        if let Ok(VersionOnly { version }) = options.from_str(contents) {
-            match version {
-                None => return Err(ProfileError::MissingVersion),
-                Some(version) if version != PROFILES_VERSION => {
-                    return Err(ProfileError::UnsupportedVersion(version));
-                }
-                Some(_) => {}
-            }
-        }
         let file: ProfilesFile = options
             .from_str(contents)
             .map_err(|error| ProfileError::Parse(Box::new(error)))?;

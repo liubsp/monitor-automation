@@ -140,8 +140,8 @@ where
     }
 
     /// Makes `loaded` the active settings. An unreadable file leaves no
-    /// shortcut active and keeps its error for Settings to show; the worker
-    /// keeps the settings it has.
+    /// shortcut active, returns the worker to the default settings, and keeps
+    /// its error for Settings to show.
     fn activate(&mut self, loaded: Result<Config, String>) {
         match loaded {
             Ok(config) => {
@@ -155,6 +155,7 @@ where
                 self.load_error = None;
             }
             Err(error) => {
+                self.worker_error = self.worker.reload_config(Config::default()).err();
                 self.hotkeys.clear();
                 self.registrations.clear();
                 self.active_config = None;
@@ -249,7 +250,8 @@ where
     }
 }
 
-pub(crate) fn replace_registrations<Registrar: HotkeyRegistrar>(
+/// Clears the active shortcuts and registers every shortcut in config.
+pub fn replace_registrations<Registrar: HotkeyRegistrar>(
     registrar: &mut Registrar,
     config: &Config,
 ) -> Vec<ShortcutRegistration> {
