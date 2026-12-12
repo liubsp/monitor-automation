@@ -1,5 +1,5 @@
 use crate::{
-    config::{Config, ConfigStore},
+    config::{Config, ConfigStore, ValidationError},
     identity::MonitorId,
     input::InputName,
     shortcut::Shortcut,
@@ -81,7 +81,7 @@ pub struct SettingsUpdate {
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum SettingsSaveError {
     #[error("invalid settings: {0}")]
-    Validation(String),
+    Validation(ValidationError),
     #[error("failed to save settings: {0}")]
     Storage(String),
     #[error("The settings file changed on disk. Reopen Settings to see the changes.")]
@@ -196,7 +196,7 @@ where
     ) -> Result<SettingsUpdate, SettingsSaveError> {
         candidate
             .validate_with_connected_ids(connected_ids)
-            .map_err(|error| SettingsSaveError::Validation(error.to_string()))?;
+            .map_err(SettingsSaveError::Validation)?;
         // The candidate was built from the active settings, so saving it over
         // a file another program changed since would erase that change.
         if self.storage.load() != self.loaded() {

@@ -28,7 +28,7 @@ The file is [RON](https://github.com/ron-rs/ron). For example:
     version: 2,
     monitors: {
         "XEX-EXAMPLE-27Q-0001": (
-            alias: Some("desk"),
+            alias: Some("Desk"),
             shortcuts: {
                 "displayport-1": "Ctrl+Alt+1",
                 "usb-c": "Ctrl+Alt+2",
@@ -39,8 +39,11 @@ The file is [RON](https://github.com/ron-rs/ron). For example:
 ```
 
 - `monitors` is keyed by stable monitor ID.
-- `alias` is `Some("name")` or `None`. Each monitor has at most one alias,
-  and aliases are unique. They use lowercase letters, digits, `-`, and `_`.
+- `alias` is `Some("name")` or `None`: any name of up to 64 characters,
+  such as `"Desk"` or `"Living room"`, without tabs, line breaks or leading
+  or trailing spaces. Each monitor has at most one alias. No two aliases may
+  differ only in case, and no alias may be a monitor's stable ID in any case,
+  so the command line always knows which monitor a name means.
 - `shortcuts` maps an input name to a shortcut. A shortcut stays with the
   stable ID, so renaming an alias does not affect it. No two entries may
   share a shortcut. See [Shortcuts](tray.md#shortcuts) for the syntax.

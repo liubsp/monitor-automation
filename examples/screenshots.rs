@@ -181,7 +181,7 @@ mod render {
         let [desk, side, _] = &MONITORS;
         let mut config = Config::default();
         config
-            .set_alias(id(desk), "desk", &[])
+            .set_alias(id(desk), "Desk", &[])
             .expect("a valid alias");
         for (monitor, input, shortcut) in [
             (desk, "displayport-1", "Ctrl+Alt+1"),

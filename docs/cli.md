@@ -64,14 +64,17 @@ you share logs or bug reports.
 ### alias
 
 `alias set` gives the monitor with that stable ID an alias, replacing its
-earlier one. An alias uses lowercase letters, digits, `-`, and `_`, and two
-monitors cannot share one. `alias remove` removes an alias, and `alias list`
-prints each alias with its stable ID.
+earlier one. `alias remove` removes an alias, and `alias list` prints each
+alias with its stable ID. See [Configuration](configuration.md) for what an
+alias may be.
+
+Commands match an alias ignoring case, so `desk` selects the monitor named
+`Desk`. Quote an alias that contains spaces.
 
 ```text
-monitor-automation alias set XEX-EXAMPLE-27Q-0001 desk
-monitor-automation get desk
-monitor-automation alias remove desk
+monitor-automation alias set XEX-EXAMPLE-27Q-0001 "Living room"
+monitor-automation get "living room"
+monitor-automation alias remove "Living room"
 ```
 
 ## Exit status

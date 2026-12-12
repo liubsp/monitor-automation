@@ -198,7 +198,16 @@ fn monitor_card(
         nested_row(ui, look, |ui| {
             labelled(ui, look, |ui| {
                 ui.text("Alias").w_fill();
-                caption(ui, look, "Shown instead of the monitor ID.");
+                match &monitor.alias_status {
+                    Some(error) => components::caption_with_icon(
+                        ui,
+                        look,
+                        IconName::Error,
+                        palette.danger,
+                        error,
+                    ),
+                    None => caption(ui, look, "Shown instead of the monitor ID."),
+                }
             });
             let changed = ui.with_theme(components::for_controls(look, &theme), |ui| {
                 ui.text_input(&mut monitor.alias)

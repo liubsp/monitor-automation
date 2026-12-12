@@ -3,7 +3,7 @@ use crate::support::{
     usb_c,
 };
 use monitor_automation::{
-    config::{Config, ConfigStore, MonitorConfig},
+    config::{Config, ConfigStore, MonitorConfig, ValidationError},
     tray::settings_controller::{RegistrationState, SettingsSaveError},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,8 +92,9 @@ fn save_validates_the_complete_candidate_before_any_side_effect() {
         .save(candidate, &[])
         .expect_err("duplicate shortcut should fail validation");
 
-    assert!(
-        matches!(error, SettingsSaveError::Validation(message) if message.contains("assigned more than once"))
+    assert_eq!(
+        error,
+        SettingsSaveError::Validation(ValidationError::DuplicateShortcut(duplicate))
     );
     assert_eq!(controller.active_config(), Some(&Config::default()));
     assert!(world.log.borrow().is_empty());

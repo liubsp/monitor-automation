@@ -46,7 +46,9 @@ opens, and when it switches an input. It does not poll in the background.
 Settings has one card per connected monitor, with:
 
 - **Alias**: a short name shown instead of the stable ID, in the popup and on
-  the command line. A monitor has at most one alias.
+  the command line, such as `Desk` or `Living room`. A monitor has at most
+  one alias. If a name can't be used, for example because another monitor
+  already has it, Save says why on that row and keeps your edits.
 - **Shortcut** rows, one per input. Select the pencil to record a shortcut
   and the cross to clear it.
 

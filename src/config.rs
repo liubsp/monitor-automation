@@ -13,6 +13,8 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 
 pub const CONFIG_VERSION: u32 = 2;
+/// The longest alias, in characters.
+pub const ALIAS_MAX_CHARS: usize = 64;
 /// Names a config file to use instead of the default location.
 pub const CONFIG_VARIABLE: &str = "MONITOR_AUTOMATION_CONFIG";
 
@@ -39,6 +41,7 @@ pub struct MonitorConfig {
 }
 
 impl Config {
+    /// Gives `target` the alias `alias` with surrounding whitespace trimmed.
     pub fn set_alias(
         &mut self,
         target: MonitorId,
@@ -51,16 +54,15 @@ impl Config {
             .entry(target)
             .or_default()
             .alias
-            .replace(alias.to_owned());
+            .replace(alias.trim().to_owned());
         candidate.validate_with_connected_ids(connected_ids)?;
         *self = candidate;
         Ok(previous)
     }
 
+    /// Removes the alias that matches `alias` ignoring case.
     pub fn remove_alias(&mut self, alias: &str) -> Option<MonitorId> {
-        let target = self.monitors.iter().find_map(|(id, monitor)| {
-            (monitor.alias.as_deref() == Some(alias)).then(|| id.clone())
-        })?;
+        let target = self.resolve_alias(alias)?.clone();
         let monitor = self
             .monitors
             .get_mut(&target)
@@ -72,11 +74,18 @@ impl Config {
         Some(target)
     }
 
+    /// The monitor whose alias matches `alias` ignoring case and surrounding
+    /// whitespace.
     #[must_use]
     pub fn resolve_alias(&self, alias: &str) -> Option<&MonitorId> {
-        self.monitors
-            .iter()
-            .find_map(|(id, monitor)| (monitor.alias.as_deref() == Some(alias)).then_some(id))
+        let wanted = alias.trim().to_lowercase();
+        self.monitors.iter().find_map(|(id, monitor)| {
+            monitor
+                .alias
+                .as_deref()
+                .is_some_and(|alias| alias.to_lowercase() == wanted)
+                .then_some(id)
+        })
     }
 
     #[must_use]
@@ -86,41 +95,88 @@ impl Config {
             .and_then(|monitor| monitor.alias.as_deref())
     }
 
-    pub(crate) fn validate(&self) -> Result<(), ConfigError> {
+    pub(crate) fn validate(&self) -> Result<(), ValidationError> {
         self.validate_with_connected_ids(&[])
     }
 
-    pub(crate) fn validate_with_connected_ids(
+    /// Checks the settings, treating `connected_ids` as monitor IDs that no
+    /// alias may take, besides those the settings name.
+    pub fn validate_with_connected_ids(
         &self,
         connected_ids: &[MonitorId],
-    ) -> Result<(), ConfigError> {
+    ) -> Result<(), ValidationError> {
         if self.version != CONFIG_VERSION {
-            return Err(ConfigError::InvalidVersion(self.version));
+            return Err(ValidationError::Version(self.version));
         }
 
+        let monitor_ids = self
+            .monitors
+            .keys()
+            .chain(connected_ids)
+            .map(|id| id.as_str().to_lowercase())
+            .collect::<BTreeSet<_>>();
         let mut aliases = BTreeSet::new();
         let mut shortcuts = BTreeSet::new();
         for monitor in self.monitors.values() {
             if let Some(alias) = &monitor.alias {
-                validate_alias(alias)?;
-                if connected_ids
-                    .iter()
-                    .any(|id| id.as_str().eq_ignore_ascii_case(alias))
-                {
-                    return Err(ConfigError::AliasMatchesMonitor(alias.clone()));
-                }
-                if !aliases.insert(alias) {
-                    return Err(ConfigError::DuplicateAlias(alias.clone()));
+                let folded = alias.to_lowercase();
+                let problem = alias_problem(alias).or_else(|| {
+                    if monitor_ids.contains(&folded) {
+                        Some(AliasProblem::MonitorId)
+                    } else if !aliases.insert(folded) {
+                        Some(AliasProblem::Duplicate)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(problem) = problem {
+                    return Err(ValidationError::Alias {
+                        alias: alias.clone(),
+                        problem,
+                    });
                 }
             }
             for shortcut in monitor.shortcuts.values() {
                 if !shortcuts.insert(*shortcut) {
-                    return Err(ConfigError::DuplicateShortcut(*shortcut));
+                    return Err(ValidationError::DuplicateShortcut(*shortcut));
                 }
             }
         }
         Ok(())
     }
+}
+
+/// Why settings can't be saved as they are.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum ValidationError {
+    #[error(
+        "configuration version {0} is unsupported; expected configuration version {CONFIG_VERSION}"
+    )]
+    Version(u32),
+    #[error("alias '{alias}' can't be used: {problem}")]
+    Alias {
+        alias: String,
+        problem: AliasProblem,
+    },
+    #[error("shortcut is assigned more than once: {0}")]
+    DuplicateShortcut(Shortcut),
+}
+
+/// Why a name can't be an alias. The messages are for people.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+pub enum AliasProblem {
+    #[error("A name can't be empty.")]
+    Empty,
+    #[error("A name can't start or end with a space.")]
+    Untrimmed,
+    #[error("A name can't contain tabs, line breaks or other control characters.")]
+    ControlCharacter,
+    #[error("A name can't be longer than {ALIAS_MAX_CHARS} characters.")]
+    TooLong,
+    #[error("A monitor ID can't be used as a name.")]
+    MonitorId,
+    #[error("Another monitor already uses this name.")]
+    Duplicate,
 }
 
 #[derive(Deserialize)]
@@ -293,10 +349,8 @@ impl ConfigStore {
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
-    #[error(
-        "configuration version {0} is unsupported; expected configuration version {CONFIG_VERSION}"
-    )]
-    InvalidVersion(u32),
+    #[error(transparent)]
+    Invalid(#[from] ValidationError),
     #[error(
         "configuration file {path} has unsupported version {version}; expected configuration version {CONFIG_VERSION}"
     )]
@@ -305,14 +359,7 @@ pub enum ConfigError {
         "configuration file {0} has no version; expected configuration version {CONFIG_VERSION}"
     )]
     MissingVersion(PathBuf),
-    #[error("alias must contain only lowercase ASCII letters, digits, '-' or '_': {0}")]
-    InvalidAlias(String),
-    #[error("alias matches a connected monitor ID: {0}")]
-    AliasMatchesMonitor(String),
-    #[error("alias is already assigned to another monitor: {0}")]
-    DuplicateAlias(String),
-    #[error("shortcut is assigned more than once: {0}")]
-    DuplicateShortcut(Shortcut),
+
     #[error("the per-user configuration directory is unavailable")]
     NoConfigDirectory,
     #[error("failed to access configuration path {path}: {source}")]
@@ -331,15 +378,18 @@ pub enum ConfigError {
     Serialize(ron::Error),
 }
 
-fn validate_alias(alias: &str) -> Result<(), ConfigError> {
-    let valid = !alias.is_empty()
-        && alias.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
-        });
-    if valid {
-        Ok(())
+/// What is wrong with `alias` on its own, if anything.
+fn alias_problem(alias: &str) -> Option<AliasProblem> {
+    if alias.trim().is_empty() {
+        Some(AliasProblem::Empty)
+    } else if alias.trim() != alias {
+        Some(AliasProblem::Untrimmed)
+    } else if alias.chars().any(char::is_control) {
+        Some(AliasProblem::ControlCharacter)
+    } else if alias.chars().count() > ALIAS_MAX_CHARS {
+        Some(AliasProblem::TooLong)
     } else {
-        Err(ConfigError::InvalidAlias(alias.to_owned()))
+        None
     }
 }
 

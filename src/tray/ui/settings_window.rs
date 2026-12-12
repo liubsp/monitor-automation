@@ -146,18 +146,10 @@ impl Session {
     fn open(source: &dyn SettingsSource) -> Self {
         let mut model = SettingsModel::default();
         model.record_registrations(source.registrations());
-        let banner = source.load_error().map(|error| Banner {
-            title: "The settings file couldn't be read".to_owned(),
-            message: format!(
-                "{error}. No shortcuts are active. Saving replaces the file and first keeps a \
-                 copy of it at {}.",
-                source.backup_path().display()
-            ),
-        });
         Self {
             model,
             startup: source.read_startup(),
-            banner,
+            banner: load_banner(source),
             saved: None,
             capturing: false,
         }
@@ -166,7 +158,10 @@ impl Session {
     fn view(&self, popup: &PopupState, profile_error: Option<&ProfilesFileError>) -> SettingsView {
         let monitors = self.model.sections();
         let no_monitors = monitors.is_empty().then(|| match popup.error() {
-            Some(error) => format!("The monitors couldn't be listed: {error}"),
+            Some(_) => {
+                "The monitors couldn't be listed. Close Settings and open it again to retry."
+                    .to_owned()
+            }
             None if popup.is_loading() => "Looking for monitors…".to_owned(),
             None => "No monitors are connected.".to_owned(),
         });
@@ -176,8 +171,8 @@ impl Session {
             profiles: profile_error.map(|ignored| Banner {
                 title: "The monitor profiles file was ignored".to_owned(),
                 message: format!(
-                    "{}: {}. The built-in profiles apply until the file is fixed and the app \
-                     restarts.",
+                    "The built-in profiles are used until the file is fixed and the app \
+                     restarts. Details: {}: {}",
                     ignored.path.display(),
                     ignored.error
                 ),
@@ -223,11 +218,12 @@ impl Session {
                         source.suspend_shortcuts();
                         self.capturing = true;
                     }
-                    Err(error) => {
+                    Err(_) => {
                         self.model.cancel_capture();
                         self.banner = Some(Banner {
                             title: "Shortcuts can't be recorded".to_owned(),
-                            message: error,
+                            message: "Windows didn't let Settings read the keyboard. Try again."
+                                .to_owned(),
                         });
                     }
                 }
@@ -250,10 +246,11 @@ impl Session {
         match source.save(candidate) {
             Ok(update) => {
                 self.model.record_registrations(&update.registrations);
-                self.banner = update.worker_error.as_ref().map(|error| Banner {
-                    title: "Settings were saved, but monitor switching didn't reload them"
+                self.banner = update.worker_error.as_ref().map(|_| Banner {
+                    title: "Settings were saved but aren't in use yet".to_owned(),
+                    message: "The popup and shortcuts still use the earlier settings. Restart \
+                              Monitor Automation to use the new ones."
                         .to_owned(),
-                    message: error.clone(),
                 });
                 self.saved = Some(match &update.backup {
                     // The file name only: the full path, shown in the banner
@@ -267,9 +264,27 @@ impl Session {
             }
             Err(error) => {
                 self.saved = None;
+                let message = match error {
+                    SettingsSaveError::Validation(invalid) => {
+                        // A problem a row can show stays on that row.
+                        if self.model.record_invalid(&invalid) {
+                            self.banner = load_banner(source);
+                            return;
+                        }
+                        format!("These settings can't be saved. Details: {invalid}")
+                    }
+                    SettingsSaveError::Storage(detail) => {
+                        format!("The settings file couldn't be written. Details: {detail}")
+                    }
+                    SettingsSaveError::Changed => {
+                        "The settings file changed while Settings was open. Close Settings and \
+                         open it again to see the changes."
+                            .to_owned()
+                    }
+                };
                 self.banner = Some(Banner {
                     title: "Settings weren't saved".to_owned(),
-                    message: error.to_string(),
+                    message,
                 });
             }
         }
@@ -284,4 +299,16 @@ impl Session {
             source.resume_shortcuts();
         }
     }
+}
+
+/// Why the settings file couldn't be read, while it can't.
+fn load_banner(source: &dyn SettingsSource) -> Option<Banner> {
+    source.load_error().map(|error| Banner {
+        title: "The settings file couldn't be read".to_owned(),
+        message: format!(
+            "No shortcuts are active until the file is fixed or replaced. Saving here replaces \
+             it and first keeps a copy at {}. Details: {error}",
+            source.backup_path().display()
+        ),
+    })
 }

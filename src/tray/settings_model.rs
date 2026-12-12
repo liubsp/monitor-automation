@@ -1,6 +1,6 @@
 use crate::{
     app::MonitorSummary,
-    config::{Config, MonitorConfig},
+    config::{Config, MonitorConfig, ValidationError},
     identity::MonitorId,
     input::{Input, InputName},
     shortcut::Shortcut,
@@ -29,6 +29,8 @@ pub struct MonitorSettingsSection {
     pub monitor_id: MonitorId,
     pub model: String,
     pub alias: String,
+    /// Why the alias can't be saved.
+    pub alias_status: Option<String>,
     pub shortcuts: Vec<ShortcutSettingsRow>,
 }
 
@@ -39,6 +41,7 @@ struct ConnectedMonitor {
     inputs: Vec<Input>,
     /// The inputs the active configuration holds a shortcut for.
     saved: Vec<InputName>,
+    saved_alias: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -93,9 +96,9 @@ pub struct StartupPresentation {
 pub fn read_startup<Target: StartupTarget>(startup: &Target) -> StartupPresentation {
     match startup.state() {
         Ok(state) => startup_state_presentation(state),
-        Err(error) => StartupPresentation {
+        Err(_) => StartupPresentation {
             checked: false,
-            status: Some(error),
+            status: Some("Whether the app starts with Windows couldn't be read.".to_owned()),
         },
     }
 }
@@ -114,9 +117,16 @@ pub fn change_startup<Target: StartupTarget>(
     };
     match result {
         Ok(state) => startup_state_presentation(state),
-        Err(error) => StartupPresentation {
+        Err(_) => StartupPresentation {
             checked: current.checked,
-            status: Some(error),
+            status: Some(
+                if enable {
+                    "The app couldn't be set to start with Windows."
+                } else {
+                    "The app couldn't be removed from the apps that start with Windows."
+                }
+                .to_owned(),
+            ),
         },
     }
 }
@@ -133,11 +143,19 @@ fn startup_state_presentation(state: StartupState) -> StartupPresentation {
         },
         StartupState::StaleApplicationPath => StartupPresentation {
             checked: false,
-            status: Some("The startup entry has a stale application path.".to_owned()),
+            status: Some(
+                "Windows starts a copy of the app from another folder. Turn this on to start \
+                 this copy instead."
+                    .to_owned(),
+            ),
         },
         StartupState::ForeignValue => StartupPresentation {
             checked: false,
-            status: Some("The startup entry contains a foreign command.".to_owned()),
+            status: Some(
+                "The startup entry for Monitor Automation runs another command. Turning this on \
+                 replaces it."
+                    .to_owned(),
+            ),
         },
     }
 }
@@ -148,6 +166,7 @@ pub struct SettingsModel {
     drafts: BTreeMap<MonitorId, MonitorDraft>,
     capture: Option<CaptureTarget>,
     row_statuses: BTreeMap<(MonitorId, InputName), String>,
+    alias_statuses: BTreeMap<MonitorId, String>,
 }
 
 impl SettingsModel {
@@ -171,6 +190,9 @@ impl SettingsModel {
                     .and_then(|config| config.monitors.get(&monitor.id))
                     .map(|saved| saved.shortcuts.keys().cloned().collect())
                     .unwrap_or_default(),
+                saved_alias: config
+                    .and_then(|config| config.alias_for(&monitor.id))
+                    .map(ToOwned::to_owned),
             })
             .collect();
     }
@@ -202,6 +224,7 @@ impl SettingsModel {
                     monitor_id: monitor.monitor_id.clone(),
                     model: monitor.model.clone(),
                     alias: draft.alias.clone(),
+                    alias_status: self.alias_statuses.get(&monitor.monitor_id).cloned(),
                     shortcuts: offered
                         .chain(withdrawn)
                         .map(|(name, label, offered)| {
@@ -226,21 +249,84 @@ impl SettingsModel {
     pub fn set_alias(&mut self, monitor_id: &MonitorId, alias: impl Into<String>) {
         if let Some(draft) = self.drafts.get_mut(monitor_id) {
             draft.alias = alias.into();
+            self.alias_statuses.remove(monitor_id);
         }
     }
 
+    /// Shows the outcome of opening or saving: each shortcut that couldn't
+    /// be turned on says so on its row, and earlier problems clear.
     pub fn record_registrations(&mut self, registrations: &[ShortcutRegistration]) {
         self.row_statuses.clear();
+        self.alias_statuses.clear();
         for registration in registrations {
-            if let RegistrationState::Failed(error) = &registration.state {
+            if let RegistrationState::Failed(_) = &registration.state {
                 self.row_statuses.insert(
                     (
                         registration.binding.monitor_id.clone(),
                         registration.binding.input.clone(),
                     ),
-                    error.clone(),
+                    "This shortcut couldn't be turned on. Another program may be using it."
+                        .to_owned(),
                 );
             }
+        }
+    }
+
+    /// Shows why a save was refused on the rows it concerns. Returns `false`
+    /// when no shown row is concerned.
+    pub fn record_invalid(&mut self, error: &ValidationError) -> bool {
+        self.alias_statuses.clear();
+        match error {
+            ValidationError::Alias { alias, problem } => {
+                let wanted = alias.to_lowercase();
+                let named = self
+                    .connected
+                    .iter()
+                    .filter_map(|monitor| {
+                        let draft = self.drafts.get(&monitor.monitor_id)?.alias.trim();
+                        (draft.to_lowercase() == wanted)
+                            .then(|| (monitor, monitor.saved_alias.as_deref() != Some(draft)))
+                    })
+                    .collect::<Vec<_>>();
+                // A name two monitors share is refused on the one edited.
+                let edited = named.iter().any(|(_, edited)| *edited);
+                let rows = named
+                    .into_iter()
+                    .filter(|(_, changed)| *changed || !edited)
+                    .map(|(monitor, _)| monitor.monitor_id.clone())
+                    .collect::<Vec<_>>();
+                for monitor_id in &rows {
+                    self.alias_statuses
+                        .insert(monitor_id.clone(), problem.to_string());
+                }
+                !rows.is_empty()
+            }
+            ValidationError::DuplicateShortcut(shortcut) => {
+                let rows = self
+                    .drafts
+                    .iter()
+                    .filter(|(monitor_id, _)| {
+                        self.connected
+                            .iter()
+                            .any(|monitor| &monitor.monitor_id == *monitor_id)
+                    })
+                    .flat_map(|(monitor_id, draft)| {
+                        draft
+                            .shortcuts
+                            .iter()
+                            .filter(|(_, set)| **set == Some(*shortcut))
+                            .map(|(input, _)| (monitor_id.clone(), input.clone()))
+                    })
+                    .collect::<Vec<_>>();
+                for row in &rows {
+                    self.row_statuses.insert(
+                        row.clone(),
+                        "Another input already uses this shortcut.".to_owned(),
+                    );
+                }
+                !rows.is_empty()
+            }
+            ValidationError::Version(_) => false,
         }
     }
 
@@ -299,13 +385,13 @@ impl SettingsModel {
             0x7b => {
                 return self.capture_rejected(
                     &target,
-                    "F12 is reserved by Windows and cannot be registered",
+                    "Windows keeps F12 for itself. Choose another key.",
                 );
             }
             _ => {
                 return self.capture_rejected(
                     &target,
-                    "Use a letter, digit, or function key from F1 through F24",
+                    "Use a letter, a digit, or a function key from F1 to F24.",
                 );
             }
         };
@@ -325,7 +411,7 @@ impl SettingsModel {
         }
         if parts.is_empty() {
             return self
-                .capture_rejected(&target, "A shortcut must include Ctrl, Alt, Shift, or Win");
+                .capture_rejected(&target, "A shortcut must include Ctrl, Alt, Shift, or Win.");
         }
         parts.push(&key);
         let shortcut_text = parts.join("+");
@@ -357,7 +443,8 @@ impl SettingsModel {
                 .monitors
                 .entry(connected.monitor_id.clone())
                 .or_insert_with(MonitorConfig::default);
-            monitor.alias = (!draft.alias.is_empty()).then(|| draft.alias.clone());
+            let alias = draft.alias.trim();
+            monitor.alias = (!alias.is_empty()).then(|| alias.to_owned());
             for (name, shortcut) in &draft.shortcuts {
                 match shortcut {
                     Some(shortcut) => {

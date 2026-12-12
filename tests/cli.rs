@@ -350,6 +350,37 @@ fn list_uses_the_alias_as_the_monitor_label_when_present() {
 }
 
 #[test]
+fn an_ordinary_name_selects_its_monitor_ignoring_case() {
+    let temp = TempDir::new().expect("temp");
+    let store = config_store(&temp);
+    let id = fake_monitor().0.id.to_string();
+    let mut never_enumerate = || -> Result<Vec<DetectedMonitor>, String> {
+        panic!("alias commands must not enumerate monitors")
+    };
+
+    for (alias, selector) in [("Asus", "asus"), ("Living room", "LIVING ROOM")] {
+        let set = invoke(
+            ["monitor-automation", "alias", "set", id.as_str(), alias],
+            &store,
+            &mut never_enumerate,
+        );
+        assert_eq!(set.code, 0, "{}", set.stderr);
+
+        let (monitor, state) = fake_monitor();
+        let mut monitor = Some(monitor);
+        let mut enumerate = || Ok::<_, String>(vec![monitor.take().expect("one enumeration")]);
+        let result = invoke(
+            ["monitor-automation", "set", selector, "hdmi-1"],
+            &store,
+            &mut enumerate,
+        );
+
+        assert_eq!(result.code, 0, "{selector}: {}", result.stderr);
+        assert_eq!(state.lock().expect("state").writes, vec![(0x60, 0x11)]);
+    }
+}
+
+#[test]
 fn set_uses_the_explicit_monitor_id() {
     let temp = TempDir::new().expect("temp");
     let store = config_store(&temp);

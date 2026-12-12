@@ -121,7 +121,13 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
 
     press(&mut harness, CaptureInput::key(u32::from(b'A')));
     assert!(harness.app.native.running, "a rejected key keeps capturing");
-    assert!(label(&harness, "A shortcut must include Ctrl, Alt, Shift, or Win").is_some());
+    assert!(
+        label(
+            &harness,
+            "A shortcut must include Ctrl, Alt, Shift, or Win."
+        )
+        .is_some()
+    );
 
     harness.app.native.keys.extend([
         CaptureInput {
@@ -188,13 +194,51 @@ fn a_failed_save_keeps_the_edits_and_the_active_hotkeys() {
     harness.click(Role::Button, "Save");
     harness.frame();
 
-    assert!(label_containing(
-        &harness,
-        "alias matches a connected monitor ID"
-    ));
+    assert!(label(&harness, "A monitor ID can't be used as a name.").is_some());
     assert_eq!(aliases(&harness), [other.as_str(), ""]);
     assert_eq!(world.hotkeys.borrow().active, active);
     assert!(world.storage.borrow().saved.is_empty());
+}
+
+#[test]
+fn ordinary_names_save_and_a_name_already_in_use_is_refused_on_its_own_row() {
+    let world = new_world(Ok(Config::default()));
+    let mut harness = settings(&world, &["ONE", "TWO"]);
+
+    set_alias(&mut harness, 0, "Asus");
+    set_alias(&mut harness, 1, " Living room ");
+    harness.click(Role::Button, "Save");
+    harness.frame();
+
+    assert!(label(&harness, "Settings saved.").is_some());
+    let saved = world.storage.borrow().saved.last().unwrap().clone();
+    assert_eq!(saved.alias_for(&monitor_id("ONE")), Some("Asus"));
+    assert_eq!(saved.alias_for(&monitor_id("TWO")), Some("Living room"));
+
+    set_alias(&mut harness, 1, "ASUS");
+    harness.click(Role::Button, "Save");
+    harness.frame();
+
+    assert_eq!(world.storage.borrow().saved.len(), 1, "nothing more saved");
+    assert_eq!(aliases(&harness), ["Asus", "ASUS"], "the edits stay");
+    assert!(label(&harness, "Settings weren't saved").is_none());
+    let refused = labels_named(&harness, "Another monitor already uses this name.");
+    assert_eq!(refused.len(), 1, "only on the edited row");
+    let second_card = label(&harness, "Panel TWO").unwrap().rect();
+    assert!(refused[0].rect().y > second_card.y);
+
+    set_alias(&mut harness, 1, "Asus 2");
+    assert!(
+        label(&harness, "Another monitor already uses this name.").is_none(),
+        "editing the name clears its message"
+    );
+    let first_id = monitor_id("ONE").as_str().to_lowercase();
+    set_alias(&mut harness, 1, &first_id);
+    harness.click(Role::Button, "Save");
+    harness.frame();
+
+    assert!(label(&harness, "A monitor ID can't be used as a name.").is_some());
+    assert_eq!(world.storage.borrow().saved.len(), 1);
 }
 
 #[test]
@@ -220,7 +264,10 @@ fn a_registration_conflict_shows_only_on_its_own_row() {
     harness.frame();
 
     assert!(label(&harness, "Settings saved.").is_some());
-    let conflicts = labels_named(&harness, "synthetic registration conflict");
+    let conflicts = labels_named(
+        &harness,
+        "This shortcut couldn't be turned on. Another program may be using it.",
+    );
     assert_eq!(conflicts.len(), 1);
     let conflict = conflicts[0].rect();
     let own = label(&harness, "DisplayPort 1 shortcut").unwrap().rect();
@@ -250,13 +297,23 @@ fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails(
         Toggled::True,
         "a failed change keeps the state"
     );
-    assert!(label(&harness, "synthetic registry failure").is_some());
+    assert!(
+        label(
+            &harness,
+            "The app couldn't be removed from the apps that start with Windows."
+        )
+        .is_some()
+    );
+    assert!(!label_containing(&harness, "synthetic registry failure"));
 
     let stale = new_world(Ok(Config::default()));
     stale.startup.borrow_mut().state = StartupState::StaleApplicationPath;
     let harness = settings(&stale, &["ONE"]);
     assert_eq!(switch(&harness), Toggled::False);
-    assert!(label(&harness, "The startup entry has a stale application path.").is_some());
+    assert!(label_containing(
+        &harness,
+        "Windows starts a copy of the app from another folder."
+    ));
 }
 
 #[test]
@@ -331,7 +388,10 @@ fn a_save_over_a_file_changed_since_opening_is_refused_and_keeps_the_edits() {
     harness.frame();
 
     assert!(label(&harness, "Settings weren't saved").is_some());
-    assert!(label_containing(&harness, "changed on disk"));
+    assert!(label_containing(
+        &harness,
+        "changed while Settings was open"
+    ));
     assert_eq!(aliases(&harness), ["office"], "the edits stay");
     assert!(world.storage.borrow().saved.is_empty(), "the file stays");
 }

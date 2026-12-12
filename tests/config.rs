@@ -1,5 +1,5 @@
 use monitor_automation::{
-    config::{Config, ConfigError, ConfigStore},
+    config::{AliasProblem, Config, ConfigError, ConfigStore, ValidationError},
     identity::{MonitorId, MonitorIdentity},
     input::InputName,
     shortcut::Shortcut,
@@ -42,7 +42,11 @@ fn a_monitor_owns_one_unique_alias_that_can_be_renamed_and_cleared() {
     let error = config
         .set_alias(second, "work", &[])
         .expect_err("aliases must be unique");
-    assert!(matches!(error, ConfigError::DuplicateAlias(alias) if alias == "work"));
+    assert!(matches!(
+        error,
+        ConfigError::Invalid(ValidationError::Alias { alias, problem: AliasProblem::Duplicate })
+            if alias == "work"
+    ));
 
     assert_eq!(config.remove_alias("work"), Some(first.clone()));
     assert_eq!(config.resolve_alias("work"), None);
@@ -50,28 +54,98 @@ fn a_monitor_owns_one_unique_alias_that_can_be_renamed_and_cleared() {
 }
 
 #[test]
-fn aliases_retain_portable_validation_and_cannot_match_connected_ids() {
+fn ordinary_names_are_aliases_and_round_trip_through_the_file() {
+    let temp = TempDir::new().expect("temporary directory");
+    let path = temp.path().join("config.ron");
+    let store = ConfigStore::at(path.clone());
+    let (asus, living_room, screen) = (monitor_id("ONE"), monitor_id("TWO"), monitor_id("THREE"));
+    let mut config = Config::default();
+    config
+        .set_alias(asus.clone(), "Asus", &[])
+        .expect("capitals");
+    config
+        .set_alias(living_room.clone(), "  Living room ", &[])
+        .expect("spaces");
+    config
+        .set_alias(screen.clone(), "Écran 2", &[])
+        .expect("non-ASCII letters");
+
+    store.save(&config).expect("save config");
+    let loaded = store.load().expect("load config");
+
+    assert_eq!(loaded, config);
+    assert_eq!(loaded.alias_for(&asus), Some("Asus"));
+    assert_eq!(
+        loaded.alias_for(&living_room),
+        Some("Living room"),
+        "stored trimmed"
+    );
+    assert_eq!(loaded.alias_for(&screen), Some("Écran 2"));
+    assert_eq!(loaded.resolve_alias("ASUS"), Some(&asus));
+    assert_eq!(loaded.resolve_alias("living ROOM"), Some(&living_room));
+    assert_eq!(loaded.resolve_alias("écran 2"), Some(&screen));
+}
+
+#[test]
+fn an_alias_is_a_short_single_line_name_unique_ignoring_case_and_never_a_monitor_id() {
     let target = monitor_id("ONE");
-    for alias in ["", "Desk", "desk monitor", "desk.1", "desk/one"] {
+    let other = monitor_id("TWO");
+    let longest = "x".repeat(64);
+    Config::default()
+        .set_alias(target.clone(), &longest, &[])
+        .expect("64 characters fit");
+    for (alias, expected) in [
+        ("   ", AliasProblem::Empty),
+        ("Desk\tleft", AliasProblem::ControlCharacter),
+        ("Desk\nleft", AliasProblem::ControlCharacter),
+        (&*"é".repeat(65), AliasProblem::TooLong),
+    ] {
         let error = Config::default()
             .set_alias(target.clone(), alias, &[])
             .expect_err("alias should be rejected");
-        assert!(matches!(error, ConfigError::InvalidAlias(value) if value == alias));
+        assert!(
+            matches!(&error, ConfigError::Invalid(ValidationError::Alias { problem, .. }) if *problem == expected),
+            "{alias:?}: {error}"
+        );
     }
 
-    let conflicting_id = MonitorId::from_identity(&MonitorIdentity {
-        manufacturer_id: "desk".to_owned(),
-        product_code: 0,
-        model_name: None,
-        serial_number: None,
-        numeric_serial: None,
-        os_instance_id: None,
-    });
-    let alias = conflicting_id.as_str().to_ascii_lowercase();
-    let error = Config::default()
-        .set_alias(target, &alias, &[conflicting_id])
-        .expect_err("monitor IDs are reserved");
-    assert!(matches!(error, ConfigError::AliasMatchesMonitor(value) if value == alias));
+    let mut config = Config::default();
+    config.set_alias(other.clone(), "Asus", &[]).expect("first");
+    let error = config
+        .set_alias(target.clone(), "ASUS", &[])
+        .expect_err("names differing only in case");
+    assert!(matches!(
+        error,
+        ConfigError::Invalid(ValidationError::Alias {
+            problem: AliasProblem::Duplicate,
+            ..
+        })
+    ));
+
+    for (alias, connected) in [
+        // A monitor the file names.
+        (other.as_str().to_lowercase(), Vec::new()),
+        // A monitor that is connected but not yet in the file.
+        (
+            monitor_id("THREE").as_str().to_uppercase(),
+            vec![monitor_id("THREE")],
+        ),
+    ] {
+        let error = config
+            .clone()
+            .set_alias(target.clone(), &alias, &connected)
+            .expect_err("monitor IDs stay unambiguous");
+        assert!(
+            matches!(
+                error,
+                ConfigError::Invalid(ValidationError::Alias {
+                    problem: AliasProblem::MonitorId,
+                    ..
+                })
+            ),
+            "{alias}"
+        );
+    }
 }
 
 #[test]
@@ -236,7 +310,7 @@ fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
         .expect_err("duplicate shortcut");
     assert!(matches!(
         error,
-        ConfigError::DuplicateShortcut(value) if value == shortcut
+        ConfigError::Invalid(ValidationError::DuplicateShortcut(value)) if value == shortcut
     ));
 }
 
@@ -244,7 +318,7 @@ fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
 fn malformed_and_invalid_version_two_configs_are_reported_without_replacement() {
     for contents in [
         "this is not RON",
-        "(version: 2, monitors: {\"ACM-DESK-DISPLAY-ONE\": (alias: Some(\"Desk\"), shortcuts: {})})",
+        "(version: 2, monitors: {\"ACM-DESK-DISPLAY-ONE\": (alias: Some(\"Desk\\n\"), shortcuts: {})})",
         "(version: 2, monitors: {\"not-a-stable-id\": (alias: None, shortcuts: {})})",
     ] {
         let temp = TempDir::new().expect("temporary directory");
