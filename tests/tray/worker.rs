@@ -5,7 +5,7 @@ use monitor_automation::{
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
     profile::ProfileRegistry,
     tray::settings::WorkerTarget,
-    tray::worker::{Worker, WorkerCommand, WorkerEvent},
+    tray::worker::{BetweenReads, CommandQueue, Worker, WorkerCommand, WorkerEvent},
 };
 use std::{
     collections::BTreeMap,
@@ -13,7 +13,7 @@ use std::{
     sync::{
         Arc, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
-        mpsc::TryRecvError,
+        mpsc::{self, TryRecvError},
     },
     thread::{self, ThreadId},
     time::Duration,
@@ -495,6 +495,70 @@ fn a_failed_capabilities_read_is_retried_at_the_next_enumeration() {
         }
     ));
     assert_eq!(devices[0].lock().expect("device").capability_reads, 2);
+}
+
+#[test]
+fn commands_queued_during_a_refresh_run_before_commands_sent_after_them() {
+    let set = |operation: u64, input: &str| WorkerCommand::SetInput {
+        generation: 2,
+        operation,
+        monitor_id: monitor_id("ONE"),
+        input: name(input),
+    };
+    let (sender, receiver) = mpsc::channel();
+    let mut queue = CommandQueue::new(receiver);
+    // Sent while refresh 1 read a monitor: queued behind it.
+    sender.send(refresh(2)).unwrap();
+    sender.send(set(1, "input-0x0f")).unwrap();
+    assert_eq!(queue.between_reads(1), BetweenReads::NewerRefresh);
+    // Sent after that.
+    sender.send(set(2, "input-0x11")).unwrap();
+    sender.send(refresh(3)).unwrap();
+    drop(sender);
+
+    let order = queue.collect::<Vec<_>>();
+
+    assert_eq!(
+        order,
+        [
+            refresh(2),
+            set(1, "input-0x0f"),
+            set(2, "input-0x11"),
+            refresh(3)
+        ],
+        "the last click is applied last"
+    );
+}
+
+#[test]
+fn a_newer_refresh_does_not_run_ahead_of_a_queued_set() {
+    let set = WorkerCommand::SetInput {
+        generation: 2,
+        operation: 1,
+        monitor_id: monitor_id("ONE"),
+        input: name("input-0x0f"),
+    };
+    let (sender, receiver) = mpsc::channel();
+    let mut queue = CommandQueue::new(receiver);
+    sender.send(refresh(2)).unwrap();
+    sender.send(set.clone()).unwrap();
+    assert_eq!(queue.between_reads(1), BetweenReads::NewerRefresh);
+    sender.send(refresh(3)).unwrap();
+    drop(sender);
+
+    assert_eq!(queue.collect::<Vec<_>>(), [refresh(2), set, refresh(3)]);
+}
+
+#[test]
+fn a_refresh_absorbs_the_newer_refreshes_sent_right_after_it() {
+    let (sender, receiver) = mpsc::channel();
+    let queue = CommandQueue::new(receiver);
+    for generation in 1..=3 {
+        sender.send(refresh(generation)).unwrap();
+    }
+    drop(sender);
+
+    assert_eq!(queue.collect::<Vec<_>>(), [refresh(3)]);
 }
 
 fn refresh(generation: u64) -> WorkerCommand {

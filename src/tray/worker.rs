@@ -161,19 +161,17 @@ fn run_worker<E, EnumerateError, Wake>(
     EnumerateError: fmt::Display,
     Wake: Fn(),
 {
-    let mut pending = VecDeque::new();
+    let mut queue = CommandQueue::new(commands);
     // Capabilities are slow to read, so each monitor's are read once per
     // process; a failed read is not cached and is tried again.
     let mut capabilities = CapabilityCache::default();
-    while let Some(command) = next_command(&commands, &mut pending) {
+    while let Some(command) = queue.next() {
         match command {
             WorkerCommand::ReloadConfig(replacement) => config = replacement,
             WorkerCommand::Refresh {
                 generation,
                 operations,
             } => {
-                let (generation, operations) =
-                    coalesce_adjacent_refreshes(generation, operations, &commands, &mut pending);
                 if !refresh(
                     generation,
                     &operations,
@@ -181,8 +179,7 @@ fn run_worker<E, EnumerateError, Wake>(
                     &profiles,
                     &mut capabilities,
                     enumerate,
-                    &commands,
-                    &mut pending,
+                    &mut queue,
                     &events,
                     &wake,
                 ) {
@@ -235,8 +232,7 @@ fn refresh<E, EnumerateError, Wake>(
     profiles: &ProfileRegistry,
     capabilities: &mut CapabilityCache,
     enumerate: &mut E,
-    commands: &Receiver<WorkerCommand>,
-    pending: &mut VecDeque<WorkerCommand>,
+    queue: &mut CommandQueue,
     events: &Sender<WorkerEvent>,
     wake: &Wake,
 ) -> bool
@@ -280,10 +276,10 @@ where
 
     for (index, summary) in readable.into_iter().enumerate() {
         if index != 0 {
-            match collect_pending(generation, commands, pending) {
-                PendingAction::Continue => {}
-                PendingAction::NewerRefresh => return true,
-                PendingAction::Stop => return false,
+            match queue.between_reads(generation) {
+                BetweenReads::Continue => {}
+                BetweenReads::NewerRefresh => return true,
+                BetweenReads::Stop => return false,
             }
         }
 
@@ -308,85 +304,127 @@ where
     true
 }
 
-fn next_command(
-    commands: &Receiver<WorkerCommand>,
-    pending: &mut VecDeque<WorkerCommand>,
-) -> Option<WorkerCommand> {
-    pending.pop_front().or_else(|| commands.recv().ok())
+/// The worker's commands in the order they run: the order they were sent,
+/// except that refreshes made stale by a newer one are dropped.
+pub struct CommandQueue {
+    commands: Receiver<WorkerCommand>,
+    /// Commands taken from the channel during a refresh and not yet run.
+    pending: VecDeque<WorkerCommand>,
 }
 
-fn coalesce_adjacent_refreshes(
-    mut generation: u64,
-    mut operations: BTreeMap<MonitorId, u64>,
-    commands: &Receiver<WorkerCommand>,
-    pending: &mut VecDeque<WorkerCommand>,
-) -> (u64, BTreeMap<MonitorId, u64>) {
-    while let Ok(command) = commands.try_recv() {
-        match command {
-            WorkerCommand::Refresh {
-                generation: next_generation,
-                operations: next_operations,
-            } => {
-                generation = next_generation;
-                operations = next_operations;
-            }
-            other => {
-                pending.push_front(other);
-                break;
-            }
-        }
+impl Iterator for CommandQueue {
+    type Item = WorkerCommand;
+
+    fn next(&mut self) -> Option<WorkerCommand> {
+        self.next_command()
     }
-    (generation, operations)
 }
 
-enum PendingAction {
+/// What a refresh does after taking the commands sent during its last read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BetweenReads {
     Continue,
+    /// A newer refresh is queued: this one stops.
     NewerRefresh,
     Stop,
 }
 
-fn collect_pending(
-    current_generation: u64,
-    commands: &Receiver<WorkerCommand>,
-    pending: &mut VecDeque<WorkerCommand>,
-) -> PendingAction {
-    let mut drained = Vec::new();
-    while let Ok(command) = commands.try_recv() {
-        drained.push(command);
+impl CommandQueue {
+    #[must_use]
+    pub fn new(commands: Receiver<WorkerCommand>) -> Self {
+        Self {
+            commands,
+            pending: VecDeque::new(),
+        }
     }
 
-    if drained
-        .iter()
-        .any(|command| matches!(command, WorkerCommand::Stop))
-    {
-        return PendingAction::Stop;
-    }
-
-    let latest_refresh = drained.iter().rposition(|command| {
-        matches!(
-            command,
+    /// The next command to run, waiting for one; `None` once every sender is
+    /// gone.
+    fn next_command(&mut self) -> Option<WorkerCommand> {
+        let command = match self.pending.pop_front() {
+            Some(command) => command,
+            None => self.commands.recv().ok()?,
+        };
+        Some(match command {
+            // The channel holds only commands sent after the queued ones, so
+            // merging from it is safe only once nothing is queued.
             WorkerCommand::Refresh {
                 generation,
-                ..
-            } if *generation > current_generation
-        )
-    });
+                operations,
+            } if self.pending.is_empty() => self.coalesce(generation, operations),
+            other => other,
+        })
+    }
 
-    if let Some(latest_refresh) = latest_refresh {
-        for (index, command) in drained.into_iter().enumerate() {
+    /// The refresh to run in place of `generation`'s: the newest of the
+    /// refreshes sent right after it. A command sent between them stays
+    /// next.
+    fn coalesce(
+        &mut self,
+        mut generation: u64,
+        mut operations: BTreeMap<MonitorId, u64>,
+    ) -> WorkerCommand {
+        while let Ok(command) = self.commands.try_recv() {
             match command {
-                refresh @ WorkerCommand::Refresh { .. } if index == latest_refresh => {
-                    pending.push_back(refresh);
+                WorkerCommand::Refresh {
+                    generation: next_generation,
+                    operations: next_operations,
+                } => {
+                    generation = next_generation;
+                    operations = next_operations;
                 }
-                WorkerCommand::Refresh { .. } => {}
-                WorkerCommand::Stop => unreachable!("stop handled above"),
-                other => pending.push_back(other),
+                other => {
+                    self.pending.push_front(other);
+                    break;
+                }
             }
         }
-        PendingAction::NewerRefresh
-    } else {
-        pending.extend(drained);
-        PendingAction::Continue
+        WorkerCommand::Refresh {
+            generation,
+            operations,
+        }
+    }
+
+    /// Takes the commands sent during a read of refresh `current_generation`.
+    pub fn between_reads(&mut self, current_generation: u64) -> BetweenReads {
+        let mut drained = Vec::new();
+        while let Ok(command) = self.commands.try_recv() {
+            drained.push(command);
+        }
+
+        if drained
+            .iter()
+            .any(|command| matches!(command, WorkerCommand::Stop))
+        {
+            return BetweenReads::Stop;
+        }
+
+        let latest_refresh = drained.iter().rposition(|command| {
+            matches!(
+                command,
+                WorkerCommand::Refresh {
+                    generation,
+                    ..
+                } if *generation > current_generation
+            )
+        });
+
+        if let Some(latest_refresh) = latest_refresh {
+            for (index, command) in drained.into_iter().enumerate() {
+                match command {
+                    refresh @ WorkerCommand::Refresh { .. } if index == latest_refresh => {
+                        self.pending.push_back(refresh);
+                    }
+                    WorkerCommand::Refresh { .. } => {}
+                    WorkerCommand::Stop => unreachable!("stop handled above"),
+                    other => self.pending.push_back(other),
+                }
+            }
+            BetweenReads::NewerRefresh
+        } else {
+            self.pending.extend(drained);
+            BetweenReads::Continue
+        }
     }
 }
 
