@@ -71,12 +71,12 @@ fn zero_serial_uses_windows_instance_fallback() {
         Some("XG32UCWMG"),
         Some("0"),
         Some(0),
-        Some(r"DISPLAY\AUSAA06\5&386fcadc&0&UID45315"),
+        Some(r"DISPLAY\XEX0001\5&00000000&0&UID0"),
     );
 
     assert_eq!(
         MonitorId::from_identity(&monitor).as_str(),
-        "AUS-XG32UCWMG-DISPLAY-AUSAA06-5-386FCADC-0-UID45315"
+        "AUS-XG32UCWMG-DISPLAY-XEX0001-5-00000000-0-UID0"
     );
 }
 
