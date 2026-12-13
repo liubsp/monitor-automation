@@ -7,7 +7,7 @@ use monitor_automation::{
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
     profile::ProfileRegistry,
     tray::settings_controller::WorkerTarget,
-    tray::worker::{BetweenReads, CommandQueue, Worker, WorkerCommand, WorkerEvent},
+    tray::worker::{BetweenReads, CommandQueue, ReadBackWait, Worker, WorkerCommand, WorkerEvent},
 };
 use std::{
     collections::BTreeMap,
@@ -227,11 +227,15 @@ fn set_reenumerates_and_reports_the_actual_read_back_input() {
     let factory_threads = Arc::new(Mutex::new(Vec::new()));
     let devices = devices([0x0f]);
     devices[0].lock().expect("device").read_after_write = Some(0x11);
-    let worker = Worker::spawn(
+    let worker = Worker::spawn_with_read_back_wait(
         Config::default(),
         registry(),
         enumerator(Arc::clone(&devices), Arc::clone(&factory_threads), None),
         || {},
+        ReadBackWait {
+            interval: Duration::from_millis(1),
+            timeout: Duration::from_millis(20),
+        },
     );
 
     worker
@@ -259,6 +263,38 @@ fn set_reenumerates_and_reports_the_actual_read_back_input() {
         vec![(0x60, 0x1a)]
     );
     assert_eq!(factory_threads.lock().expect("factory threads").len(), 1);
+}
+
+#[test]
+fn a_set_waits_for_the_monitor_to_report_the_new_input() {
+    let devices = devices([0x0f]);
+    devices[0].lock().expect("device").stale_reads_after_write = 2;
+    let worker = Worker::spawn(
+        Config::default(),
+        registry(),
+        enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
+        || {},
+    );
+
+    worker
+        .send(WorkerCommand::SetInput {
+            generation: 1,
+            operation: 2,
+            monitor_id: monitor_id("ONE"),
+            input: name("input-0x1a"),
+        })
+        .expect("set");
+
+    assert!(matches!(
+        worker
+            .recv_timeout(Duration::from_secs(5))
+            .expect("set result"),
+        WorkerEvent::SetReadBack {
+            result: Ok(ref input),
+            ..
+        } if *input == Input::standard(0x1a)
+    ));
+    assert_eq!(devices[0].lock().expect("device").reads, 3);
 }
 
 #[test]
@@ -695,6 +731,8 @@ fn devices(values: impl IntoIterator<Item = u16>) -> Arc<Vec<Mutex<Device>>> {
                     capabilities_gate: None,
                     current,
                     read_after_write: None,
+                    stale_reads_after_write: 0,
+                    switching: None,
                     read_error: None,
                     write_error: None,
                     reads: 0,
@@ -712,6 +750,11 @@ struct Device {
     capabilities_gate: Option<Arc<ReadGate>>,
     current: u16,
     read_after_write: Option<u16>,
+    /// How many reads after a write still report the old input, as a monitor
+    /// does while it switches.
+    stale_reads_after_write: usize,
+    /// The input being switched to and the stale reads left.
+    switching: Option<(u16, usize)>,
     read_error: Option<DdcError>,
     write_error: Option<DdcError>,
     reads: usize,
@@ -755,6 +798,14 @@ impl DdcHandle for FakeHandle {
         if let Some(error) = device.read_error.clone() {
             return Err(error);
         }
+        match device.switching {
+            Some((target, 0)) => {
+                device.current = target;
+                device.switching = None;
+            }
+            Some((target, left)) => device.switching = Some((target, left - 1)),
+            None => {}
+        }
         Ok(DdcValue {
             current: device.current,
             maximum: 0x1a,
@@ -767,7 +818,12 @@ impl DdcHandle for FakeHandle {
             return Err(error);
         }
         device.writes.push((code, value));
-        device.current = device.read_after_write.unwrap_or(value);
+        let target = device.read_after_write.unwrap_or(value);
+        if device.stale_reads_after_write == 0 {
+            device.current = target;
+        } else {
+            device.switching = Some((target, device.stale_reads_after_write));
+        }
         Ok(())
     }
 }

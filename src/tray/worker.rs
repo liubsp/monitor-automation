@@ -12,8 +12,24 @@ use std::{
     panic::{self, AssertUnwindSafe},
     sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender, TryRecvError},
     thread::{self, JoinHandle, ThreadId},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// How a switch's read-back waits for the monitor to report the new input.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadBackWait {
+    pub interval: Duration,
+    pub timeout: Duration,
+}
+
+impl Default for ReadBackWait {
+    fn default() -> Self {
+        Self {
+            interval: Duration::from_millis(250),
+            timeout: Duration::from_secs(3),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerCommand {
@@ -76,8 +92,23 @@ impl Worker {
     pub fn spawn<E, EnumerateError, Wake>(
         config: Config,
         profiles: ProfileRegistry,
+        enumerate: E,
+        wake: Wake,
+    ) -> Self
+    where
+        E: FnMut() -> Result<Vec<DetectedMonitor>, EnumerateError> + Send + 'static,
+        EnumerateError: fmt::Display + 'static,
+        Wake: Fn() + Send + 'static,
+    {
+        Self::spawn_with_read_back_wait(config, profiles, enumerate, wake, ReadBackWait::default())
+    }
+
+    pub fn spawn_with_read_back_wait<E, EnumerateError, Wake>(
+        config: Config,
+        profiles: ProfileRegistry,
         mut enumerate: E,
         wake: Wake,
+        read_back_wait: ReadBackWait,
     ) -> Self
     where
         E: FnMut() -> Result<Vec<DetectedMonitor>, EnumerateError> + Send + 'static,
@@ -94,6 +125,7 @@ impl Worker {
                 command_receiver,
                 event_sender,
                 wake,
+                read_back_wait,
             );
         });
 
@@ -157,6 +189,7 @@ fn run_worker<E, EnumerateError, Wake>(
     commands: Receiver<WorkerCommand>,
     events: Sender<WorkerEvent>,
     wake: Wake,
+    read_back_wait: ReadBackWait,
 ) where
     E: FnMut() -> Result<Vec<DetectedMonitor>, EnumerateError>,
     EnumerateError: fmt::Display,
@@ -218,10 +251,9 @@ fn run_worker<E, EnumerateError, Wake>(
                             let set = service.set_input(monitor_id.as_str(), &input);
                             capabilities = service.capability_cache().clone();
                             set.map_err(|error| error.problem())?;
-                            service
-                                .get_input(monitor_id.as_str())
-                                .map(|reading| reading.input)
-                                .map_err(|error| error.problem())
+                            read_back(&mut service, &monitor_id, &input, read_back_wait, || {
+                                queue.stop_requested()
+                            })
                         })
                 })
                 .map_err(switch_failed)
@@ -241,6 +273,37 @@ fn run_worker<E, EnumerateError, Wake>(
             }
             WorkerCommand::Stop => return,
         }
+    }
+}
+
+/// Reads the input after a switch until the monitor reports `requested`, as
+/// it may report the old input for a while as it switches. On timeout or a
+/// stop request, the last read stands: the tray shows only what the monitor
+/// reports.
+fn read_back(
+    service: &mut MonitorService,
+    monitor_id: &MonitorId,
+    requested: &InputName,
+    wait: ReadBackWait,
+    mut stop_requested: impl FnMut() -> bool,
+) -> Result<Input, Problem> {
+    let deadline = Instant::now() + wait.timeout;
+    let mut last_input = None;
+    loop {
+        let read = service
+            .get_input(monitor_id.as_str())
+            .map(|reading| reading.input)
+            .map_err(|error| error.problem());
+        if let Ok(input) = &read {
+            if input.name() == *requested {
+                return read;
+            }
+            last_input = Some(input.clone());
+        }
+        if Instant::now() + wait.interval > deadline || stop_requested() {
+            return last_input.map_or(read, Ok);
+        }
+        thread::sleep(wait.interval);
     }
 }
 
