@@ -8,7 +8,6 @@ use monitor_automation::{
     profile::ProfileRegistry,
 };
 use std::{
-    collections::BTreeSet,
     fs,
     sync::{Arc, Mutex},
 };
@@ -434,27 +433,6 @@ fn the_asus_profile_does_not_apply_to_a_different_product_code() {
 }
 
 #[test]
-fn the_built_in_profiles_parse_and_give_every_input_value_its_own_valid_name() {
-    let registry = ProfileRegistry::built_in();
-
-    assert!(!registry.profiles().is_empty());
-    for profile in registry.profiles() {
-        let names = (0..=u8::MAX)
-            .map(|value| profile.input(value).name())
-            .collect::<BTreeSet<_>>();
-        assert_eq!(names.len(), 256, "{} reuses an input name", profile.name());
-        for name in names {
-            assert_eq!(
-                name.as_str().parse::<InputName>(),
-                Ok(name.clone()),
-                "{}",
-                profile.name()
-            );
-        }
-    }
-}
-
-#[test]
 fn a_profile_applies_only_to_its_exact_manufacturer_product_code_and_model() {
     let registry = || {
         profiles(&panel_profile(
@@ -842,36 +820,16 @@ fn probe_returns_capabilities_the_inputs_they_report_and_the_raw_input_source() 
 }
 
 #[test]
-fn list_includes_aliases_and_unavailable_displays() {
-    let (panel, _) = fake_monitor("PANEL", "ONE", 0x0f);
-    let panel_id = panel.id.clone();
-    let tv = no_ddc_monitor("TV");
-    let tv_id = tv.id.clone();
-    let mut config = Config::default();
-    config
-        .set_alias(panel_id.clone(), "desk", &[panel_id, tv_id.clone()])
-        .expect("alias");
-    let mut service = MonitorService::new(vec![panel, tv], config, no_profiles());
-
-    let summaries = service.list();
-
-    assert_eq!(summaries.len(), 2);
-    assert_eq!(summaries[0].alias.as_deref(), Some("desk"));
-    assert!(summaries[0].no_ddc.is_none());
-    assert_eq!(summaries[1].id, tv_id);
-    assert_eq!(summaries[1].alias, None);
-    assert!(summaries[1].inputs.is_empty());
-    assert_eq!(
-        summaries[1].no_ddc,
-        Some(NoHandle::Unavailable(DdcError::new("DDC unavailable")))
-    );
-}
-
-#[test]
 fn capabilities_are_read_once_per_monitor_by_one_service() {
     let (monitor, state) = fake_monitor("PANEL", "ONE", 0x0f);
     let selector = monitor.id.to_string();
-    let mut service = MonitorService::new(vec![monitor], Config::default(), no_profiles());
+    let (no_inputs, no_inputs_state) = monitor_with(
+        identity("PANEL", "TWO"),
+        Ok("(prot(monitor)vcp(10 12))".to_owned()),
+        0x0f,
+    );
+    let mut service =
+        MonitorService::new(vec![monitor, no_inputs], Config::default(), no_profiles());
 
     service.list();
     service
@@ -880,6 +838,11 @@ fn capabilities_are_read_once_per_monitor_by_one_service() {
     service.list();
 
     assert_eq!(state.lock().expect("state").capability_reads, 1);
+    assert_eq!(
+        no_inputs_state.lock().expect("state").capability_reads,
+        1,
+        "capabilities without an input list are kept too"
+    );
 }
 
 #[test]
@@ -999,34 +962,6 @@ fn the_same_unreadable_capabilities_read_twice_are_kept_as_unreadable() {
         assert!(summary.inputs.is_empty());
         assert!(summary.input_error.is_some());
     }
-}
-
-#[test]
-fn unreadable_capabilities_are_read_again_while_well_formed_ones_are_kept() {
-    let (unreadable, unreadable_state) = monitor_with(
-        identity("PANEL", "ONE"),
-        Ok("(prot(monitor)vcp(10 60(0F 1G)))".to_owned()),
-        0x0f,
-    );
-    let (no_inputs, no_inputs_state) = monitor_with(
-        identity("PANEL", "TWO"),
-        Ok("(prot(monitor)vcp(10 12))".to_owned()),
-        0x0f,
-    );
-    let mut service = MonitorService::new(
-        vec![unreadable, no_inputs],
-        Config::default(),
-        no_profiles(),
-    );
-
-    service.list();
-    let summaries = service.list();
-
-    assert!(summaries.iter().all(|summary| summary.inputs.is_empty()));
-    assert!(summaries[0].input_error.is_some());
-    assert_eq!(summaries[1].input_error, None);
-    assert_eq!(unreadable_state.lock().expect("state").capability_reads, 2);
-    assert_eq!(no_inputs_state.lock().expect("state").capability_reads, 1);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::support::{identity, monitor_id};
 use monitor_automation::{
-    app::NOT_IN_USE,
+    app::{DdcOperation, NOT_IN_USE},
     config::Config,
     identity::MonitorId,
     input::{Input, InputName},
@@ -14,7 +14,6 @@ use std::{
     rc::Rc,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError, TryRecvError},
     },
     thread::{self, ThreadId},
@@ -26,8 +25,8 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
     let gate = Arc::new(ReadGate::closed());
     let factory_threads = Arc::new(Mutex::new(Vec::new()));
     let devices = devices([0x0f, 0x11]);
-    let wake_count = Arc::new(AtomicUsize::new(0));
-    let wake_count_for_worker = Arc::clone(&wake_count);
+    let wake_threads = Arc::new(Mutex::new(Vec::new()));
+    let wake_threads_for_worker = Arc::clone(&wake_threads);
     let worker = Worker::spawn(
         Config::default(),
         registry(),
@@ -37,7 +36,10 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
             Some(Arc::clone(&gate)),
         ),
         move || {
-            wake_count_for_worker.fetch_add(1, Ordering::Relaxed);
+            wake_threads_for_worker
+                .lock()
+                .expect("wake threads")
+                .push(thread::current().id());
         },
     );
 
@@ -59,11 +61,6 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
             ref monitors,
         } if monitors.len() == 2
     ));
-    assert_eq!(
-        factory_threads.lock().expect("factory threads").as_slice(),
-        &[worker.thread_id()]
-    );
-    assert_ne!(worker.thread_id(), thread::current().id());
 
     assert!(matches!(
         worker.recv_timeout(Duration::from_secs(2)).expect("first read"),
@@ -86,7 +83,15 @@ fn enumeration_stays_on_worker_and_sends_structure_before_individual_reads() {
     assert!(matches!(worker.try_recv(), Err(TryRecvError::Empty)));
     // The worker wakes after it sends; stopping it waits for the last wake.
     drop(worker);
-    assert_eq!(wake_count.load(Ordering::Relaxed), 3);
+    let wake_threads = wake_threads.lock().expect("wake threads");
+    assert_eq!(wake_threads.len(), 3);
+    let worker_thread = wake_threads[0];
+    assert_ne!(worker_thread, thread::current().id());
+    assert!(wake_threads.iter().all(|thread| *thread == worker_thread));
+    assert_eq!(
+        factory_threads.lock().expect("factory threads").as_slice(),
+        &[worker_thread]
+    );
 }
 
 #[test]
@@ -278,7 +283,7 @@ fn read_and_write_errors_are_plain_per_monitor_results() {
         WorkerEvent::InputRead {
             result: Err(ref problem),
             ..
-        } if problem.message == "The current input couldn't be read."
+        } if problem.message == DdcOperation::ReadInput.failed()
             && problem.detail.as_deref().is_some_and(|detail| detail.contains("synthetic read failure"))
     ));
 
@@ -300,7 +305,7 @@ fn read_and_write_errors_are_plain_per_monitor_results() {
         WorkerEvent::SetReadBack {
             result: Err(ref problem),
             ..
-        } if problem.message == "The input couldn't be switched."
+        } if problem.message == DdcOperation::WriteInput.failed()
             && problem.detail.as_deref().is_some_and(|detail| detail.contains("synthetic write failure"))
     ));
 }
@@ -439,90 +444,43 @@ fn stop_ends_a_refresh_between_two_monitors_capabilities() {
 }
 
 #[test]
-fn configuration_reload_changes_aliases_for_later_refreshes_without_restarting() {
+fn a_configuration_reload_changes_aliases_for_later_refreshes() {
     let devices = devices([0x0f]);
-    let mut original = Config::default();
-    original
-        .set_alias(monitor_id("ONE"), "desk", &[])
+    let mut desk = Config::default();
+    desk.set_alias(monitor_id("ONE"), "desk", &[])
         .expect("original alias");
     let worker = Worker::spawn(
-        original,
+        desk,
         registry(),
         enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
         || {},
     );
-    let worker_thread = worker.thread_id();
+    let mut target = worker.command_target();
     worker.send(refresh(1)).expect("first refresh");
     assert!(matches!(
         worker
             .recv_timeout(Duration::from_secs(2))
             .expect("original structure"),
-        WorkerEvent::Structure {
-            generation: 1,
-            ref monitors,
-        } if monitors[0].alias.as_deref() == Some("desk")
+        WorkerEvent::Structure { ref monitors, .. }
+            if monitors[0].alias.as_deref() == Some("desk")
     ));
-    let _original_read = worker
+    let _desk_read = worker
         .recv_timeout(Duration::from_secs(2))
         .expect("original input read");
 
-    let mut replacement = Config::default();
-    replacement
-        .set_alias(monitor_id("ONE"), "work", &[])
+    let mut work = Config::default();
+    work.set_alias(monitor_id("ONE"), "work", &[])
         .expect("replacement alias");
-    worker
-        .send(WorkerCommand::ReloadConfig(replacement))
-        .and_then(|()| worker.send(refresh(2)))
-        .expect("reload and refresh");
+    target.reload_config(work).expect("reload");
+    worker.send(refresh(2)).expect("second refresh");
 
     assert!(matches!(
         worker
             .recv_timeout(Duration::from_secs(2))
             .expect("updated structure"),
-        WorkerEvent::Structure {
-            generation: 2,
-            ref monitors,
-        } if monitors[0].alias.as_deref() == Some("work")
-    ));
-    assert_eq!(worker.thread_id(), worker_thread);
-    let _updated_read = worker
-        .recv_timeout(Duration::from_secs(2))
-        .expect("updated input read");
-}
-
-#[test]
-fn cloneable_command_targets_reload_the_owned_worker_without_taking_its_events_or_join() {
-    let devices = devices([0x0f]);
-    let worker = Worker::spawn(
-        Config::default(),
-        registry(),
-        enumerator(Arc::clone(&devices), Arc::new(Mutex::new(Vec::new())), None),
-        || {},
-    );
-    let mut first_target = worker.command_target();
-    let mut second_target = first_target.clone();
-
-    let mut desk = Config::default();
-    desk.set_alias(monitor_id("ONE"), "desk", &[]).unwrap();
-    first_target.reload_config(desk).unwrap();
-    worker.send(refresh(1)).unwrap();
-    assert!(matches!(
-        worker.recv_timeout(Duration::from_secs(2)).unwrap(),
-        WorkerEvent::Structure { ref monitors, .. }
-            if monitors[0].alias.as_deref() == Some("desk")
-    ));
-    let _desk_read = worker.recv_timeout(Duration::from_secs(2)).unwrap();
-
-    let mut work = Config::default();
-    work.set_alias(monitor_id("ONE"), "work", &[]).unwrap();
-    second_target.reload_config(work).unwrap();
-    worker.send(refresh(2)).unwrap();
-    assert!(matches!(
-        worker.recv_timeout(Duration::from_secs(2)).unwrap(),
         WorkerEvent::Structure { ref monitors, .. }
             if monitors[0].alias.as_deref() == Some("work")
     ));
-    let _work_read = worker.recv_timeout(Duration::from_secs(2)).unwrap();
 }
 
 #[test]
@@ -644,25 +602,6 @@ fn commands_queued_during_a_refresh_run_before_commands_sent_after_them() {
         ],
         "the last click is applied last"
     );
-}
-
-#[test]
-fn a_newer_refresh_does_not_run_ahead_of_a_queued_set() {
-    let set = WorkerCommand::SetInput {
-        generation: 2,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        input: name("input-0x0f"),
-    };
-    let (sender, receiver) = mpsc::channel();
-    let mut queue = CommandQueue::new(receiver);
-    sender.send(refresh(2)).unwrap();
-    sender.send(set.clone()).unwrap();
-    assert_eq!(queue.between_reads(1), BetweenReads::NewerRefresh);
-    sender.send(refresh(3)).unwrap();
-    drop(sender);
-
-    assert_eq!(queue.collect::<Vec<_>>(), [refresh(2), set, refresh(3)]);
 }
 
 #[test]

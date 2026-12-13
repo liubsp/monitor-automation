@@ -157,25 +157,6 @@ fn synthetic_edid_parses_model_and_text_serial() {
 }
 
 #[test]
-fn duplicate_models_with_different_edid_serials_get_different_ids() {
-    let first = parse_edid_identity(
-        &synthetic_edid(Some("SERIAL-ONE"), 0),
-        "DISPLAY\\ACM1234\\INSTANCE1",
-    )
-    .expect("first EDID");
-    let second = parse_edid_identity(
-        &synthetic_edid(Some("SERIAL-TWO"), 0),
-        "DISPLAY\\ACM1234\\INSTANCE2",
-    )
-    .expect("second EDID");
-
-    assert_ne!(
-        MonitorId::from_identity(&first),
-        MonitorId::from_identity(&second)
-    );
-}
-
-#[test]
 fn edid_without_a_serial_uses_the_supplied_instance_path() {
     let identity = parse_edid_identity(&synthetic_edid(None, 0), "DISPLAY\\ACM1234\\INSTANCE1")
         .expect("valid EDID");

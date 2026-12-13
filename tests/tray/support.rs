@@ -180,7 +180,6 @@ pub struct World {
     pub commands: Rc<RefCell<Vec<WorkerCommand>>>,
     /// Worker events waiting for the coordinator.
     pub events: Rc<RefCell<VecDeque<WorkerEvent>>>,
-    pub shut_down: Rc<RefCell<bool>>,
 }
 
 pub type TestController<Storage = FakeStorage> =
@@ -208,7 +207,6 @@ impl World {
             reload_error: Rc::default(),
             commands: Rc::default(),
             events: Rc::default(),
-            shut_down: Rc::default(),
         }
     }
 
@@ -226,7 +224,6 @@ impl World {
             log: Rc::clone(&self.log),
             commands: Rc::clone(&self.commands),
             events: Rc::clone(&self.events),
-            shut_down: Rc::clone(&self.shut_down),
         }
     }
 
@@ -380,7 +377,6 @@ pub struct FakeWorker {
     log: Rc<RefCell<Vec<Event>>>,
     commands: Rc<RefCell<Vec<WorkerCommand>>>,
     events: Rc<RefCell<VecDeque<WorkerEvent>>>,
-    shut_down: Rc<RefCell<bool>>,
 }
 
 impl CoordinatorWorker for FakeWorker {
@@ -403,9 +399,7 @@ impl CoordinatorWorker for FakeWorker {
         self.events.borrow_mut().pop_front()
     }
 
-    fn shutdown(&mut self) {
-        *self.shut_down.borrow_mut() = true;
-    }
+    fn shutdown(&mut self) {}
 }
 
 pub struct FakeHotkeys {

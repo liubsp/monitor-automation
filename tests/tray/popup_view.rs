@@ -2,7 +2,7 @@ use crate::support::{
     HDMI_1, connected, generation, monitor_id, not_in_use, registration, summary, usb_c,
 };
 use monitor_automation::{
-    app::{DUPLICATED, NOT_IN_USE, Problem},
+    app::{AMBIGUOUS_HANDLE, DUPLICATED, DdcOperation, NO_DDC_RESPONSE, NOT_IN_USE, Problem},
     monitor::{DdcError, NoHandle},
     tray::{
         popup_state::PopupState,
@@ -80,16 +80,24 @@ fn monitors_without_ddc_or_input_switching_each_show_one_message_and_no_inputs()
         "GetCapabilitiesStringLength failed: synthetic I2C failure",
         0xC026_2582,
     ));
+    let mut mirrored = summary("SIX");
+    mirrored.inputs.clear();
+    mirrored.no_ddc = Some(NoHandle::Mirrored);
+    let mut ambiguous = summary("SEVEN");
+    ambiguous.inputs.clear();
+    ambiguous.no_ddc = Some(NoHandle::Ambiguous);
     let state = connected(vec![
         no_switching,
         no_ddc,
         unreadable,
         silent,
+        mirrored,
+        ambiguous,
         summary("FOUR"),
     ]);
 
     let sections = sections(&state);
-    let notices = sections[..4]
+    let notices = sections[..6]
         .iter()
         .map(|section| match &section.body {
             SectionBody::Notice(note) => note.clone(),
@@ -107,63 +115,26 @@ fn monitors_without_ddc_or_input_switching_each_show_one_message_and_no_inputs()
     assert_eq!(
         notices[2],
         Note {
-            text: "This monitor's inputs couldn't be read.".to_owned(),
+            text: DdcOperation::ReadCapabilities.failed().to_owned(),
             detail: Some("synthetic capabilities failure".to_owned()),
         },
         "another failure leads with a plain sentence and keeps the error as a detail"
     );
+    for (index, text) in [(3, NO_DDC_RESPONSE), (4, DUPLICATED), (5, AMBIGUOUS_HANDLE)] {
+        assert_eq!(
+            notices[index],
+            Note {
+                text: text.to_owned(),
+                detail: None,
+            }
+        );
+    }
+    assert!(sections[..6].iter().all(|section| section.error.is_none()));
     assert_eq!(
-        notices[3],
-        Note {
-            text: "This display doesn't respond to DDC/CI, so its input can't be switched. Some \
-                   displays have a DDC/CI setting in their menu."
-                .to_owned(),
-            detail: None,
-        }
-    );
-    assert!(sections[..4].iter().all(|section| section.error.is_none()));
-    assert_eq!(
-        rows(&sections[4].body).len(),
+        rows(&sections[6].body).len(),
         3,
         "other monitors keep their inputs"
     );
-}
-
-#[test]
-fn a_duplicated_display_says_why_its_input_cant_be_switched() {
-    let mut mirrored = summary("TV");
-    mirrored.inputs.clear();
-    mirrored.no_ddc = Some(NoHandle::Mirrored);
-
-    let sections = sections(&connected(vec![mirrored]));
-
-    assert_eq!(
-        sections[0].body,
-        SectionBody::Notice(Note {
-            text: "Windows is duplicating this display, so its input can't be switched.".to_owned(),
-            detail: None,
-        })
-    );
-}
-
-#[test]
-fn a_display_with_several_ddc_handles_says_why_its_input_cant_be_switched() {
-    let mut ambiguous = summary("TV");
-    ambiguous.inputs.clear();
-    ambiguous.no_ddc = Some(NoHandle::Ambiguous);
-
-    let sections = sections(&connected(vec![ambiguous]));
-
-    let SectionBody::Notice(note) = &sections[0].body else {
-        panic!("expected a notice, got {:?}", sections[0].body);
-    };
-    assert!(
-        note.text
-            .starts_with("Windows reports more than one DDC/CI connection")
-            && note.text.ends_with("its input can't be switched."),
-        "{note:?}"
-    );
-    assert_eq!(note.detail, None);
 }
 
 #[test]

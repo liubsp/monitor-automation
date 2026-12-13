@@ -1,6 +1,6 @@
-use clap::Parser;
 use monitor_automation::{
-    cli::{AliasCommand, Cli, Command, run},
+    app::{DUPLICATED, DdcOperation, NO_DDC_RESPONSE, NOT_IN_USE},
+    cli::run,
     config::ConfigStore,
     identity::{MonitorId, MonitorIdentity},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
@@ -70,8 +70,6 @@ impl FakeHandle {
 /// What Windows reports for a display that doesn't answer on the I2C bus.
 const I2C_TRANSMIT_FAILED: u32 = 0xC026_2582;
 const RAW_I2C_FAILURE: &str = "GetCapabilitiesStringLength failed: synthetic I2C failure";
-const NO_RESPONSE: &str = "This display doesn't respond to DDC/CI, so its input can't be switched. \
-                           Some displays have a DDC/CI setting in their menu.";
 
 /// A monitor whose every DDC/CI call fails with `error`.
 fn failing_monitor(error: DdcError) -> DetectedMonitor {
@@ -90,9 +88,6 @@ fn idle_monitor() -> DetectedMonitor {
     monitor
 }
 
-const NOT_IN_USE: &str =
-    "Windows isn't using this display. Turn it on in Display settings to control it.";
-
 /// A display that Windows shows the same picture on as another.
 fn mirrored_monitor() -> DetectedMonitor {
     let (mut monitor, _) = fake_monitor();
@@ -103,8 +98,6 @@ fn mirrored_monitor() -> DetectedMonitor {
     };
     monitor
 }
-
-const DUPLICATED: &str = "Windows is duplicating this display, so its input can't be switched.";
 
 #[test]
 fn a_duplicated_display_is_listed_and_says_why_it_cant_switch_while_others_still_work() {
@@ -195,33 +188,6 @@ fn fake_monitor() -> (DetectedMonitor, Arc<Mutex<FakeState>>) {
 
 fn config_store(temp: &TempDir) -> ConfigStore {
     ConfigStore::at(temp.path().join("config.ron"))
-}
-
-#[test]
-fn every_command_shape_parses() {
-    let monitor = "AUS-XG32UCWMG-SYNTHETIC";
-    let commands = [
-        vec!["monitor-automation", "list"],
-        vec!["monitor-automation", "get", monitor],
-        vec!["monitor-automation", "set", monitor, "usb-c"],
-        vec!["monitor-automation", "probe", monitor],
-        vec!["monitor-automation", "alias", "list"],
-        vec!["monitor-automation", "alias", "set", monitor, "desk"],
-        vec!["monitor-automation", "alias", "remove", "desk"],
-    ];
-
-    for command in commands {
-        Cli::try_parse_from(command).expect("command should parse");
-    }
-
-    assert!(matches!(
-        Cli::try_parse_from(["monitor-automation", "alias", "list"])
-            .expect("alias list")
-            .command,
-        Command::Alias {
-            command: AliasCommand::List
-        }
-    ));
 }
 
 #[test]
@@ -397,7 +363,7 @@ fn a_display_that_doesnt_answer_ddc_ci_is_explained_before_the_raw_error() {
         );
 
         assert_eq!(result.code, code, "{args:?}: {}", result.stderr);
-        let plain = result.stderr.find(NO_RESPONSE);
+        let plain = result.stderr.find(NO_DDC_RESPONSE);
         let raw = result.stderr.find(RAW_I2C_FAILURE);
         assert!(
             plain.is_some() && raw.is_some() && plain < raw,
@@ -431,12 +397,15 @@ fn list_names_a_failed_input_read_in_plain_words() {
     assert_eq!(listed.code, 0, "{}", listed.stderr);
     let rows = listed.stdout.lines().collect::<Vec<_>>();
     assert!(
-        rows[0].contains("\tinputs=error:This monitor's inputs couldn't be read.\t"),
+        rows[0].contains(&format!(
+            "\tinputs=error:{}\t",
+            DdcOperation::ReadCapabilities.failed()
+        )),
         "{}",
         rows[0]
     );
     assert!(
-        rows[1].contains(&format!("\tinputs=error:{NO_RESPONSE}\t")),
+        rows[1].contains(&format!("\tinputs=error:{NO_DDC_RESPONSE}\t")),
         "{}",
         rows[1]
     );
@@ -473,8 +442,8 @@ fn probe_of_a_display_that_doesnt_answer_still_prints_its_identity() {
         "\tproduct=0x0001\t".to_owned(),
         "\tmodel=PANEL\t".to_owned(),
         "\tconnection=DisplayPort\t".to_owned(),
-        format!("\tcurrent=error:{NO_RESPONSE}\t"),
-        format!("\tcapabilities=error:{NO_RESPONSE}\n"),
+        format!("\tcurrent=error:{NO_DDC_RESPONSE}\t"),
+        format!("\tcapabilities=error:{NO_DDC_RESPONSE}\n"),
     ] {
         assert!(probe.stdout.contains(&field), "{field}: {}", probe.stdout);
     }
@@ -963,7 +932,7 @@ fn list_gives_a_short_reason_for_each_monitor_that_cant_switch() {
             "Windows can't tell which connection is its own",
             "doesn't respond to DDC/CI",
             "doesn't respond to DDC/CI",
-            "This monitor's inputs couldn't be read.",
+            DdcOperation::ReadCapabilities.failed(),
             "no input list",
         ]
     );

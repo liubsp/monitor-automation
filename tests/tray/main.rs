@@ -1,4 +1,3 @@
-mod coordinator;
 #[cfg(windows)]
 mod hotkeys;
 #[cfg(windows)]

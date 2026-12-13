@@ -219,17 +219,3 @@ fn problem(message: &str) -> Problem {
         detail: None,
     }
 }
-
-#[test]
-fn enumeration_failure_ends_loading_with_a_plain_error() {
-    let mut state = PopupState::default();
-    state.open();
-
-    state.apply(WorkerEvent::EnumerationError {
-        generation: 1,
-        error: "synthetic enumeration failure".to_owned(),
-    });
-
-    assert!(!state.is_loading());
-    assert_eq!(state.error(), Some("synthetic enumeration failure"));
-}

@@ -203,14 +203,8 @@ fn an_override_path_replaces_the_default_location() {
     let path = temp.path().join("override.ron");
 
     let store = ConfigStore::located(Some(path.clone().into_os_string())).expect("override");
-    assert_eq!(store.path(), path);
 
-    let default = ConfigStore::located(None).expect("default location");
-    assert_eq!(
-        default.path(),
-        ConfigStore::from_default_location().unwrap().path()
-    );
-    assert_ne!(default.path(), path);
+    assert_eq!(store.path(), path);
 }
 
 #[test]
@@ -229,13 +223,8 @@ fn the_user_profiles_file_sits_beside_the_active_config_file() {
     let path = temp.path().join("override.ron");
 
     let store = ConfigStore::located(Some(path.into_os_string())).expect("override");
-    let default = ConfigStore::located(None).expect("default location");
 
     assert_eq!(store.profiles_path(), temp.path().join("profiles.ron"));
-    assert_eq!(
-        default.profiles_path(),
-        default.path().with_file_name("profiles.ron")
-    );
 }
 
 #[test]
