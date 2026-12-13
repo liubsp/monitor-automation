@@ -35,6 +35,7 @@ use crate::{
         windows::{
             appearance,
             capture::KeyCapture,
+            icon,
             popup::{NativePopup, cursor, double_click_time},
             runtime::{self, Log, NativeRuntime, RuntimeRequest},
             shell,
@@ -100,6 +101,7 @@ pub fn run(log: Log) -> Result<(), String> {
         popup: PopupWindow::new(double_click_time()),
         settings: SettingsWindow::new(),
         settings_anchor: None,
+        settings_icon_stale: false,
         capture: NativeCapture::default(),
         look_revision: 0,
         applied: HashMap::new(),
@@ -127,6 +129,9 @@ struct TrayApp {
     /// The popup's anchor when it asked for Settings, so a new Settings
     /// window opens on the icon's monitor.
     settings_anchor: Option<Anchor>,
+    /// The system settings changed, so an open Settings window sets its icon
+    /// again for the taskbar's theme.
+    settings_icon_stale: bool,
     capture: NativeCapture,
 }
 
@@ -253,11 +258,16 @@ impl TrayApp {
             return;
         };
         self.capture.waker.get_or_insert_with(|| ui.waker());
-        if !self.settings.is_open()
+        let opening = !self.settings.is_open();
+        if (opening || self.settings_icon_stale)
             && let Some(window) = window_handle(ui)
         {
-            place_settings(window, self.settings_anchor.take().as_ref());
+            icon::show_app_icon(window);
+            if opening {
+                place_settings(window, self.settings_anchor.take().as_ref());
+            }
         }
+        self.settings_icon_stale = false;
         let fatal = self
             .settings
             .ui(ui, &self.look, runtime.coordinator_mut(), &mut self.capture);
@@ -354,7 +364,11 @@ impl App for TrayApp {
                         },
                     );
                 }
-                RuntimeRequest::SettingsChanged => self.refresh_look(app),
+                RuntimeRequest::SettingsChanged => {
+                    self.settings_icon_stale = true;
+                    self.refresh_look(app);
+                    app.waker().wake();
+                }
                 RuntimeRequest::DisplaysChanged => self.refresh_popup(app),
                 RuntimeRequest::Exit => return self.exit(app, None),
                 RuntimeRequest::Fatal(error) => return self.exit(app, Some(error)),

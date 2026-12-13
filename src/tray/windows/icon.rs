@@ -4,7 +4,7 @@ use std::mem;
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::{
     Win32::{
-        Foundation::{HWND, WPARAM},
+        Foundation::{HWND, LPARAM, WPARAM},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::{LIM_SMALL, LoadIconMetric},
@@ -13,11 +13,59 @@ use windows::{
                 NIM_SETVERSION, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
                 Shell_NotifyIconGetRect, Shell_NotifyIconW,
             },
-            WindowsAndMessaging::{DestroyIcon, HICON},
+            WindowsAndMessaging::{
+                DestroyIcon, GetSystemMetrics, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED,
+                LoadImageW, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW,
+                WM_SETICON,
+            },
         },
     },
     core::{Error, PCWSTR, Result},
 };
+
+/// Gives a window the app icon in its title bar and taskbar button, at the
+/// system's large and small icon sizes.
+pub fn show_app_icon(window: isize) {
+    let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
+        return;
+    };
+    let name = PCWSTR(usize::from(icon_resource()) as *const u16);
+    let hwnd = HWND(window as *mut _);
+    for (kind, width, height) in [
+        (ICON_BIG, SM_CXICON, SM_CYICON),
+        (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+    ] {
+        // Shared icons belong to the system and are never destroyed.
+        let icon = unsafe {
+            LoadImageW(
+                Some(module.into()),
+                name,
+                IMAGE_ICON,
+                GetSystemMetrics(width),
+                GetSystemMetrics(height),
+                LR_SHARED,
+            )
+        };
+        if let Ok(icon) = icon {
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    WM_SETICON,
+                    Some(WPARAM(kind as usize)),
+                    Some(LPARAM(icon.0 as isize)),
+                );
+            }
+        }
+    }
+}
+
+fn icon_resource() -> u16 {
+    if appearance::light_taskbar() {
+        ICON_LIGHT_TASKBAR
+    } else {
+        ICON_DARK_TASKBAR
+    }
+}
 
 /// The icon resources, drawn for a light and a dark taskbar.
 const ICON_LIGHT_TASKBAR: u16 = 101;
@@ -58,11 +106,7 @@ impl NotifyIcon {
     /// Loads the image for the taskbar's theme at the small-icon size for the
     /// current DPI, keeping the previous one if loading fails.
     fn load_image(&mut self) {
-        let resource = if appearance::light_taskbar() {
-            ICON_LIGHT_TASKBAR
-        } else {
-            ICON_DARK_TASKBAR
-        };
+        let resource = icon_resource();
         let Ok(module) = (unsafe { GetModuleHandleW(None) }) else {
             return;
         };
