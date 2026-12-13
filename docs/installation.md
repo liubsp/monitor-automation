@@ -1,19 +1,43 @@
 # Installation and startup
 
-There are no prebuilt downloads yet. You build both programs from source,
-copy them into one folder, and start the tray app from there.
+Download the prebuilt programs from GitHub Releases, or build them from
+source. Either way, you put both programs in one folder and start the tray
+app from there.
 
 ## Requirements
 
-To run the programs:
-
-- Windows. The tray app and the monitor commands run only on Windows; macOS
-  is [planned](macos.md).
+- 64-bit Windows. The tray app and the monitor commands run only on
+  Windows; macOS is [planned](macos.md).
 - A monitor and connection that support DDC/CI. Some monitors ship with
   DDC/CI turned off in their on-screen menu, and some docks and adapters
   don't pass it through.
 
-To build them:
+## Download
+
+1. Open the [latest release](https://github.com/liubsp/monitor-automation/releases/latest)
+   and download `monitor-automation-<version>-windows-x64.zip`.
+2. Create a folder where the programs can stay, such as
+   `%LOCALAPPDATA%\Programs\Monitor Automation\`.
+3. Extract the archive into that folder. In File Explorer, right-click the
+   archive, choose **Extract All**, and enter the folder's path. The folder
+   then holds `monitor-automation-tray.exe`, the tray app,
+   `monitor-automation.exe`, the command-line tool, `LICENSE`, and
+   `THIRD-PARTY-NOTICES.txt`, the licences of the open-source packages the
+   programs include.
+4. [Add the folder to your `Path`](#add-the-folder-to-your-path).
+
+To check that the download is intact, also download the `.sha256` file from
+the release. It holds the archive's SHA-256 hash; compare it with the hash
+any checksum tool computes for the archive you downloaded.
+
+The programs aren't signed, so the first time you start the tray app,
+Windows SmartScreen may say "Windows protected your PC" and name an unknown
+publisher. Choose **More info**, then **Run anyway**. Windows asks once per
+downloaded file.
+
+## Build from source
+
+You need:
 
 - [Git](https://git-scm.com/downloads), to get the source.
 - Rust 1.89 or later, installed with rustup. Download and run
@@ -26,48 +50,25 @@ To build them:
   Windows SDK.
 
 Open a new terminal after rustup finishes, so that `cargo` is on your
-`Path`.
-
-## Get the source
+`Path`. Then get the source and build it:
 
 ```text
 git clone https://github.com/liubsp/monitor-automation.git
 cd monitor-automation
-```
-
-## Build
-
-```text
 cargo build --release --locked
 ```
 
-This builds two programs in `target/release/`:
+This builds `monitor-automation-tray.exe` and `monitor-automation.exe` in
+`target\release\`. Both programs are in one package, so the command-line tool
+also needs Rust 1.89 and compiles the CPUI user-interface library, even
+though it never uses it. Splitting the package into a workspace would remove
+both costs.
 
-- `monitor-automation-tray.exe`, the tray app. It opens no console window.
-- `monitor-automation.exe`, the command-line tool.
+Each program is a single executable with no other files. Create a folder
+such as `%LOCALAPPDATA%\Programs\Monitor Automation\`, copy both executables
+into it, and [add it to your `Path`](#add-the-folder-to-your-path).
 
-Both programs are in one package, so the command-line tool also needs Rust
-1.89 and compiles the CPUI user-interface library, even though it never uses
-it. Splitting the package into a workspace would remove both costs.
-
-## Install
-
-Each program is a single executable with no other files.
-
-1. Create a folder where the programs can stay, such as
-   `%LOCALAPPDATA%\Programs\Monitor Automation\`.
-2. Copy `monitor-automation-tray.exe` and `monitor-automation.exe` from
-   `target\release\` into it.
-3. Add the folder to your `Path`, so that `monitor-automation` works in any
-   terminal. Open Start, search for "Edit environment variables for your
-   account", and open it. Under the user variables, select `Path`, choose
-   **Edit**, then **New**, and enter the folder's full path. Choose **OK** in
-   both windows.
-
-Terminals that were already open keep the old `Path`. Open a new one to use
-`monitor-automation`.
-
-Instead of steps 1 to 3, you can run this in the source folder:
+Instead, you can run this in the source folder:
 
 ```text
 cargo install --path . --locked
@@ -77,10 +78,20 @@ It builds both programs and copies them into Cargo's binary directory. The
 rustup installer already added that directory to your `Path`, so no `Path`
 change is needed.
 
+## Add the folder to your Path
+
+Adding the folder to your `Path` lets `monitor-automation` work in any
+terminal. Open Start, search for "Edit environment variables for your
+account", and open it. Under the user variables, select `Path`, choose
+**Edit**, then **New**, and enter the folder's full path. Choose **OK** in
+both windows.
+
+Terminals that were already open keep the old `Path`. Open a new one to use
+`monitor-automation`.
+
 The tray app's startup entry points at the tray executable wherever it is,
 so decide on the folder before you turn on
 [Start with Windows](#start-with-windows).
-
 ## First start
 
 Start `monitor-automation-tray.exe` from its folder, for example by
@@ -90,7 +101,7 @@ area of the taskbar.
 Windows may put a new icon in the overflow menu, behind the up arrow. To keep
 it visible, open Windows Settings, go to **Personalization**, then
 **Taskbar**, expand **Other system tray icons**, and turn on the entry for the
-app. Windows lists it by its file name, `monitor-automation-tray.exe`. You can
+app, listed as **Monitor Automation**. You can
 also drag the icon from the overflow menu onto the taskbar.
 
 Click the icon to open the popup. It lists each monitor with its inputs; see
@@ -130,20 +141,17 @@ other command, Settings says so, and only turning the switch on replaces it.
 ## Update
 
 1. Choose **Exit** in the popup.
-2. In the source folder, get the new source and build it:
-
-   ```text
-   git pull
-   cargo build --release --locked
-   ```
-
-3. Copy both executables from `target\release\` over the ones in your
-   install folder.
-4. Start `monitor-automation-tray.exe` again.
+2. Replace the programs in your install folder:
+   - From a download: download the new archive and extract it into the
+     install folder, replacing the files that are there.
+   - From source: in the source folder, run `git pull` and
+     `cargo build --release --locked`, then copy both executables from
+     `target\release\` over the ones in your install folder. If you
+     installed with `cargo install`, run it again instead.
+3. Start `monitor-automation-tray.exe` again.
 
 The startup entry still points at the same path, and your aliases, shortcuts,
-and profiles stay as they are. If you installed with `cargo install`, run it
-again after you exit the tray app instead of steps 2 and 3.
+and profiles stay as they are.
 
 ## Uninstall
 

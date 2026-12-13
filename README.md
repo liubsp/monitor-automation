@@ -11,20 +11,16 @@ reports its inputs through DDC/CI, with no other monitor software installed.
 
 ## Quick start
 
-You need Git, and Rust 1.89 or later from [rustup](https://rustup.rs/) with
-the Microsoft C++ build tools. Get the source and build both programs:
+Download `monitor-automation-<version>-windows-x64.zip` from the
+[latest release](https://github.com/liubsp/monitor-automation/releases/latest)
+and extract it into a folder of its own, such as
+`%LOCALAPPDATA%\Programs\Monitor Automation\`. Add that folder to your user
+`Path` to use the command line. The programs aren't signed, so Windows
+SmartScreen may warn about an unknown publisher the first time; choose
+**More info**, then **Run anyway**.
 
-```text
-git clone https://github.com/liubsp/monitor-automation.git
-cd monitor-automation
-cargo build --release --locked
-```
-
-Copy `monitor-automation-tray.exe` and `monitor-automation.exe` from
-`target\release\` into a folder of their own, such as
-`%LOCALAPPDATA%\Programs\Monitor Automation\`, and add that folder to your
-user `Path`. [Installation](docs/installation.md) has the full steps, along
-with how to update and uninstall.
+[Installation](docs/installation.md) has the full steps, how to build from
+source instead, and how to update and uninstall.
 
 Start `monitor-automation-tray.exe`. Click its tray icon to see each
 monitor's inputs, and click an input to switch to it. Use Settings in the
