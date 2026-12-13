@@ -1,0 +1,2 @@
+# The release scripts and templates run in sh, which rejects CRLF line endings.
+/release/** text eol=lf
