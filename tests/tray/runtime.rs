@@ -28,8 +28,9 @@ use windows::Win32::{
     UI::{
         Shell::NIN_SELECT,
         WindowsAndMessaging::{
-            MSG, PM_REMOVE, PeekMessageW, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONDBLCLK,
-            WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+            MSG, PM_REMOVE, PeekMessageW, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY,
+            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+            WM_SETTINGCHANGE,
         },
     },
 };
@@ -258,6 +259,19 @@ fn a_settings_change_refreshes_the_icon_and_reaches_the_ui() {
     harness.queue.push(NativeEvent::SettingsChanged);
     assert_eq!(runtime.drain(), vec![RuntimeRequest::SettingsChanged]);
     assert_eq!(harness.icon.borrow().refreshes, 1);
+}
+
+#[test]
+fn a_display_change_reaches_the_ui_to_refresh_the_popup() {
+    let queue = EventQueue::new(|| {});
+    let mut window = window_state(&queue);
+    assert!(window.handle(WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0), Instant::now()));
+    assert_eq!(drain(&queue), vec![NativeEvent::DisplaysChanged]);
+
+    let harness = Harness::new(Ok(Config::default()));
+    let mut runtime = harness.runtime();
+    harness.queue.push(NativeEvent::DisplaysChanged);
+    assert_eq!(runtime.drain(), vec![RuntimeRequest::DisplaysChanged]);
 }
 
 #[test]

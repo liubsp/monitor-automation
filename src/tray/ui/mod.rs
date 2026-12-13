@@ -189,6 +189,22 @@ impl TrayApp {
         }
     }
 
+    /// Reads the monitors again for a shown popup and has it drawn anew; a
+    /// hidden popup reads them when it shows.
+    fn refresh_popup(&mut self, app: &mut AppControl<'_>) {
+        let Some(runtime) = self.runtime.as_mut() else {
+            return;
+        };
+        if !app.is_window_visible(popup_window()) {
+            return;
+        }
+        (self.log)("displays changed; popup refreshed");
+        match runtime.coordinator_mut().open_popup() {
+            Ok(()) => app.waker().wake(),
+            Err(error) => self.exit(app, Some(error)),
+        }
+    }
+
     /// Applies a changed look to the window being drawn.
     fn apply_look(&mut self, ui: &mut Ui<'_>) {
         let applied = self.applied.entry(ui.window()).or_insert(0);
@@ -339,6 +355,7 @@ impl App for TrayApp {
                     );
                 }
                 RuntimeRequest::SettingsChanged => self.refresh_look(app),
+                RuntimeRequest::DisplaysChanged => self.refresh_popup(app),
                 RuntimeRequest::Exit => return self.exit(app, None),
                 RuntimeRequest::Fatal(error) => return self.exit(app, Some(error)),
             }

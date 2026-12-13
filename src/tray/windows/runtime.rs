@@ -44,8 +44,8 @@ use windows::{
                 GetWindowLongPtrW, GetWindowThreadProcessId, MB_ICONERROR, MB_OK, MSGFLT_ALLOW,
                 MessageBoxW, PostMessageW, RegisterClassW, RegisterWindowMessageW,
                 SetForegroundWindow, SetWindowLongPtrW, UnregisterClassW, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_HOTKEY, WM_LBUTTONDBLCLK,
-                WM_MOUSEMOVE, WM_NCCREATE, WM_SETTINGCHANGE, WNDCLASSW,
+                WINDOW_STYLE, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY,
+                WM_LBUTTONDBLCLK, WM_MOUSEMOVE, WM_NCCREATE, WM_SETTINGCHANGE, WNDCLASSW,
             },
         },
     },
@@ -82,6 +82,9 @@ pub enum NativeEvent {
     Reopen,
     /// A system setting changed, such as the theme or the accent color.
     SettingsChanged,
+    /// A display was added, removed, or changed mode, as when a monitor
+    /// switches away from this computer's input and back.
+    DisplaysChanged,
     Exit,
     Fatal(String),
 }
@@ -218,6 +221,7 @@ impl WindowState {
             WM_CLOSE => NativeEvent::Exit,
             REOPEN_MESSAGE => NativeEvent::Reopen,
             WM_SETTINGCHANGE => NativeEvent::SettingsChanged,
+            WM_DISPLAYCHANGE => NativeEvent::DisplaysChanged,
             message if message == self.taskbar_created => NativeEvent::TaskbarCreated,
             _ => return false,
         };
@@ -274,6 +278,9 @@ pub enum RuntimeRequest {
     },
     /// A system setting changed; the look may follow it.
     SettingsChanged,
+    /// The displays changed: a shown popup reads its monitors again and draws
+    /// anew, since frames drawn while its display was gone never showed.
+    DisplaysChanged,
     Exit,
     Fatal(String),
 }
@@ -370,6 +377,7 @@ where
                     }
                     requests.push(RuntimeRequest::SettingsChanged);
                 }
+                NativeEvent::DisplaysChanged => requests.push(RuntimeRequest::DisplaysChanged),
                 NativeEvent::Exit => requests.push(RuntimeRequest::Exit),
                 NativeEvent::Fatal(error) => requests.push(RuntimeRequest::Fatal(error)),
             }

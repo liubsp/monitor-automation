@@ -30,8 +30,9 @@ The popup has one card per connected monitor:
 
 ### Current input
 
-Every time the popup opens, the app looks for added or removed monitors and
-reads each monitor's current input again. Until that read returns, no row is
+Every time the popup opens, and whenever Windows reports a display change while
+it is shown, the app looks for added or removed monitors and reads each
+monitor's current input again. Until that read returns, no row is
 marked. When it returns, the current input gets a marker. If a read fails,
 the card shows the error and no marker.
 
