@@ -1,13 +1,19 @@
 #!/bin/sh
 # Builds "Monitor Automation.app" into the directory named by the first
-# argument, replacing a bundle that is there. The bundle holds both programs
-# and has an ad hoc signature, which is enough on this Mac: for others it would
-# need a Developer ID signature and notarization.
+# argument, replacing a bundle that is there. The bundle holds both programs, and
+# the third-party notices if the second argument names them, as a copy that is
+# passed on needs. It has an ad hoc signature, which is enough on this Mac; on
+# others macOS asks before it opens the app, without a Developer ID signature
+# and notarization.
 set -eu
 
-[ $# -eq 1 ] || { echo "usage: $0 <output directory>" >&2; exit 2; }
+[ $# -eq 1 ] || [ $# -eq 2 ] || {
+    echo "usage: $0 <output directory> [<third-party notices>]" >&2
+    exit 2
+}
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
+notices=${2:+$(cd "$(dirname "$2")" && pwd)/$(basename "$2")}
 cd "$(dirname "$0")/.."
 
 built=$(cargo build --release --locked --message-format=json-render-diagnostics |
@@ -23,6 +29,7 @@ for program in monitor-automation-tray monitor-automation; do
     cp "$(printf '%s\n' "$built" | grep "/$program\$")" "$app/Contents/MacOS/"
 done
 cp LICENSE "$app/Contents/Resources/"
+[ -z "$notices" ] || cp "$notices" "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
 cargo run --release --quiet --locked --example macos_icon -- "$work/AppIcon.iconset"
 iconutil --convert icns --output "$app/Contents/Resources/AppIcon.icns" "$work/AppIcon.iconset"
 

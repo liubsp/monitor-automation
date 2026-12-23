@@ -12,7 +12,6 @@ accepted = [
     "CC0-1.0",
     "OFL-1.1",
 ]
-targets = ["x86_64-pc-windows-msvc"]
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 private = { ignore = true }

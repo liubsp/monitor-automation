@@ -126,16 +126,24 @@ cargo run --example screenshots -- docs/images/macos
 ## Releases
 
 To release a version, raise `version` in `Cargo.toml`, wait for CI to pass on
-`main`, and push the tag `v<version>`. `.github/workflows/release.yml` then
-builds the Windows programs, collects the licences of their packages with
-`release/third-party-notices.sh`, and publishes the archive and its SHA-256 hash
-as a GitHub release. The workflow runs no tests. Started by hand, it builds the
-same archive as a workflow artifact and publishes nothing, which shows a licence
-problem before the tag does.
+`main`, and push an annotated tag `v<version>`, whose text becomes the text of
+the release. `.github/workflows/release.yml` then builds the programs for both
+systems and publishes a GitHub release with:
 
-There is no macOS release: an app for other Macs needs a Developer ID signature
-and notarization. `release/macos-app.sh` builds the bundle for the Mac it runs
-on, with an icon that `examples/macos_icon.rs` draws.
+- the Windows installer, which `release/windows-installer.nsi` describes, and an
+  archive with the same files. NSIS makes the installer, since its licence is
+  among those the project accepts;
+- the macOS app in an archive. `release/macos-app.sh` builds the bundle, with an
+  icon that `examples/macos_icon.rs` draws. It isn't notarized, which would need
+  an Apple Developer ID;
+- the hashes of these files in `SHA256SUMS`.
+
+Each download holds the licences of the packages the programs use, collected by
+`release/third-party-notices.sh`. The workflow installs, updates and uninstalls
+with the installer before it publishes, but runs no other tests. A change to the
+workflow, `about.toml` or the files in `release/`, or starting the workflow by
+hand, makes the same files as workflow artifacts and publishes nothing, which
+shows a problem before the tag does.
 
 ## Checks
 
