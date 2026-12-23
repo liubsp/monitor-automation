@@ -1,7 +1,7 @@
 # Configuration
 
 The tray app and the command line share one configuration file, `config.ron`.
-It holds each monitor's alias and shortcuts. Settings and the `alias`
+It holds each monitor's alias and shortcuts, and OLED protection. Settings and the `alias`
 commands write it; you rarely need to edit it by hand.
 
 ## Location
@@ -24,7 +24,8 @@ configuration, the macOS app keeps an empty `tray.lock` that stops a second
 copy from starting.
 
 The format is the same on both systems, so you can copy the file between them.
-The aliases and shortcuts of a monitor that reports no serial number don't carry
+The rules for apps don't carry over, since each system names apps in its own
+way. The aliases and shortcuts of a monitor that reports no serial number don't carry
 over, since its stable ID then differs between the systems.
 
 A missing file counts as an empty configuration.
@@ -57,6 +58,31 @@ The file is [RON](https://github.com/ron-rs/ron). For example:
 - `shortcuts` maps an input name to a shortcut. A shortcut stays with the
   stable ID, so renaming an alias does not affect it. No two entries may
   share a shortcut. See [Shortcuts](tray.md#shortcuts) for the syntax.
+
+Once OLED protection is changed in Settings, the file also has a section for it:
+
+```text
+    protection: (
+        enabled: true,
+        black_after_seconds: Some(300),
+        off_after_seconds: Some(1800),
+        other_apps: WhenWatching,
+        apps: {
+            "com.example.meeting": (name: "Example Meeting", access: Allow),
+        },
+    ),
+```
+
+- `black_after_seconds` and `off_after_seconds` are how long nobody uses the
+  computer before the screen goes black and before the displays turn off:
+  `Some` with at least 10 seconds, or `None` for never.
+- `other_apps` is `WhenWatching`, `Never` or `Always`: when an app without a
+  rule may keep the screen on. See
+  [OLED protection](tray.md#oled-protection).
+- `apps` maps an app to `Allow` or `Block`. On macOS its key is the bundle
+  identifier, or the name of a command-line tool; on Windows it is the
+  program's file name in lower case, such as `player.exe`. `name` is only
+  shown.
 
 Writes go to a temporary file first and then replace `config.ron`, so a
 failed write leaves the old file intact.

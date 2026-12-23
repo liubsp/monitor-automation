@@ -5,6 +5,10 @@ a tray or menu-bar icon, a global keyboard shortcut, or the command line. It
 works with any monitor that reports its inputs through DDC/CI, with no other
 monitor software installed.
 
+It also protects OLED monitors: when nobody uses the computer, the screen goes
+black or turns off, even if an app keeps the computer awake, but not during a
+video, a call or a game. See [OLED protection](docs/tray.md#oled-protection).
+
 | | Light | Dark |
 | --- | --- | --- |
 | Popup on Windows | ![Popup on Windows, light theme](docs/images/popup-light.png) | ![Popup on Windows, dark theme](docs/images/popup-dark.png) |

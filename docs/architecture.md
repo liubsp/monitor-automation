@@ -20,6 +20,10 @@ These modules contain no platform code and serve both programs:
   VCP `0x60`. It also caches each monitor's capabilities, because reading
   them is slow.
 - `cli`: the command-line tool, on top of `MonitorService`.
+- `protection`: OLED protection. `policy` decides which apps may keep the
+  screen on, `guard` when the screen goes black, turns off and wakes, and
+  `protector` runs the guard on a timer. They see the computer only through the
+  `System` trait, so tests run them on a simulated one with its own clock.
 
 `backend::windows` finds monitors through the Windows display topology and
 the physical-monitor API, and talks DDC/CI through Windows calls. No other
@@ -78,6 +82,16 @@ the popup window's placement beside the icon. On Windows a hidden window's
 procedure queues the events; on macOS an Objective-C observer does, and a Carbon
 event handler for the hotkeys. No panic or error leaves any of them. On macOS the app is an accessory without a Dock icon, and
 gives the focus back to the app used before once none of its windows has it.
+
+`tray::macos::protection` and `tray::windows::protection` implement `System`:
+the idle time, the apps that keep the screen on, black windows over every
+display, and turning the displays off. macOS lists the power assertions of every
+process, which name the app and tell who plays sound. Windows says only that
+some app asked, so `protection::policy` infers which from what is full screen,
+sounds and runs. macOS has no public call to turn displays off or to hide the
+cursor over another app, so the module runs `pmset` and calls a private function
+that it can do without. The guard ticks every 5 seconds while the screen is on,
+and every 100 ms while it is black, to wake at once.
 
 CPUI calls stay inside `tray::ui`. CPUI is young and allows breaking changes
 in minor releases, so the version is pinned exactly and an upgrade touches
