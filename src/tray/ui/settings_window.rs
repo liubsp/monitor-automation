@@ -122,7 +122,7 @@ impl SettingsWindow {
             .update_connected(&monitors, source.active_config());
 
         if session.capturing {
-            if ui.window_focused() {
+            if ui.window_focused() && session.model.is_capturing() {
                 for input in native.take() {
                     if session.model.capture(input) == CaptureOutcome::Ended {
                         session.end_capture(source, native);
@@ -130,7 +130,8 @@ impl SettingsWindow {
                     }
                 }
             } else {
-                // Keys pressed in another application never reach capture.
+                // Keys pressed in another application never reach capture, and a
+                // monitor that is gone has no row to show it on.
                 session.end_capture(source, native);
             }
         }
@@ -237,6 +238,7 @@ impl Session {
                 self.model.begin_capture(&monitor, &input);
                 match native.start() {
                     Ok(()) => {
+                        self.saved = None;
                         source.suspend_shortcuts();
                         self.capturing = true;
                     }

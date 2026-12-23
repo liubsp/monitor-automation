@@ -195,16 +195,16 @@ impl TrayApp {
         }
     }
 
-    /// Reads the monitors again for a shown popup and has it drawn anew; a
-    /// hidden popup reads them when it shows.
-    fn refresh_popup(&mut self, app: &mut AppControl<'_>) {
+    /// Lists the monitors again while a window shows them; the windows list
+    /// them as they open.
+    fn refresh_monitors(&mut self, app: &mut AppControl<'_>) {
         let Some(runtime) = self.runtime.as_mut() else {
             return;
         };
-        if !app.is_window_visible(popup_window()) {
+        if !app.is_window_visible(popup_window()) && !self.settings.is_open() {
             return;
         }
-        (self.log)("displays changed; popup refreshed");
+        (self.log)("displays changed; monitors listed again");
         match runtime.coordinator_mut().open_popup() {
             Ok(()) => app.waker().wake(),
             Err(error) => self.exit(app, Some(error)),
@@ -380,7 +380,7 @@ impl App for TrayApp {
                     self.refresh_look(app);
                     app.waker().wake();
                 }
-                RuntimeRequest::DisplaysChanged => self.refresh_popup(app),
+                RuntimeRequest::DisplaysChanged => self.refresh_monitors(app),
                 RuntimeRequest::Exit => return self.exit(app, None),
                 RuntimeRequest::Fatal(error) => return self.exit(app, Some(error)),
             }

@@ -200,6 +200,18 @@ impl SettingsModel {
                     .map(ToOwned::to_owned),
             })
             .collect();
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|target| !self.shows_rows_of(&target.monitor_id))
+        {
+            self.cancel_capture();
+        }
+    }
+
+    #[must_use]
+    pub fn is_capturing(&self) -> bool {
+        self.capture.is_some()
     }
 
     #[must_use]
@@ -342,19 +354,36 @@ impl SettingsModel {
             .collect()
     }
 
+    /// Changes a row's shortcut. What its status said is about the earlier
+    /// one, and so is a duplicate's on the one other row that had it.
     pub fn set_shortcut(
         &mut self,
         monitor_id: &MonitorId,
         input: &InputName,
         shortcut: Option<Shortcut>,
     ) {
-        if let Some(draft) = self.drafts.get_mut(monitor_id) {
-            draft.shortcuts.insert(input.clone(), shortcut);
+        let Some(draft) = self.drafts.get_mut(monitor_id) else {
+            return;
+        };
+        let earlier = draft.shortcuts.insert(input.clone(), shortcut).flatten();
+        self.row_statuses
+            .remove(&(monitor_id.clone(), input.clone()));
+        if let Some(earlier) = earlier
+            && let [only] = self.rows_with(earlier).as_slice()
+            && self
+                .row_statuses
+                .get(only)
+                .is_some_and(|it| it == DUPLICATE)
+        {
+            self.row_statuses.remove(only);
         }
     }
 
+    /// Ends a capture, and with it what its row said about the keys pressed.
     pub fn cancel_capture(&mut self) {
-        self.capture = None;
+        if let Some(target) = self.capture.take() {
+            self.row_statuses.remove(&(target.monitor_id, target.input));
+        }
     }
 
     pub fn begin_capture(&mut self, monitor_id: &MonitorId, input: &InputName) {
@@ -376,7 +405,7 @@ impl SettingsModel {
         match input.virtual_key {
             0x10 | 0x11 | 0x12 | 0x5b | 0x5c => return CaptureOutcome::Waiting,
             0x1b => {
-                self.capture = None;
+                self.cancel_capture();
                 return CaptureOutcome::Ended;
             }
             0x08 | 0x2e => {

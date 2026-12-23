@@ -139,8 +139,9 @@ pub enum RuntimeRequest {
     },
     /// A system setting changed; the look may follow it.
     SettingsChanged,
-    /// The displays changed: a shown popup reads its monitors again and draws
-    /// anew, since frames drawn while its display was gone never showed.
+    /// The displays changed: a shown popup or Settings lists the monitors again
+    /// and draws anew, since frames drawn while its display was gone never
+    /// showed.
     DisplaysChanged,
     Exit,
     Fatal(String),

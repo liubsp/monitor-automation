@@ -3,7 +3,7 @@ use crate::support::{
 };
 use monitor_automation::{
     app::MonitorSummary,
-    config::Config,
+    config::{Config, ValidationError},
     input::Input,
     tray::settings_model::{CaptureInput, CaptureOutcome, SettingsModel},
 };
@@ -195,6 +195,66 @@ fn shortcut_capture_accepts_win_and_f13_to_f24_and_writes_modifiers_in_canonical
 }
 
 #[test]
+fn a_duplicates_message_goes_from_a_monitor_that_is_away_when_the_other_changes() {
+    let [first, second] = ["ONE", "TWO"].map(|serial| offering(serial, &[usb_c()]));
+    let both = [first.clone(), second.clone()];
+    let taken = shortcut("Ctrl+Alt+1");
+    let mut model = SettingsModel::default();
+    model.update_connected(&both, None);
+    for monitor in &both {
+        model.set_shortcut(&monitor.id, &usb_c().name(), Some(taken));
+    }
+    assert!(model.record_invalid(&ValidationError::DuplicateShortcut(taken)));
+
+    model.update_connected(&both[..1], None);
+    model.set_shortcut(&first.id, &usb_c().name(), None);
+    model.update_connected(&both, None);
+
+    assert!(
+        model
+            .sections()
+            .iter()
+            .all(|monitor| monitor.shortcuts[0].status.is_none())
+    );
+}
+
+#[test]
+fn a_rows_message_goes_with_the_shortcut_it_is_about() {
+    let monitor = offering("ONE", &[usb_c(), HDMI_1, DISPLAYPORT]);
+    let taken = shortcut("Ctrl+Alt+1");
+    let refused = || {
+        let mut model = model_of(&monitor, &Config::default());
+        for input in [usb_c(), HDMI_1] {
+            model.set_shortcut(&monitor.id, &input.name(), Some(taken));
+        }
+        assert!(model.record_invalid(&ValidationError::DuplicateShortcut(taken)));
+        assert_eq!(rows_with_messages(&model), [true, true, false]);
+        model
+    };
+
+    let mut model = refused();
+    model.set_shortcut(&monitor.id, &DISPLAYPORT.name(), Some(shortcut("Win+F13")));
+    assert_eq!(
+        rows_with_messages(&model),
+        [true, true, false],
+        "the two still share a shortcut"
+    );
+    model.set_shortcut(&monitor.id, &usb_c().name(), None);
+    assert_eq!(rows_with_messages(&model), [false; 3]);
+
+    let mut model = refused();
+    model.begin_capture(&monitor.id, &HDMI_1.name());
+    model.capture(CaptureInput::key(u32::from(b'A')));
+    assert_eq!(rows_with_messages(&model), [true, true, false]);
+    model.cancel_capture();
+    assert_eq!(
+        rows_with_messages(&model),
+        [true, false, false],
+        "what a cancelled recording said goes with it"
+    );
+}
+
+#[test]
 fn the_row_being_captured_says_so_until_capture_ends() {
     let monitor = offering("ONE", &[usb_c(), HDMI_1]);
     let mut model = model_of(&monitor, &Config::default());
@@ -309,6 +369,18 @@ fn model_of(monitor: &MonitorSummary, active: &Config) -> SettingsModel {
 }
 
 /// Whether any row waits for a shortcut.
+/// Which rows of the only monitor say that something is wrong.
+fn rows_with_messages(model: &SettingsModel) -> Vec<bool> {
+    let [monitor] = &model.sections()[..] else {
+        panic!("one monitor");
+    };
+    monitor
+        .shortcuts
+        .iter()
+        .map(|row| row.status.is_some())
+        .collect()
+}
+
 fn capturing(model: &SettingsModel) -> bool {
     model
         .sections()

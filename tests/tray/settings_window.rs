@@ -177,6 +177,10 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
     assert!(!harness.app.native.running);
     assert_eq!(world.hotkeys.borrow().active, active, "resumed");
     assert!(label(&harness, "Press a shortcut").is_none());
+    assert!(
+        label(&harness, wording::CAPTURE_MODIFIERS).is_none(),
+        "the rejected key's message goes with a shortcut that is accepted"
+    );
     assert!(!labels_named(&harness, &wording::shortcut_keys(shortcut("Win+F13"))[0]).is_empty());
     assert!(!labels_named(&harness, "F13").is_empty());
 
@@ -195,6 +199,36 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
         ])
     );
     assert_eq!(world.hotkeys.borrow().active.len(), 2);
+
+    assert!(label(&harness, "Settings saved.").is_some());
+    click_nth(&mut harness, "Change shortcut", 0);
+    press(
+        &mut harness,
+        CaptureInput {
+            windows: true,
+            ..CaptureInput::key(KEY_F13 + 1)
+        },
+    );
+    assert!(
+        label(&harness, "Settings saved.").is_none(),
+        "a new shortcut isn't saved yet"
+    );
+}
+
+#[test]
+fn a_recording_ends_and_hotkeys_resume_when_its_monitor_goes_away() {
+    let world = World::new(Ok(configured("ONE", None, &[(usb_c(), "Ctrl+Alt+1")])));
+    let mut harness = settings(&world, &["ONE", "TWO"]);
+    let active = world.hotkeys.borrow().active.clone();
+    let last = buttons(&harness, "Change shortcut").len() - 1;
+    click_nth(&mut harness, "Change shortcut", last);
+    assert!(harness.app.native.running);
+
+    world.connect(&mut harness.app.coordinator, &["ONE"]);
+    harness.frame();
+
+    assert!(!harness.app.native.running);
+    assert_eq!(world.hotkeys.borrow().active, active);
 }
 
 #[test]
