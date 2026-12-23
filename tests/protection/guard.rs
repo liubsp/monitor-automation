@@ -2,7 +2,7 @@ use crate::policy::{app, caffeine, protection, video};
 use monitor_automation::{
     identity::MonitorId,
     protection::{
-        Access, MonitorRule, OtherApps, Protection,
+        Access, Dimming, MonitorRule, OtherApps, Protection,
         guard::{Guard, PAUSE, Session, Shade, Status, System},
         policy::Holder,
     },
@@ -265,6 +265,44 @@ fn the_screen_dims_half_a_minute_before_it_goes_black_and_any_input_undoes_it() 
     assert!(simulation.is_clear());
     simulation.pass(4 * MINUTE);
     assert!(simulation.is_clear(), "the time starts anew");
+}
+
+#[test]
+fn the_screen_dims_as_early_and_as_much_as_set_or_not_at_all() {
+    let dimming = |seconds_before, percent| Protection {
+        dimming: Dimming {
+            seconds_before,
+            percent,
+        },
+        ..defaults()
+    };
+    let mut early = Simulation::new(dimming(Some(120), 50));
+    early.pass(3 * MINUTE - SECOND);
+    assert!(early.is_clear());
+    early.pass(3 * SECOND);
+    assert_eq!(early.computer.borrow().opacity(LEFT), 0.5);
+    early.pass(2 * MINUTE + 2 * SECOND);
+    assert!(early.is_black());
+
+    let mut never = Simulation::new(dimming(None, 50));
+    never.pass(5 * MINUTE - SECOND);
+    assert!(never.is_clear());
+    never.pass(4 * SECOND);
+    assert!(never.is_black());
+}
+
+#[test]
+fn a_preview_of_the_dimming_shows_for_a_moment_while_the_mouse_moves() {
+    let mut simulation = Simulation::new(Protection::default());
+    let now = simulation.now();
+    simulation.guard.preview(now, 80);
+    simulation.pass(SECOND);
+    simulation.use_mouse();
+    simulation.pass(SECOND / 2);
+    assert_eq!(simulation.computer.borrow().opacity(LEFT), 0.8);
+    assert!(!simulation.computer.borrow().takes_keyboard);
+    simulation.pass(SECOND);
+    assert!(simulation.is_clear());
 }
 
 #[test]

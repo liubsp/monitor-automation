@@ -13,7 +13,7 @@ pub mod protector;
 
 use crate::identity::MonitorId;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, ops::RangeInclusive, time::Duration};
 
 /// The shortest delay. A shorter one would black out a screen being read.
 pub const MIN_DELAY_SECONDS: u32 = 10;
@@ -26,6 +26,10 @@ pub struct Protection {
     pub black_after_seconds: Option<u32>,
     /// When the displays turn off, which lets a panel run its own care.
     pub off_after_seconds: Option<u32>,
+    /// The warning before either. Left out of the file while it is as it
+    /// comes.
+    #[serde(default, skip_serializing_if = "Dimming::is_default")]
+    pub dimming: Dimming,
     /// Whether the apps without a rule may keep the screen on.
     pub other_apps: OtherApps,
     /// The apps with a rule of their own.
@@ -42,6 +46,7 @@ impl Default for Protection {
             enabled: false,
             black_after_seconds: Some(5 * 60),
             off_after_seconds: Some(30 * 60),
+            dimming: Dimming::default(),
             other_apps: OtherApps::WhenWatching,
             apps: BTreeMap::new(),
             monitors: BTreeMap::new(),
@@ -75,6 +80,42 @@ impl Protection {
             .into_iter()
             .flatten()
             .chain(own)
+    }
+}
+
+/// How the screen dims before it goes black or off, for somebody who reads to
+/// move the mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dimming {
+    /// How long before, or never. A delay shorter than twice this dims
+    /// halfway.
+    pub seconds_before: Option<u32>,
+    /// How dark: clear at 0, black at 100.
+    pub percent: u32,
+}
+
+/// Lighter, one wouldn't notice; darker, one couldn't read on.
+pub const DIM_PERCENT: RangeInclusive<u32> = 5..=90;
+
+impl Default for Dimming {
+    fn default() -> Self {
+        Self {
+            seconds_before: Some(30),
+            percent: 35,
+        }
+    }
+}
+
+impl Dimming {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// When a display dims that darkens after `first`.
+    fn starts(&self, first: Duration) -> Duration {
+        let before = self.seconds_before.map(seconds).unwrap_or_default();
+        first - before.min(first / 2)
     }
 }
 

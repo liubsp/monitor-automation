@@ -114,6 +114,11 @@ impl Protector {
         self.change(Guard::black_now);
     }
 
+    /// Dims the screen for a moment, to show how dark `percent` is.
+    pub fn preview(&self, percent: u32) {
+        self.change(|guard, now| guard.preview(now, percent));
+    }
+
     pub fn pause(&self) {
         self.change(Guard::pause);
     }

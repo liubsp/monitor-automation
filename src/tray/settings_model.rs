@@ -332,7 +332,9 @@ impl SettingsModel {
                 }
                 !rows.is_empty()
             }
-            ValidationError::Version(_) | ValidationError::ProtectionDelay(_) => false,
+            ValidationError::Version(_)
+            | ValidationError::ProtectionDelay(_)
+            | ValidationError::DimPercent(_) => false,
         }
     }
 

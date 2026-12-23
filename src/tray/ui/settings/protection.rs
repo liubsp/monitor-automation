@@ -7,7 +7,8 @@ use crate::{
     protection::{Access, AppRule, OtherApps, Protection},
     tray::{
         protection_view::{
-            AppRow, OTHER_APPS, ProtectionForm, delay_choices, rule_caption, rule_choices,
+            AppRow, OTHER_APPS, ProtectionForm, delay_choices, dim_choices, percent_choices,
+            rule_caption, rule_choices,
         },
         ui::{
             components,
@@ -40,7 +41,7 @@ pub(super) fn card(
         let delays = [
             (
                 "Show a black screen",
-                "It dims 30 seconds before. Any input brings it back. A monitor can have its own time below.",
+                "Any input brings the picture back. A monitor can have its own time below.",
                 &mut settings.black_after_seconds,
             ),
             (
@@ -52,6 +53,24 @@ pub(super) fn card(
         for (title, about, delay) in delays {
             let choices = delay_choices(*delay);
             changed |= select_row(ui, look, title, Some(about), delay, &choices);
+        }
+        let dimming = &mut settings.dimming;
+        let choices = dim_choices(dimming.seconds_before);
+        let about = "A warning before the screen goes black or off. Any input undoes it.";
+        let before = &mut dimming.seconds_before;
+        changed |= select_row(
+            ui,
+            look,
+            "Dim the screen first",
+            Some(about),
+            before,
+            &choices,
+        );
+        if dimming.seconds_before.is_some() {
+            let choices = percent_choices(dimming.percent);
+            let about = "Your choice shows on the screen for a moment.";
+            let percent = &mut dimming.percent;
+            changed |= select_row(ui, look, "How dark it dims", Some(about), percent, &choices);
         }
         let about = match settings.other_apps {
             OtherApps::WhenWatching => {

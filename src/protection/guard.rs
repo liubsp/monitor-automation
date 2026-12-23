@@ -12,11 +12,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// How long before it goes black the screen dims, for somebody who reads to
-/// move the mouse. A delay shorter than twice this dims halfway.
-const WARNING: Duration = Duration::from_secs(30);
-/// How dark the dimmed screen is: noticeable, but still readable.
-const DIM: f32 = 0.35;
+/// How long a choice of how dark to dim shows.
+pub const PREVIEW: Duration = Duration::from_secs(2);
 /// How long the screen takes to dim.
 const DIM_FADE: Duration = Duration::from_secs(1);
 /// How often the apps are looked at while the screen is on.
@@ -159,6 +156,8 @@ pub struct Guard {
     /// The displays that are dimmed as a warning, and how much.
     dimmed: BTreeMap<String, f32>,
     blackout: Option<Blackout>,
+    /// How dark dimming is to be shown, and until when.
+    preview: Option<(f32, Instant)>,
     /// Whether any display is darkened.
     shaded: bool,
 }
@@ -179,6 +178,7 @@ impl Guard {
             displays: Displays::default(),
             dimmed: BTreeMap::new(),
             blackout: None,
+            preview: None,
             shaded: false,
         }
     }
@@ -223,8 +223,13 @@ impl Guard {
         }
         self.displays.in_use = self.system.displays();
         let next = self.darken(now);
+        if self.preview.is_some_and(|(_, until)| now >= until) {
+            self.preview = None;
+        }
         self.shade(now);
-        next.min(self.tick_black(now))
+        let next = next.min(self.tick_black(now));
+        self.preview
+            .map_or(next, |(_, until)| next.min(until - now))
     }
 
     /// Dims and blackens the displays whose time has come. Returns when the
@@ -264,7 +269,7 @@ impl Guard {
             .filter(|(display, _)| active && self.fade(display).is_none())
             .filter_map(|(display, first)| {
                 let first = first?;
-                Some((display, first - WARNING.min(first / 2), first))
+                Some((display, self.settings.dimming.starts(first), first))
             })
             .collect::<Vec<_>>();
         let dimmed = std::mem::take(&mut self.dimmed);
@@ -294,7 +299,8 @@ impl Guard {
                     .insert(display, Fade { since: now, from });
             } else if quiet >= warn {
                 let shown = (quiet - warn).as_secs_f32() / DIM_FADE.as_secs_f32();
-                self.dimmed.insert(display, DIM * shown.min(1.0));
+                let dim = opacity(self.settings.dimming.percent);
+                self.dimmed.insert(display, dim * shown.min(1.0));
                 let step = if shown < 1.0 { FADE_STEP } else { WAKE_CHECK };
                 next = next.min(first - quiet).min(step);
             } else {
@@ -312,7 +318,11 @@ impl Guard {
             .filter_map(|display| {
                 let (opacity, black) = match self.fade(display) {
                     Some(fade) => (fade.opacity(now), true),
-                    None => (*self.dimmed.get(display)?, false),
+                    None => {
+                        let dimmed = self.dimmed.get(display).copied();
+                        let preview = self.preview.map(|(opacity, _)| opacity);
+                        (preview.or(dimmed)?, false)
+                    }
                 };
                 Some(Shade {
                     display: display.clone(),
@@ -359,6 +369,11 @@ impl Guard {
                 .any(|display| self.displays.shows_black(display, &self.settings));
             self.begin(now + SETTLE, Why::Asked { every });
         }
+    }
+
+    /// Dims the screen for a moment, to show how dark `percent` is.
+    pub fn preview(&mut self, now: Instant, percent: u32) {
+        self.preview = Some((opacity(percent), now + PREVIEW));
     }
 
     pub fn pause(&mut self, now: Instant) {
@@ -517,6 +532,10 @@ impl Guard {
             (self.log)("protection: the screen wakes");
         }
     }
+}
+
+fn opacity(percent: u32) -> f32 {
+    percent as f32 / 100.0
 }
 
 impl Drop for Guard {

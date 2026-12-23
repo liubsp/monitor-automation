@@ -17,6 +17,10 @@ pub struct ProtectionSection {
 /// The delays Settings offers.
 const DELAYS: [u32; 9] = [60, 120, 180, 300, 600, 900, 1200, 1800, 3600];
 
+/// How long before Settings offers to dim, and how much.
+const DIM_BEFORE: [u32; 5] = [10, 20, 30, 60, 120];
+const DIM_PERCENTS: [u32; 7] = [20, 35, 50, 60, 70, 80, 90];
+
 #[must_use]
 pub fn protection_section(status: &Status) -> Option<ProtectionSection> {
     let mut detail = None;
@@ -122,13 +126,36 @@ impl ProtectionForm {
 }
 
 fn delays(set: Option<u32>) -> Vec<u32> {
-    let mut delays = DELAYS.to_vec();
+    offered(&DELAYS, set)
+}
+
+/// The values to choose from, with the one that is set.
+fn offered(values: &[u32], set: Option<u32>) -> Vec<u32> {
+    let mut values = values.to_vec();
     if let Some(set) = set
-        && let Err(at) = delays.binary_search(&set)
+        && let Err(at) = values.binary_search(&set)
     {
-        delays.insert(at, set);
+        values.insert(at, set);
     }
-    delays
+    values
+}
+
+/// How long before the screen goes dark it can dim.
+#[must_use]
+pub fn dim_choices(set: Option<u32>) -> Vec<(Option<u32>, String)> {
+    offered(&DIM_BEFORE, set)
+        .into_iter()
+        .map(|before| (Some(before), format!("{} before", words(before.into()))))
+        .chain([(None, "Never".to_owned())])
+        .collect()
+}
+
+#[must_use]
+pub fn percent_choices(set: u32) -> Vec<(u32, String)> {
+    offered(&DIM_PERCENTS, Some(set))
+        .into_iter()
+        .map(|percent| (percent, format!("{percent}%")))
+        .collect()
 }
 
 /// What one monitor can do instead of what is set for all.

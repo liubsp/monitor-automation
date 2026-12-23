@@ -223,6 +223,10 @@ impl Session {
             }
             SettingsAction::ProtectionChanged => {
                 self.saved = None;
+                let percent = view.protection.settings.dimming.percent;
+                if percent != self.protection.settings.dimming.percent {
+                    source.protector().preview(percent);
+                }
                 self.protection = view.protection.clone();
                 self.protection.list_rules();
             }

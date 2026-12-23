@@ -1,7 +1,7 @@
 use crate::{
     identity::MonitorId,
     input::InputName,
-    protection::{MIN_DELAY_SECONDS, Protection},
+    protection::{DIM_PERCENT, MIN_DELAY_SECONDS, Protection},
     shortcut::Shortcut,
 };
 use directories_next::ProjectDirs;
@@ -159,6 +159,10 @@ impl Config {
         {
             return Err(ValidationError::ProtectionDelay(delay));
         }
+        let percent = self.protection.dimming.percent;
+        if !DIM_PERCENT.contains(&percent) {
+            return Err(ValidationError::DimPercent(percent));
+        }
         Ok(())
     }
 }
@@ -181,6 +185,12 @@ pub enum ValidationError {
         "the screen can't go black or turn off after {0} seconds; the least is {MIN_DELAY_SECONDS}"
     )]
     ProtectionDelay(u32),
+    #[error(
+        "the screen can't dim by {0} percent; it takes {least} to {most}",
+        least = DIM_PERCENT.start(),
+        most = DIM_PERCENT.end()
+    )]
+    DimPercent(u32),
 }
 
 /// Why a name can't be an alias. The messages are for people.

@@ -6,7 +6,7 @@ use cpui_test::{Harness, Role, Setup};
 use monitor_automation::{
     config::Config,
     protection::{
-        Access, AppRule, MonitorRule, OtherApps, Protection, guard::Status, policy::Holder,
+        Access, AppRule, Dimming, MonitorRule, OtherApps, Protection, guard::Status, policy::Holder,
     },
     tray::{
         protection_view::protection_section,
@@ -42,8 +42,8 @@ fn an_app_that_asked_can_be_blocked_and_another_added() {
     harness.get(Role::Label, "Caffeine");
     harness.get(Role::Label, "Asks to keep the screen on now.");
 
-    choose(&mut harness, 3, "Block");
-    choose(&mut harness, 4, "Player");
+    choose(&mut harness, 5, "Block");
+    choose(&mut harness, 6, "Player");
     harness.click(Role::Button, "Save");
 
     let rule = |name: &str, access| {
@@ -78,8 +78,8 @@ fn a_rule_can_be_taken_back_and_the_delays_changed() {
     let mut harness = settings(&world);
     choose(&mut harness, 0, "2 minutes");
     choose(&mut harness, 1, "Never");
-    choose(&mut harness, 2, "Only apps allowed below");
-    choose(&mut harness, 3, "Default");
+    choose(&mut harness, 4, "Only apps allowed below");
+    choose(&mut harness, 5, "Default");
     harness.click(Role::Button, "Save");
 
     assert_eq!(
@@ -88,10 +88,39 @@ fn a_rule_can_be_taken_back_and_the_delays_changed() {
             enabled: true,
             black_after_seconds: Some(120),
             off_after_seconds: None,
+            dimming: Dimming::default(),
             other_apps: OtherApps::Never,
             apps: BTreeMap::new(),
             monitors: BTreeMap::new(),
         }
+    );
+}
+
+#[test]
+fn the_dimming_can_be_set_and_its_strength_shows_at_once() {
+    let world = World::new(Ok(enabled(Protection::default())));
+    let mut harness = settings(&world);
+    choose(&mut harness, 2, "1 minute before");
+    world.guarded.tick();
+    assert_eq!(world.guarded.cover.get(), None);
+    choose(&mut harness, 3, "50%");
+    world.guarded.tick();
+    assert_eq!(world.guarded.cover.get(), Some(0.5));
+    harness.click(Role::Button, "Save");
+    assert_eq!(
+        world.storage.borrow().saved[0].protection.dimming,
+        Dimming {
+            seconds_before: Some(60),
+            percent: 50,
+        }
+    );
+
+    choose(&mut harness, 2, "Never");
+    let labels = harness.all(Role::Label);
+    assert!(
+        !labels
+            .iter()
+            .any(|it| it.name() == Some("How dark it dims"))
     );
 }
 

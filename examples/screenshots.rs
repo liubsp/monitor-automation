@@ -62,9 +62,9 @@ mod render {
     const SCALE: f32 = 1.5;
     /// Tall enough for the whole Settings form without scrolling.
     const SETTINGS_HEIGHT: f32 = if cfg!(target_os = "macos") {
-        1370.0
+        1480.0
     } else {
-        1840.0
+        1960.0
     };
 
     /// The fictional model's USB-C port uses a vendor code, which its profile
