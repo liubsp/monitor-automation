@@ -24,22 +24,23 @@ use crate::{
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Screen, WindowFrame},
+        platform::{
+            appearance,
+            capture::KeyCapture,
+            icon,
+            popup::{NativePopup, cursor, double_click_time},
+            runtime::{self, NativeRuntime},
+            shell,
+        },
         popup_policy::{PopupToggleAction, Trigger},
         popup_state::PopupState,
+        runtime::{Log, RuntimeRequest},
         settings_controller::{
             HotkeyRegistrar, SettingsSaveError, SettingsStorage, SettingsUpdate,
             ShortcutRegistration,
         },
         settings_model::{CaptureInput, StartupPresentation},
         startup::StartupTarget,
-        windows::{
-            appearance,
-            capture::KeyCapture,
-            icon,
-            popup::{NativePopup, cursor, double_click_time},
-            runtime::{self, Log, NativeRuntime, RuntimeRequest},
-            shell,
-        },
     },
 };
 use cpui::{
@@ -326,6 +327,9 @@ impl App for TrayApp {
         let Some(runtime) = self.runtime.as_mut() else {
             return;
         };
+        if app.reopened() {
+            runtime.reopen();
+        }
         let mut requests = runtime.drain();
         match self.request.take() {
             Some(PopupRequest::Exit) => requests.push(RuntimeRequest::Exit),
@@ -336,6 +340,13 @@ impl App for TrayApp {
         for request in requests {
             match request {
                 RuntimeRequest::Activate { activation, icon } => {
+                    // With several displays, macOS shows the icon in each menu
+                    // bar but gives the place of one: a click elsewhere counts.
+                    let icon = icon.filter(|icon| {
+                        !cfg!(target_os = "macos")
+                            || activation.trigger == Trigger::Keyboard
+                            || icon.contains(activation.point)
+                    });
                     let anchor = Anchor {
                         icon,
                         point: Some(activation.point),
@@ -405,12 +416,14 @@ where
     }
 }
 
-/// The Windows 11 look with the system accent.
+/// The look of the system the app runs on, with its accent.
 fn system_look() -> Look {
-    let accent = appearance::accent().map_or(Accent::WINDOWS_DEFAULT, |shades| {
-        Accent::rgb(shades.light, shades.dark)
-    });
-    Look::windows_11(accent)
+    let accent = appearance::accent().map(|shades| Accent::rgb(shades.light, shades.dark));
+    if cfg!(target_os = "macos") {
+        Look::macos(accent.unwrap_or(Accent::MACOS_DEFAULT))
+    } else {
+        Look::windows_11(accent.unwrap_or(Accent::WINDOWS_DEFAULT))
+    }
 }
 
 /// Centres a new Settings window in the work area of the icon's monitor, or
@@ -421,24 +434,29 @@ fn place_settings(window: isize, anchor: Option<&Anchor>) {
         return;
     };
     let work = screen.work_area;
+    let Some(frame) = NativePopup::frame(window) else {
+        return;
+    };
     NativePopup::move_to(
         window,
         Point {
             x: work.left,
             y: work.top,
         },
+        frame.rect.size(),
     );
     let Some(frame) = NativePopup::frame(window) else {
         return;
     };
     let rect = placement::centered(work, frame.rect.size());
     NativePopup::set_rect(window, rect);
-    // Windows keeps the window at its minimum size where the work area is
+    // The system keeps the window at its minimum size where the work area is
     // smaller, so it is centred again at the size it really has.
     if let Some(frame) = NativePopup::frame(window)
         && frame.rect.size() != rect.size()
     {
-        NativePopup::move_to(window, placement::centered_origin(work, frame.rect.size()));
+        let size = frame.rect.size();
+        NativePopup::move_to(window, placement::centered_origin(work, size), size);
     }
 }
 
@@ -446,6 +464,7 @@ fn place_settings(window: isize, anchor: Option<&Anchor>) {
 fn window_handle(ui: &Ui<'_>) -> Option<isize> {
     match ui.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        RawWindowHandle::AppKit(handle) => Some(handle.ns_view.as_ptr() as isize),
         _ => None,
     }
 }
@@ -463,8 +482,8 @@ impl PopupNative for NativePopup {
         NativePopup::frame(window)
     }
 
-    fn move_to(&mut self, window: isize, at: Point) {
-        NativePopup::move_to(window, at);
+    fn move_to(&mut self, window: isize, at: Point, size: (i32, i32)) {
+        NativePopup::move_to(window, at, size);
     }
 
     fn foreground(&mut self, window: isize) {

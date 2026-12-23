@@ -1,13 +1,21 @@
-//! The tray popup's view: one card per monitor with its inputs, then Settings
-//! and Exit.
+//! The tray popup's view: each monitor with its inputs, then Settings and
+//! Exit.
 
-use super::{components, theme::Look};
+mod macos;
+
+use super::{
+    components,
+    theme::{Layout, Look},
+};
 use crate::{
     identity::MonitorId,
     input::Input,
-    tray::popup_view::{InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody},
+    tray::{
+        popup_view::{InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody},
+        wording,
+    },
 };
-use cpui::{Color, IconName, Response, Style, Ui};
+use cpui::{Color, IconName, Response, Style, Theme, Ui};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupAction {
@@ -37,6 +45,9 @@ pub fn show(
     content: &PopupContent,
     focus_first: &mut bool,
 ) -> PopupOutput {
+    if look.layout == Layout::Mac {
+        return macos::show(ui, look, content, focus_first);
+    }
     let mut output = PopupOutput::default();
     ui.column().fill().children(|ui| {
         let (body, body_size) = ui.scroll().w_fill().h_fill().children(|ui| {
@@ -44,7 +55,7 @@ pub fn show(
                 .w_fill()
                 .p(look.space.m)
                 .gap(look.space.s)
-                .children_with_response(|ui| body(ui, look, content, focus_first))
+                .children_with_response(|ui| body_content(ui, look, content, focus_first))
         });
         let (footer, footer_size) = footer(ui, look);
         output.action = body.or(footer);
@@ -53,7 +64,7 @@ pub fn show(
     output
 }
 
-fn body(
+fn body_content(
     ui: &mut Ui<'_>,
     look: &Look,
     content: &PopupContent,
@@ -71,7 +82,10 @@ fn body(
         }
         PopupContent::Monitors(sections) => {
             let mut action = None;
-            for section in sections {
+            for (index, section) in sections.iter().enumerate() {
+                if index > 0 && look.layout == Layout::Mac {
+                    macos::separator(ui, look);
+                }
                 ui.key(section.monitor_id.as_str(), |ui| {
                     if let Some(chosen) = monitor_card(ui, look, section, focus_first) {
                         action = Some(chosen);
@@ -87,35 +101,64 @@ fn body(
 fn status(ui: &mut Ui<'_>, look: &Look, note: &Note, icon: Option<IconName>) {
     let theme = ui.theme();
     let secondary = look.palette(&theme).text_secondary;
-    ui.container(
-        components::card(look, &theme)
-            .p(look.space.m)
-            .items_center(),
-    )
-    .children(|ui| {
-        ui.row().w_fill().gap(look.space.s).children(|ui| {
-            match icon {
-                Some(icon) => {
-                    components::icon_slot(ui, look, icon, look.sizes.icon, secondary);
+    let frame = section_frame(look, &theme);
+    ui.container(frame.p(look.space.m).items_center())
+        .children(|ui| {
+            ui.row().w_fill().gap(look.space.s).children(|ui| {
+                match icon {
+                    Some(icon) => {
+                        components::icon_slot(ui, look, icon, look.sizes.icon, secondary);
+                    }
+                    None => {
+                        let slot = look.sizes.icon + look.space.xs;
+                        ui.row().size(slot, slot).center().children(|ui| {
+                            ui.spinner().size(look.sizes.icon);
+                        });
+                    }
                 }
-                None => {
-                    let slot = look.sizes.icon + look.space.xs;
-                    ui.row().size(slot, slot).center().children(|ui| {
-                        ui.spinner().size(look.sizes.icon);
-                    });
-                }
-            }
-            ui.column().w_fill().gap(look.space.lines).children(|ui| {
-                ui.text(&note.text).text_color(secondary).w_fill();
-                if let Some(detail) = &note.detail {
-                    ui.text(detail)
-                        .text_size(look.text.caption)
-                        .text_color(secondary)
-                        .w_fill();
-                }
+                ui.column().w_fill().gap(look.space.lines).children(|ui| {
+                    ui.text(&note.text).text_color(secondary).w_fill();
+                    if let Some(detail) = &note.detail {
+                        ui.text(detail)
+                            .text_size(look.text.caption)
+                            .text_color(secondary)
+                            .w_fill();
+                    }
+                });
             });
         });
-    });
+}
+
+/// What holds a monitor or a message: a card, or nothing visible on macOS.
+fn section_frame(look: &Look, theme: &Theme) -> Style {
+    match look.layout {
+        Layout::Fluent => components::card(look, theme),
+        Layout::Mac => Style::column().w_fill(),
+    }
+}
+
+fn heading(ui: &mut Ui<'_>, look: &Look, section: &MonitorSection, title_color: Color) {
+    let secondary = look.palette(&ui.theme()).text_secondary;
+    let padding = match look.layout {
+        Layout::Fluent => look.space.s,
+        Layout::Mac => look.space.xs,
+    };
+    ui.column()
+        .w_fill()
+        .px(look.space.s)
+        .py(padding)
+        .children(|ui| {
+            ui.text(&section.title)
+                .font_semibold()
+                .text_color(title_color)
+                .truncate()
+                .w_fill();
+            ui.text(&section.subtitle)
+                .text_size(look.text.caption)
+                .text_color(secondary)
+                .truncate()
+                .w_fill();
+        });
 }
 
 fn monitor_card(
@@ -131,25 +174,13 @@ fn monitor_card(
         SectionBody::NotInUse => palette.text_secondary,
         _ => palette.foreground,
     };
-    ui.container(components::card(look, &theme).p(look.space.xs))
+    let (padding, line_gap) = match look.layout {
+        Layout::Fluent => (look.space.xs, look.space.lines),
+        Layout::Mac => (0.0, 0.0),
+    };
+    ui.container(section_frame(look, &theme).p(padding))
         .children(|ui| {
-            ui.column()
-                .w_fill()
-                .px(look.space.s)
-                .pt(look.space.s)
-                .pb(look.space.s)
-                .children(|ui| {
-                    ui.text(&section.title)
-                        .font_semibold()
-                        .text_color(title_color)
-                        .truncate()
-                        .w_fill();
-                    ui.text(&section.subtitle)
-                        .text_size(look.text.caption)
-                        .text_color(palette.text_secondary)
-                        .truncate()
-                        .w_fill();
-                });
+            heading(ui, look, section, title_color);
             if let Some(error) = &section.error {
                 notice(ui, look, error, IconName::Error, palette.danger);
             }
@@ -161,7 +192,7 @@ fn monitor_card(
                 SectionBody::NotInUse => not_in_use(ui, look),
                 SectionBody::Inputs(rows) => {
                     let mut clicked = None;
-                    ui.column().w_fill().gap(look.space.lines).children(|ui| {
+                    ui.column().w_fill().gap(line_gap).children(|ui| {
                         for row in rows {
                             ui.key(row.input.value(), |ui| {
                                 let response = input_row(ui, look, row);
@@ -238,6 +269,9 @@ fn notice(ui: &mut Ui<'_>, look: &Look, note: &Note, icon: IconName, color: Colo
 /// One input. The current one has the subtle fill, an accent marker, and
 /// semibold text, as a selected item does in Windows 11.
 fn input_row(ui: &mut Ui<'_>, look: &Look, row: &InputRow) -> Response {
+    if look.layout == Layout::Mac {
+        return macos::input_row(ui, look, row);
+    }
     let accent = look.palette(&ui.theme()).accent;
     let stack = ui.stack().w_fill().items_center();
     let stack = if row.current {
@@ -273,19 +307,22 @@ fn footer(ui: &mut Ui<'_>, look: &Look) -> (Option<PopupAction>, Response) {
         .w_fill()
         .bg(background)
         .children_with_response(|ui| {
-            components::divider(ui, look);
+            components::hairline(ui, look);
             ui.row()
                 .w_fill()
                 .p(look.space.s)
                 .gap(look.space.s)
                 .children(|ui| {
                     let mut action = None;
-                    let settings = ui.button("Settings").icon(IconName::Settings).ghost();
+                    let settings = ui
+                        .button(wording::SETTINGS)
+                        .icon(IconName::Settings)
+                        .ghost();
                     if settings.clicked() {
                         action = Some(PopupAction::OpenSettings);
                     }
                     ui.spacer();
-                    let exit = ui.button("Exit").icon(IconName::Power).ghost();
+                    let exit = ui.button(wording::EXIT).icon(IconName::Power).ghost();
                     if exit.clicked() {
                         action = Some(PopupAction::Exit);
                     }

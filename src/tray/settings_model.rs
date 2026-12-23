@@ -7,6 +7,7 @@ use crate::{
     tray::{
         settings_controller::{RegistrationState, ShortcutRegistration},
         startup::{StartupState, StartupTarget},
+        wording,
     },
 };
 use std::collections::BTreeMap;
@@ -31,7 +32,7 @@ pub struct MonitorSettingsSection {
     pub alias: String,
     /// Why the alias can't be saved.
     pub alias_status: Option<String>,
-    /// Whether Windows uses the display. One it doesn't use shows no
+    /// Whether the system uses the display. One it doesn't use shows no
     /// shortcuts, since its inputs are unknown, and keeps its saved ones.
     pub in_use: bool,
     pub shortcuts: Vec<ShortcutSettingsRow>,
@@ -62,10 +63,12 @@ struct CaptureTarget {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CaptureInput {
+    /// The key by its Windows virtual-key code, on every system.
     pub virtual_key: u32,
     pub control: bool,
     pub alt: bool,
     pub shift: bool,
+    /// The Windows key, or Command on a Mac.
     pub windows: bool,
 }
 
@@ -102,7 +105,7 @@ pub fn read_startup<Target: StartupTarget>(startup: &Target) -> StartupPresentat
         Ok(state) => startup_state_presentation(state),
         Err(_) => StartupPresentation {
             checked: false,
-            status: Some("Whether the app starts with Windows couldn't be read.".to_owned()),
+            status: Some(wording::STARTUP_UNREADABLE.to_owned()),
         },
     }
 }
@@ -125,9 +128,9 @@ pub fn change_startup<Target: StartupTarget>(
             checked: current.checked,
             status: Some(
                 if enable {
-                    "The app couldn't be set to start with Windows."
+                    wording::STARTUP_NOT_ENABLED
                 } else {
-                    "The app couldn't be removed from the apps that start with Windows."
+                    wording::STARTUP_NOT_DISABLED
                 }
                 .to_owned(),
             ),
@@ -147,19 +150,15 @@ fn startup_state_presentation(state: StartupState) -> StartupPresentation {
         },
         StartupState::StaleApplicationPath => StartupPresentation {
             checked: false,
-            status: Some(
-                "Windows starts a copy of the app from another folder. Turn this on to start \
-                 this copy instead."
-                    .to_owned(),
-            ),
+            status: Some(wording::STARTUP_STALE.to_owned()),
         },
         StartupState::ForeignValue => StartupPresentation {
             checked: false,
-            status: Some(
-                "The startup entry for Monitor Automation runs another command. Turning this on \
-                 replaces it."
-                    .to_owned(),
-            ),
+            status: Some(wording::STARTUP_FOREIGN.to_owned()),
+        },
+        StartupState::NeedsApproval => StartupPresentation {
+            checked: false,
+            status: Some(wording::STARTUP_NEEDS_APPROVAL.to_owned()),
         },
     }
 }
@@ -390,16 +389,10 @@ impl SettingsModel {
                 format!("F{}", input.virtual_key - 0x70 + 1)
             }
             0x7b => {
-                return self.capture_rejected(
-                    &target,
-                    "Windows keeps F12 for itself. Choose another key.",
-                );
+                return self.capture_rejected(&target, wording::CAPTURE_F12);
             }
             _ => {
-                return self.capture_rejected(
-                    &target,
-                    "Use a letter, a digit, or a function key from F1 to F24.",
-                );
+                return self.capture_rejected(&target, wording::CAPTURE_KEYS);
             }
         };
 
@@ -417,8 +410,7 @@ impl SettingsModel {
             parts.push("Win");
         }
         if parts.is_empty() {
-            return self
-                .capture_rejected(&target, "A shortcut must include Ctrl, Alt, Shift, or Win.");
+            return self.capture_rejected(&target, wording::CAPTURE_MODIFIERS);
         }
         parts.push(&key);
         let shortcut_text = parts.join("+");

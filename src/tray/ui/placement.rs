@@ -1,6 +1,6 @@
 //! Where the windows go: the popup beside the tray icon, against the taskbar,
 //! and Settings centred on the icon's monitor, both inside the work area.
-//! Everything is in physical pixels.
+//! Everything is in the units of [`crate::tray::geometry`].
 
 use crate::tray::geometry::{Point, Rect, Screen};
 

@@ -3,7 +3,7 @@ use std::{error::Error, fmt};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Connection {
-    /// The display source Windows shows the monitor on, while it uses it.
+    /// The display source the system shows the monitor on, while it uses it.
     pub source_name: Option<String>,
     pub target_name: Option<String>,
 }
@@ -17,8 +17,7 @@ pub struct DdcValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DdcError {
     message: String,
-    /// The operating system's error code, when it gave one.
-    code: Option<u32>,
+    no_response: bool,
 }
 
 impl DdcError {
@@ -26,28 +25,36 @@ impl DdcError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
-            code: None,
+            no_response: false,
         }
     }
 
-    /// An error with the operating system's error code.
+    /// The error of a display that didn't answer at all.
+    #[must_use]
+    pub fn no_response(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            no_response: true,
+        }
+    }
+
+    /// An error with Windows' error code. Windows reports an I2C failure,
+    /// such as `ERROR_GRAPHICS_I2C_ERROR_TRANSMITTING_DATA`, when nothing
+    /// replies on the bus DDC/CI uses.
     #[must_use]
     pub fn with_code(message: impl Into<String>, code: u32) -> Self {
         Self {
             message: message.into(),
-            code: Some(code),
+            // ERROR_GRAPHICS_I2C_NOT_SUPPORTED, _I2C_DEVICE_DOES_NOT_EXIST,
+            // _I2C_ERROR_TRANSMITTING_DATA and _I2C_ERROR_RECEIVING_DATA.
+            no_response: (0xC026_2580..=0xC026_2583).contains(&code),
         }
     }
 
-    /// Whether the display didn't answer at all: Windows reports an I2C
-    /// failure, such as `ERROR_GRAPHICS_I2C_ERROR_TRANSMITTING_DATA`, when
-    /// nothing replies on the bus DDC/CI uses.
+    /// Whether the display didn't answer at all.
     #[must_use]
     pub fn is_no_response(&self) -> bool {
-        // ERROR_GRAPHICS_I2C_NOT_SUPPORTED, _I2C_DEVICE_DOES_NOT_EXIST,
-        // _I2C_ERROR_TRANSMITTING_DATA and _I2C_ERROR_RECEIVING_DATA.
-        self.code
-            .is_some_and(|code| (0xC026_2580..=0xC026_2583).contains(&code))
+        self.no_response
     }
 }
 

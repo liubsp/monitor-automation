@@ -4,8 +4,19 @@
 
 use cpui::{Color, FontSet, FontSpec, Theme};
 
+/// How the views arrange their parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Windows 11: cards, a marker beside the current input, and a command
+    /// strip at the bottom.
+    Fluent,
+    /// macOS: a menu-bar panel, and grouped rows as in System Settings.
+    Mac,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
+    pub layout: Layout,
     pub space: Spacing,
     pub text: TypeRamp,
     pub radius: Radii,
@@ -94,6 +105,9 @@ pub struct Palette {
     pub footer: Color,
     pub key_cap: Color,
     pub accent: Color,
+    /// Text and marks on the accent; CPUI picks black or white by contrast
+    /// when there is none.
+    pub accent_foreground: Option<Color>,
     /// The focus ring.
     pub ring: Color,
     pub danger: Color,
@@ -119,6 +133,12 @@ impl Accent {
         dark: Color::hex(0x60cdff),
     };
 
+    /// macOS's default blue.
+    pub const MACOS_DEFAULT: Accent = Accent {
+        light: Color::hex(0x007aff),
+        dark: Color::hex(0x0a84ff),
+    };
+
     /// The accent from `0xRRGGBB` shades for light and dark surfaces.
     #[must_use]
     pub fn rgb(light: u32, dark: u32) -> Accent {
@@ -134,6 +154,7 @@ impl Look {
     #[must_use]
     pub fn windows_11(accent: Accent) -> Look {
         Look {
+            layout: Layout::Fluent,
             space: Spacing {
                 xs: 4.0,
                 s: 8.0,
@@ -190,6 +211,7 @@ impl Look {
                 footer: Color::hex(0xeeeeee),
                 key_cap: Color::hex(0xffffff),
                 accent: accent.light,
+                accent_foreground: None,
                 ring: Color::hex(0x1b1b1b).alpha(0.9),
                 danger: Color::hex(0xc42b1c),
                 critical_background: Color::hex(0xfde7e9),
@@ -214,12 +236,111 @@ impl Look {
                 footer: Color::hex(0x1c1c1c),
                 key_cap: Color::hex(0x373737),
                 accent: accent.dark,
+                accent_foreground: None,
                 ring: Color::hex(0xffffff).alpha(0.9),
                 danger: Color::hex(0xff99a4),
                 critical_background: Color::hex(0x442726),
                 critical_border: Color::hex(0xff99a4).alpha(0.18),
                 success: Color::hex(0x6ccb5f),
                 warning: Color::hex(0xfce100),
+                shadow: Color::hex(0x000000).alpha(0.26),
+            },
+        }
+    }
+
+    /// The look of macOS panels and System Settings with the system `accent`.
+    #[must_use]
+    pub fn macos(accent: Accent) -> Look {
+        Look {
+            layout: Layout::Mac,
+            space: Spacing {
+                xs: 4.0,
+                s: 8.0,
+                m: 10.0,
+                l: 14.0,
+                xl: 20.0,
+                lines: 2.0,
+            },
+            text: TypeRamp {
+                caption: 11.0,
+                body: 13.0,
+                subtitle: 17.0,
+                title: 22.0,
+            },
+            radius: Radii {
+                control: 6.0,
+                card: 10.0,
+            },
+            sizes: Sizes {
+                control_small: 22.0,
+                control: 28.0,
+                control_large: 34.0,
+                row: 30.0,
+                icon_small: 13.0,
+                icon: 15.0,
+                icon_large: 18.0,
+                marker: (3.0, 14.0),
+                key_cap: 22.0,
+                key_cap_padding: 6.0,
+                popup_width: 320.0,
+                popup_margin: 6.0,
+                settings_window: (600.0, 660.0),
+                settings_min: (460.0, 380.0),
+                settings_header: 56.0,
+                settings_row: 50.0,
+                text_field: 200.0,
+                capture_field: 164.0,
+                action_button: 96.0,
+            },
+            fonts: vec!["SF Pro".to_owned(), "Helvetica Neue".to_owned()],
+            light: Palette {
+                background: Color::hex(0xf2f2f4),
+                foreground: Color::hex(0x1d1d1f),
+                text_secondary: Color::hex(0x66666b),
+                card: Color::hex(0xfcfcfd),
+                card_stroke: Color::hex(0xe2e2e5),
+                divider: Color::hex(0xe8e8eb),
+                muted: Color::hex(0xe9e9ec),
+                muted_foreground: Color::hex(0x5c5c61),
+                border: Color::hex(0xd4d4d8),
+                border_strong: Color::hex(0xc9c9ce),
+                button: Color::hex(0xffffff),
+                control: Color::hex(0xffffff),
+                footer: Color::hex(0xeaeaed),
+                key_cap: Color::hex(0xffffff),
+                accent: accent.light,
+                accent_foreground: macos_on_accent(accent.light),
+                ring: accent.light.alpha(0.6),
+                danger: Color::hex(0xd70015),
+                critical_background: Color::hex(0xfdeaea),
+                critical_border: Color::hex(0xd70015).alpha(0.18),
+                success: Color::hex(0x1f7a35),
+                warning: Color::hex(0xa05a00),
+                shadow: Color::hex(0x000000).alpha(0.06),
+            },
+            dark: Palette {
+                background: Color::hex(0x262628),
+                foreground: Color::hex(0xf5f5f7),
+                text_secondary: Color::hex(0xa6a6ab),
+                card: Color::hex(0x313134),
+                card_stroke: Color::hex(0x3c3c40),
+                divider: Color::hex(0x3e3e42),
+                muted: Color::hex(0x414145),
+                muted_foreground: Color::hex(0xc9c9ce),
+                border: Color::hex(0x4a4a4f),
+                border_strong: Color::hex(0x57575c),
+                button: Color::hex(0x3d3d41),
+                control: Color::hex(0x29292b),
+                footer: Color::hex(0x212123),
+                key_cap: Color::hex(0x404044),
+                accent: accent.dark,
+                accent_foreground: macos_on_accent(accent.dark),
+                ring: accent.dark.alpha(0.6),
+                danger: Color::hex(0xff6961),
+                critical_background: Color::hex(0x472a2b),
+                critical_border: Color::hex(0xff6961).alpha(0.18),
+                success: Color::hex(0x5fd37a),
+                warning: Color::hex(0xffb340),
                 shadow: Color::hex(0x000000).alpha(0.26),
             },
         }
@@ -253,6 +374,7 @@ impl Look {
         }
         .with_accent(palette.accent);
         Theme {
+            accent_foreground: palette.accent_foreground.unwrap_or(theme.accent_foreground),
             ring: palette.ring,
             font_size: self.text.body,
             font_size_sm: self.text.caption,
@@ -300,4 +422,11 @@ impl Look {
             &self.light
         }
     }
+}
+
+/// White on every accent but the bright ones, such as yellow, as macOS draws
+/// its buttons, where contrast alone would pick black on the default blue.
+fn macos_on_accent(accent: Color) -> Option<Color> {
+    let brightness = 0.299 * accent.r + 0.587 * accent.g + 0.114 * accent.b;
+    (brightness < 0.75).then_some(Color::hex(0xffffff))
 }

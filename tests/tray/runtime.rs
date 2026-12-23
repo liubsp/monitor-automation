@@ -5,14 +5,11 @@ use monitor_automation::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Rect},
         popup_policy::Trigger,
-        settings_controller::{HotkeyRegistrar, ShortcutBinding, WorkerTarget},
-        windows::{
-            icon::NIN_KEYSELECT,
-            runtime::{
-                Activation, EventQueue, HotkeyBindings, ICON_CALLBACK, ICON_ID, Log, NativeEvent,
-                REOPEN_MESSAGE, Runtime, RuntimeRequest, TrayIcon, WindowState, guarded, launch,
-            },
+        runtime::{
+            Activation, EventQueue, HotkeyBindings, Log, NativeEvent, Runtime, RuntimeRequest,
+            TrayIcon, guarded, launch,
         },
+        settings_controller::{HotkeyRegistrar, ShortcutBinding, WorkerTarget},
         worker::{WorkerCommand, WorkerEvent},
     },
 };
@@ -21,52 +18,10 @@ use std::{
     collections::{BTreeMap, VecDeque},
     rc::Rc,
     sync::Arc,
-    time::{Duration, Instant},
-};
-use windows::Win32::{
-    Foundation::{LPARAM, WPARAM},
-    UI::{
-        Shell::NIN_SELECT,
-        WindowsAndMessaging::{
-            MSG, PM_REMOVE, PeekMessageW, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_HOTKEY,
-            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-            WM_SETTINGCHANGE,
-        },
-    },
 };
 
-const TASKBAR_CREATED: u32 = 0xc123;
-const REPEAT_WINDOW: Duration = Duration::from_millis(500);
-
-#[test]
-fn tray_hotkey_and_taskbar_messages_are_queued_as_plain_events_and_each_push_wakes() {
-    let wakes = Rc::new(RefCell::new(0));
-    let queue = EventQueue::new({
-        let wakes = Rc::clone(&wakes);
-        move || *wakes.borrow_mut() += 1
-    });
-    let mut window = window_state(&queue);
-    let now = Instant::now();
-
-    assert!(window.handle(ICON_CALLBACK, point(1700, 1390), notify(NIN_SELECT), now));
-    assert!(window.handle(WM_HOTKEY, WPARAM(7), LPARAM(0), now));
-    assert!(window.handle(TASKBAR_CREATED, WPARAM(0), LPARAM(0), now));
-    assert!(window.handle(WM_CLOSE, WPARAM(0), LPARAM(0), now));
-
-    assert_eq!(
-        drain(&queue),
-        vec![
-            NativeEvent::Activate(Activation {
-                point: Point { x: 1700, y: 1390 },
-                trigger: Trigger::Click,
-            }),
-            NativeEvent::Hotkey(7),
-            NativeEvent::TaskbarCreated,
-            NativeEvent::Exit,
-        ]
-    );
-    assert_eq!(*wakes.borrow(), 4);
-}
+#[cfg(windows)]
+mod windows;
 
 #[test]
 fn events_queued_while_the_runtime_drains_arrive_in_order() {
@@ -139,121 +94,7 @@ fn a_hotkey_sets_its_bound_input_through_the_coordinator() {
 }
 
 #[test]
-fn each_real_tray_message_sequence_produces_one_activation_per_click() {
-    let left = [WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT];
-    let right = [
-        WM_RBUTTONDOWN,
-        WM_RBUTTONUP,
-        WM_SETTINGCHANGE,
-        WM_CONTEXTMENU,
-    ];
-    let double = [
-        WM_LBUTTONDOWN,
-        WM_LBUTTONUP,
-        NIN_SELECT,
-        WM_LBUTTONDBLCLK,
-        WM_LBUTTONUP,
-        NIN_SELECT,
-    ];
-    let enter = [NIN_KEYSELECT, NIN_KEYSELECT];
-
-    for (sequence, triggers) in [
-        (&left[..], &[Trigger::Click][..]),
-        (&right[..], &[Trigger::Click]),
-        (&double[..], &[Trigger::Click, Trigger::DoubleClick]),
-        (&enter[..], &[Trigger::Keyboard]),
-    ] {
-        let queue = EventQueue::new(|| {});
-        let mut window = window_state(&queue);
-        let start = Instant::now();
-        for (step, event) in sequence.iter().enumerate() {
-            let at = start + Duration::from_millis(40 * step as u64);
-            window.handle(ICON_CALLBACK, point(1700, 1390), notify(*event), at);
-        }
-        let activations = triggers
-            .iter()
-            .map(|&trigger| {
-                NativeEvent::Activate(Activation {
-                    point: Point { x: 1700, y: 1390 },
-                    trigger,
-                })
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(drain(&queue), activations, "sequence {sequence:x?}");
-    }
-}
-
-#[test]
-fn a_double_clicks_trailing_select_is_dropped_even_after_the_repeat_window() {
-    let queue = EventQueue::new(|| {});
-    let mut window = window_state(&queue);
-    let start = Instant::now();
-    let later = |ms| start + Duration::from_millis(ms);
-
-    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), later(0));
-    window.handle(
-        ICON_CALLBACK,
-        WPARAM(0),
-        notify(WM_LBUTTONDBLCLK),
-        later(450),
-    );
-    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), later(600));
-
-    assert_eq!(triggers(&queue), [Trigger::Click, Trigger::DoubleClick]);
-}
-
-#[test]
-fn a_right_click_soon_after_a_left_click_repeats_it() {
-    let queue = EventQueue::new(|| {});
-    let mut window = window_state(&queue);
-    let start = Instant::now();
-
-    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), start);
-    window.handle(
-        ICON_CALLBACK,
-        WPARAM(0),
-        notify(WM_CONTEXTMENU),
-        start + Duration::from_millis(200),
-    );
-
-    assert_eq!(drain(&queue).len(), 1);
-}
-
-#[test]
-fn activations_beyond_the_repeat_window_each_count_and_double_click_suppression_expires() {
-    let queue = EventQueue::new(|| {});
-    let mut window = window_state(&queue);
-    let start = Instant::now();
-    let later = |ms| start + Duration::from_millis(ms);
-
-    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), later(0));
-    window.handle(ICON_CALLBACK, WPARAM(0), notify(WM_CONTEXTMENU), later(600));
-    window.handle(
-        ICON_CALLBACK,
-        WPARAM(0),
-        notify(WM_LBUTTONDBLCLK),
-        later(1200),
-    );
-    window.handle(ICON_CALLBACK, WPARAM(0), notify(NIN_SELECT), later(1800));
-
-    assert_eq!(
-        triggers(&queue),
-        [
-            Trigger::Click,
-            Trigger::Click,
-            Trigger::DoubleClick,
-            Trigger::Click
-        ]
-    );
-}
-
-#[test]
 fn a_settings_change_refreshes_the_icon_and_reaches_the_ui() {
-    let queue = EventQueue::new(|| {});
-    let mut window = window_state(&queue);
-    assert!(window.handle(WM_SETTINGCHANGE, WPARAM(0), LPARAM(0), Instant::now()));
-    assert_eq!(drain(&queue), vec![NativeEvent::SettingsChanged]);
-
     let harness = Harness::new(Ok(Config::default()));
     let mut runtime = harness.runtime();
     harness.queue.push(NativeEvent::SettingsChanged);
@@ -263,11 +104,6 @@ fn a_settings_change_refreshes_the_icon_and_reaches_the_ui() {
 
 #[test]
 fn a_display_change_reaches_the_ui_to_refresh_the_popup() {
-    let queue = EventQueue::new(|| {});
-    let mut window = window_state(&queue);
-    assert!(window.handle(WM_DISPLAYCHANGE, WPARAM(0), LPARAM(0), Instant::now()));
-    assert_eq!(drain(&queue), vec![NativeEvent::DisplaysChanged]);
-
     let harness = Harness::new(Ok(Config::default()));
     let mut runtime = harness.runtime();
     harness.queue.push(NativeEvent::DisplaysChanged);
@@ -298,11 +134,6 @@ fn failed_icon_add_or_restore_keeps_running_and_retries_on_taskbar_created() {
 
 #[test]
 fn a_second_launch_restores_a_missing_icon_and_opens_the_popup() {
-    let queue = EventQueue::new(|| {});
-    let mut window = window_state(&queue);
-    assert!(window.handle(REOPEN_MESSAGE, WPARAM(0), LPARAM(0), Instant::now()));
-    assert_eq!(drain(&queue), vec![NativeEvent::Reopen]);
-
     let harness = Harness::new(Ok(Config::default()));
     harness
         .icon
@@ -319,7 +150,7 @@ fn a_second_launch_restores_a_missing_icon_and_opens_the_popup() {
 }
 
 #[test]
-fn window_procedure_errors_and_panics_become_fatal_events_without_a_quit_message() {
+fn callback_errors_and_panics_become_fatal_events() {
     let queue = EventQueue::new(|| {});
 
     let error = guarded(&queue, -1, || Err("synthetic failure".to_owned()));
@@ -335,8 +166,6 @@ fn window_procedure_errors_and_panics_become_fatal_events_without_a_quit_message
         ),
         "{events:?}"
     );
-    let mut message = MSG::default();
-    assert!(!unsafe { PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
 }
 
 #[test]
@@ -413,30 +242,8 @@ fn exit_unregisters_hotkeys_and_removes_the_icon_before_joining_the_worker() {
     );
 }
 
-fn window_state(queue: &EventQueue) -> WindowState {
-    WindowState::new(queue.clone(), TASKBAR_CREATED, REPEAT_WINDOW, quiet_log())
-}
-
-fn point(x: u16, y: u16) -> WPARAM {
-    WPARAM(((usize::from(y)) << 16) | usize::from(x))
-}
-
-fn notify(event: u32) -> LPARAM {
-    LPARAM(((ICON_ID << 16) | event) as isize)
-}
-
 fn drain(queue: &EventQueue) -> Vec<NativeEvent> {
     std::iter::from_fn(|| queue.pop()).collect()
-}
-
-fn triggers(queue: &EventQueue) -> Vec<Trigger> {
-    drain(queue)
-        .into_iter()
-        .map(|event| match event {
-            NativeEvent::Activate(activation) => activation.trigger,
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect()
 }
 
 fn quiet_log() -> Log {

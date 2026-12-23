@@ -1,12 +1,18 @@
 //! The Settings window: startup, then one card per connected monitor with
 //! its alias and shortcuts, above an anchored Save and Cancel row.
 
-use super::{components, theme::Look};
+use super::{
+    components,
+    theme::{Layout, Look},
+};
 use crate::{
     input::InputName,
-    tray::settings_model::{MonitorSettingsSection, ShortcutSettingsRow, StartupPresentation},
+    tray::{
+        settings_model::{MonitorSettingsSection, ShortcutSettingsRow, StartupPresentation},
+        wording,
+    },
 };
-use cpui::{IconName, Style, Ui};
+use cpui::{IconName, Style, Theme, Ui};
 
 /// What Settings shows. The alias fields edit it in place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,19 +58,26 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                 .pb(look.space.xl)
                 .gap(look.space.s)
                 .children(|ui| {
-                    ui.text("Settings")
-                        .text_size(look.text.title)
-                        .font_semibold();
+                    // A Mac window says what it is in its title bar alone.
+                    if look.layout == Layout::Fluent {
+                        ui.text("Settings")
+                            .text_size(look.text.title)
+                            .font_semibold();
+                    }
                     for banner in [&view.banner, &view.profiles].into_iter().flatten() {
                         ui.row().w_fill().pt(look.space.s).children(|ui| {
                             components::error_bar(ui, look, &banner.title, &banner.message);
                         });
                     }
-                    components::section_heading(ui, look, "General");
+                    if look.layout == Layout::Fluent {
+                        components::section_heading(ui, look, "General");
+                    }
                     if let Some(changed) = startup_card(ui, look, &view.startup) {
                         action = Some(changed);
                     }
-                    components::section_heading(ui, look, "Monitors");
+                    if look.layout == Layout::Fluent {
+                        components::section_heading(ui, look, "Monitors");
+                    }
                     if let Some(notice) = &view.no_monitors {
                         caption(ui, look, notice);
                     }
@@ -98,7 +111,10 @@ fn header_row<R>(ui: &mut Ui<'_>, look: &Look, f: impl FnOnce(&mut Ui<'_>) -> R)
 
 /// A row inside a card, its text lined up with the card's title.
 fn nested_row<R>(ui: &mut Ui<'_>, look: &Look, f: impl FnOnce(&mut Ui<'_>) -> R) -> R {
-    let inset = look.space.l + look.sizes.icon_large + look.space.xs + look.space.l;
+    let inset = match look.layout {
+        Layout::Fluent => look.space.l + look.sizes.icon_large + look.space.xs + look.space.l,
+        Layout::Mac => look.space.l,
+    };
     ui.row()
         .w_fill()
         .min_h(look.sizes.settings_row)
@@ -131,20 +147,18 @@ fn startup_card(
     let palette = *look.palette(&theme);
     ui.container(components::card(look, &theme)).children(|ui| {
         header_row(ui, look, |ui| {
-            components::icon_slot(
-                ui,
-                look,
-                IconName::Power,
-                look.sizes.icon_large,
-                palette.foreground,
-            );
-            labelled(ui, look, |ui| {
-                ui.text("Start with Windows").w_fill();
-                caption(
+            if look.layout == Layout::Fluent {
+                components::icon_slot(
                     ui,
                     look,
-                    "Open Monitor Automation in the tray when you sign in.",
+                    IconName::Power,
+                    look.sizes.icon_large,
+                    palette.foreground,
                 );
+            }
+            labelled(ui, look, |ui| {
+                ui.text(wording::STARTUP).w_fill();
+                caption(ui, look, wording::STARTUP_CAPTION);
                 if let Some(status) = &startup.status {
                     components::caption_with_icon(
                         ui,
@@ -156,7 +170,9 @@ fn startup_card(
                 }
             });
             ui.row().gap(look.space.m).children(|ui| {
-                ui.text(if startup.checked { "On" } else { "Off" });
+                if look.layout == Layout::Fluent {
+                    ui.text(if startup.checked { "On" } else { "Off" });
+                }
                 let mut enabled = startup.checked;
                 let switch = ui.switch(&mut enabled, "");
                 switch
@@ -165,6 +181,28 @@ fn startup_card(
             })
         })
     })
+}
+
+fn monitor_title(ui: &mut Ui<'_>, look: &Look, monitor: &MonitorSettingsSection) {
+    let secondary = look.palette(&ui.theme()).text_secondary;
+    labelled(ui, look, |ui| {
+        ui.text(&monitor.model).font_semibold().w_fill();
+        ui.text(monitor.monitor_id.as_str())
+            .text_size(look.text.caption)
+            .text_color(secondary)
+            .selectable()
+            .w_fill();
+        if !monitor.in_use {
+            components::caption_with_icon(
+                ui,
+                look,
+                IconName::Info,
+                secondary,
+                "Windows isn't using this display. Turn it on in Display settings to set its \
+                 shortcuts.",
+            );
+        }
+    });
 }
 
 fn monitor_card(
@@ -176,35 +214,28 @@ fn monitor_card(
     let theme = ui.theme();
     let palette = *look.palette(&theme);
     let mut action = None;
+    // A Mac names a group above its box.
+    if look.layout == Layout::Mac {
+        ui.row()
+            .w_fill()
+            .px(look.space.l)
+            .pt(look.space.l)
+            .children(|ui| monitor_title(ui, look, monitor));
+    }
     ui.container(components::card(look, &theme)).children(|ui| {
-        header_row(ui, look, |ui| {
-            components::icon_slot(
-                ui,
-                look,
-                IconName::Monitor,
-                look.sizes.icon_large,
-                palette.foreground,
-            );
-            labelled(ui, look, |ui| {
-                ui.text(&monitor.model).font_semibold().w_fill();
-                ui.text(monitor.monitor_id.as_str())
-                    .text_size(look.text.caption)
-                    .text_color(palette.text_secondary)
-                    .selectable()
-                    .w_fill();
-                if !monitor.in_use {
-                    components::caption_with_icon(
-                        ui,
-                        look,
-                        IconName::Info,
-                        palette.text_secondary,
-                        "Windows isn't using this display. Turn it on in Display settings to \
-                         set its shortcuts.",
-                    );
-                }
+        if look.layout == Layout::Fluent {
+            header_row(ui, look, |ui| {
+                components::icon_slot(
+                    ui,
+                    look,
+                    IconName::Monitor,
+                    look.sizes.icon_large,
+                    palette.foreground,
+                );
+                monitor_title(ui, look, monitor);
             });
-        });
-        components::divider(ui, look);
+            components::divider(ui, look);
+        }
         nested_row(ui, look, |ui| {
             labelled(ui, look, |ui| {
                 ui.text("Alias").w_fill();
@@ -255,7 +286,7 @@ fn shortcut_row(
             if let Some(error) = &row.status {
                 components::caption_with_icon(ui, look, IconName::Error, palette.danger, error);
             } else if row.capturing {
-                caption(ui, look, "Esc cancels, Backspace clears.");
+                caption(ui, look, wording::CAPTURE_HINT);
             } else if !row.offered {
                 caption(ui, look, "This monitor doesn't offer this input now.");
             }
@@ -270,7 +301,7 @@ fn shortcut_row(
             match &row.shortcut {
                 Some(shortcut) => {
                     let frame = row.status.is_some().then_some(palette.danger);
-                    components::key_caps(ui, look, &shortcut.to_string(), frame);
+                    components::key_caps(ui, look, *shortcut, frame);
                 }
                 None => {
                     ui.text("Not set").text_color(palette.text_secondary);
@@ -333,8 +364,14 @@ fn capture_field(ui: &mut Ui<'_>, look: &Look) {
 
 fn action_row(ui: &mut Ui<'_>, look: &Look, saved: Option<&str>) -> Option<SettingsAction> {
     let palette = *look.palette(&ui.theme());
-    ui.column().w_fill().bg(palette.footer).children(|ui| {
-        components::divider(ui, look);
+    let mac = look.layout == Layout::Mac;
+    let background = if mac {
+        palette.background
+    } else {
+        palette.footer
+    };
+    ui.column().w_fill().bg(background).children(|ui| {
+        components::hairline(ui, look);
         ui.row()
             .w_fill()
             .px(look.space.xl)
@@ -354,8 +391,21 @@ fn action_row(ui: &mut Ui<'_>, look: &Look, saved: Option<&str>) -> Option<Setti
                     });
                 }
                 let width = look.sizes.action_button;
-                let save = ui.button("Save").primary().w(width).clicked();
-                let cancel = ui.button("Cancel").outline().w(width).clicked();
+                let (save, cancel) = if mac {
+                    // The default button is the last one, and both are capsules.
+                    let theme = ui.theme();
+                    let capsules = Theme {
+                        radius: theme.control_height / 2.0,
+                        ..theme
+                    };
+                    ui.with_theme(capsules, |ui| {
+                        let cancel = ui.button("Cancel").w(width).clicked();
+                        (ui.button("Save").primary().w(width).clicked(), cancel)
+                    })
+                } else {
+                    let save = ui.button("Save").primary().w(width).clicked();
+                    (save, ui.button("Cancel").outline().w(width).clicked())
+                };
                 if save {
                     Some(SettingsAction::Save)
                 } else {

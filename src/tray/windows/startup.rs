@@ -70,7 +70,9 @@ where
     fn disable(&mut self) -> Result<StartupState, String> {
         match self.state()? {
             StartupState::Disabled => {}
-            StartupState::Enabled | StartupState::StaleApplicationPath => self.store.remove()?,
+            StartupState::Enabled
+            | StartupState::StaleApplicationPath
+            | StartupState::NeedsApproval => self.store.remove()?,
             StartupState::ForeignValue => {
                 return Err("refusing to remove a foreign startup value".to_owned());
             }

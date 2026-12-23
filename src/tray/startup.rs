@@ -4,6 +4,9 @@ pub enum StartupState {
     Enabled,
     StaleApplicationPath,
     ForeignValue,
+    /// The entry exists, but the user has turned it off in the system's own
+    /// settings, where only they can turn it on again.
+    NeedsApproval,
 }
 
 pub trait StartupTarget {

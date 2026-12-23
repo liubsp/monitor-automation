@@ -13,9 +13,10 @@ use crate::{
         popup_state::PopupState,
         settings_controller::{SettingsSaveError, SettingsUpdate, ShortcutRegistration},
         settings_model::{CaptureInput, CaptureOutcome, SettingsModel, StartupPresentation},
+        wording,
     },
 };
-use cpui::Ui;
+use cpui::{Shortcut, Ui};
 use std::path::PathBuf;
 
 /// What Settings reads and changes.
@@ -46,7 +47,7 @@ pub trait SettingsSource {
 }
 
 /// Takes the keys pressed in the application's windows while a shortcut is
-/// captured, before Windows or the window act on them.
+/// captured, before the system or the window act on them.
 pub trait CaptureNative {
     fn start(&mut self) -> Result<(), String>;
     fn stop(&mut self);
@@ -134,6 +135,10 @@ impl SettingsWindow {
         if let Some(action) = settings::show(ui, look, &mut view)
             && let After::Close = session.act(action, &view, source, native)
         {
+            self.close(source, native);
+            ui.close_window();
+        } else if cfg!(target_os = "macos") && ui.shortcut_pressed(Shortcut::command('w')) {
+            // The app has no menu bar, whose Close command would do this.
             self.close(source, native);
             ui.close_window();
         }
@@ -228,8 +233,7 @@ impl Session {
                         self.model.cancel_capture();
                         self.banner = Some(Banner {
                             title: "Shortcuts can't be recorded".to_owned(),
-                            message: "Windows didn't let Settings read the keyboard. Try again."
-                                .to_owned(),
+                            message: wording::CAPTURE_UNAVAILABLE.to_owned(),
                         });
                     }
                 }

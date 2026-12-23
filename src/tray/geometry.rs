@@ -1,5 +1,5 @@
 //! Screen geometry shared by the popup's placement and the platform backends,
-//! in physical pixels.
+//! in physical pixels, or in points on macOS, where every scale is 1.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Point {

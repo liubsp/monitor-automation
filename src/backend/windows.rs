@@ -9,6 +9,7 @@ use self::{
     },
 };
 use crate::{
+    backend::edid::decode_edid_manufacturer,
     identity::{MonitorId, MonitorIdentity},
     monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
 };
@@ -525,24 +526,6 @@ fn fallback_identity(details: &TargetDetails) -> MonitorIdentity {
         numeric_serial: None,
         os_instance_id: Some(instance),
     }
-}
-
-pub fn decode_edid_manufacturer(encoded: u16) -> String {
-    let encoded = encoded.swap_bytes();
-    [
-        ((encoded >> 10) & 0x1f) as u8,
-        ((encoded >> 5) & 0x1f) as u8,
-        (encoded & 0x1f) as u8,
-    ]
-    .into_iter()
-    .map(|value| {
-        if (1..=26).contains(&value) {
-            char::from(b'A' + value - 1)
-        } else {
-            '?'
-        }
-    })
-    .collect()
 }
 
 fn connection_name(technology: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> &'static str {

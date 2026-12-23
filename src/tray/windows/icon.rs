@@ -1,5 +1,8 @@
-use super::{appearance, from_rect, runtime::TrayIcon, wide::nul_terminated};
-use crate::tray::geometry::{Point, Rect};
+use super::{appearance, from_rect, wide::nul_terminated};
+use crate::tray::{
+    geometry::{Point, Rect},
+    runtime::TrayIcon,
+};
 use std::mem;
 use windows::Win32::UI::Shell::{NIN_SELECT, NINF_KEY};
 use windows::{

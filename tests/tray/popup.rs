@@ -1,4 +1,6 @@
-use crate::support::{DISPLAYPORT, connected, generation, monitor_id, not_in_use, summary, usb_c};
+use crate::support::{
+    DISPLAYPORT, connected, generation, look, monitor_id, not_in_use, summary, usb_c,
+};
 use cpui::{Key, Ui, Window, accesskit::AriaCurrent};
 use cpui_test::{Harness, Role, Setup};
 use monitor_automation::{
@@ -7,38 +9,26 @@ use monitor_automation::{
     input::{Input, InputName},
     monitor::{DdcError, NoHandle},
     tray::{
-        geometry::{Point, Rect, Screen, WindowFrame},
+        geometry::{Point, Rect, Screen},
         popup_policy::{PopupToggleAction, Trigger},
         popup_state::PopupState,
         settings_controller::ShortcutRegistration,
         ui::{
             placement::Anchor,
-            popup_window::{PopupNative, PopupRequest, PopupSource, PopupWindow, TrayActivation},
-            theme::{Accent, Look},
+            popup_window::{PopupRequest, PopupSource, PopupWindow, TrayActivation},
+            theme::Look,
         },
-        windows::{
-            icon::NIN_KEYSELECT,
-            runtime::{EventQueue, ICON_CALLBACK, ICON_ID, NativeEvent, WindowState},
-        },
+        wording,
         worker::{WorkerCommand, WorkerEvent},
     },
 };
-use std::{
-    cell::RefCell,
-    rc::Rc,
-    sync::Arc,
-    time::{Duration, Instant},
-};
-use windows::Win32::{
-    Foundation::{LPARAM, WPARAM},
-    UI::{
-        Shell::NIN_SELECT,
-        WindowsAndMessaging::{
-            WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN,
-            WM_RBUTTONUP,
-        },
-    },
-};
+use std::time::{Duration, Instant};
+
+mod native;
+#[cfg(windows)]
+mod windows;
+
+use native::FakeNative;
 
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 const SCREEN: Screen = Screen {
@@ -56,51 +46,6 @@ const SCREEN: Screen = Screen {
     },
     scale: 1.0,
 };
-
-#[test]
-fn each_tray_activation_opens_the_popup_and_starts_exactly_one_fresh_generation() {
-    let left = [WM_LBUTTONDOWN, WM_LBUTTONUP, NIN_SELECT];
-    let right = [WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU];
-    let double = [
-        WM_LBUTTONDOWN,
-        WM_LBUTTONUP,
-        NIN_SELECT,
-        WM_LBUTTONDBLCLK,
-        WM_LBUTTONUP,
-        NIN_SELECT,
-    ];
-    let enter = [NIN_KEYSELECT, NIN_KEYSELECT];
-
-    for sequence in [&left[..], &right[..], &double[..], &enter[..]] {
-        let mut source = FakeSource::connected(vec![summary("ONE")]);
-        let before = source.generation();
-        let mut window = PopupWindow::new(DOUBLE_CLICK);
-        let start = Instant::now();
-
-        let mut visible = false;
-        let actions = activations(sequence, start)
-            .into_iter()
-            .map(|trigger| {
-                let action = window
-                    .activate(visible, opening(trigger), start, &mut source)
-                    .expect("activation");
-                visible |= action == PopupToggleAction::Show;
-                action
-            })
-            .collect::<Vec<_>>();
-
-        let shows = actions
-            .iter()
-            .filter(|&&action| action == PopupToggleAction::Show)
-            .count();
-        assert_eq!(shows, 1, "{sequence:x?}: {actions:?}");
-        assert!(
-            !actions.contains(&PopupToggleAction::Hide),
-            "{sequence:x?}: {actions:?}"
-        );
-        assert_eq!(source.refreshes(), [before + 1], "{sequence:x?}");
-    }
-}
 
 #[test]
 fn cached_sections_show_at_once_unmarked_until_a_matching_fresh_read() {
@@ -238,7 +183,7 @@ fn settings_opens_the_settings_window_and_exit_asks_to_shut_down() {
     let mut harness = popup(FakeSource::connected(vec![summary("ONE")]));
     show(&mut harness, false);
 
-    let output = harness.click(Role::Button, "Settings");
+    let output = harness.click(Role::Button, wording::SETTINGS);
     assert!(
         output
             .open_windows
@@ -257,8 +202,31 @@ fn settings_opens_the_settings_window_and_exit_asks_to_shut_down() {
 
     harness.app.requests.clear();
     show(&mut harness, false);
-    harness.click(Role::Button, "Exit");
+    harness.click(Role::Button, wording::EXIT);
     assert_eq!(harness.app.requests, [PopupRequest::Exit]);
+}
+
+#[test]
+fn settings_and_exit_answer_the_keyboard() {
+    for (name, key, request) in [
+        (
+            wording::SETTINGS,
+            Key::Enter,
+            PopupRequest::SettingsOpened(Some(Anchor::default())),
+        ),
+        (wording::EXIT, Key::Space, PopupRequest::Exit),
+    ] {
+        let mut harness = popup(FakeSource::connected(vec![summary("ONE")]));
+        show(&mut harness, true);
+        for _ in 0..20 {
+            if harness.focused().is_some_and(|at| at.name() == Some(name)) {
+                break;
+            }
+            harness.key(Key::Tab);
+        }
+        harness.key(key);
+        assert_eq!(harness.app.requests, [request], "{name}");
+    }
 }
 
 #[test]
@@ -327,97 +295,6 @@ fn a_tray_click_that_took_the_focus_away_does_not_reopen_the_popup() {
         PopupToggleAction::Show,
         "a click after the double-click time opens the popup again"
     );
-}
-
-#[test]
-fn a_double_click_ends_with_the_popup_open_and_a_click_on_the_open_popup_closes_it() {
-    let mut harness = popup(FakeSource::connected(vec![summary("ONE")]));
-    let native = FakeNative::with_window(vec![SCREEN], (360, 400));
-    harness.app.native = native.clone();
-    let mut tray = Tray::new();
-    let start = harness.app.now;
-    let at = |ms| start + Duration::from_millis(ms);
-
-    // The first click opens the popup, which takes the focus.
-    harness.ctx.set_window_focused(false);
-    tray.send(&mut harness, WM_LBUTTONDOWN, at(0));
-    tray.send(&mut harness, WM_LBUTTONUP, at(90));
-    assert_eq!(
-        tray.send(&mut harness, NIN_SELECT, at(90)),
-        [PopupToggleAction::Show]
-    );
-    harness.ctx.set_window_focused(true);
-    tray.frame(&mut harness, at(120));
-    assert!(tray.visible);
-
-    let foregrounds = native.0.borrow().foregrounds;
-
-    // The second press takes the focus away, then completes the double click.
-    harness.ctx.set_window_focused(false);
-    tray.frame(&mut harness, at(200));
-    tray.send(&mut harness, WM_LBUTTONDBLCLK, at(200));
-    tray.send(&mut harness, WM_LBUTTONUP, at(290));
-    tray.send(&mut harness, NIN_SELECT, at(290));
-    tray.frame(&mut harness, at(320));
-    assert!(tray.visible, "a double click leaves the popup open");
-    assert_eq!(
-        native.0.borrow().foregrounds,
-        foregrounds + 1,
-        "the reopened popup asks for the focus"
-    );
-    harness.ctx.set_window_focused(true);
-    tray.frame(&mut harness, at(340));
-    assert!(tray.visible, "and keeps it once focused");
-
-    // A single click on the icon while the popup is open closes it.
-    harness.ctx.set_window_focused(false);
-    tray.send(&mut harness, WM_LBUTTONDOWN, at(3000));
-    assert!(!tray.visible, "the press took the focus away");
-    tray.send(&mut harness, WM_LBUTTONUP, at(3090));
-    assert_eq!(
-        tray.send(&mut harness, NIN_SELECT, at(3090)),
-        [PopupToggleAction::RemainHidden]
-    );
-    assert!(!tray.visible);
-}
-
-#[test]
-fn a_double_click_handled_before_the_popup_sees_its_focus_loss_leaves_it_open() {
-    let mut harness = popup(FakeSource::connected(vec![summary("ONE")]));
-    let native = FakeNative::with_window(vec![SCREEN], (360, 400));
-    harness.app.native = native.clone();
-    let mut tray = Tray::new();
-    let start = harness.app.now;
-    let at = |ms| start + Duration::from_millis(ms);
-
-    harness.ctx.set_window_focused(false);
-    tray.send(&mut harness, WM_LBUTTONDOWN, at(0));
-    tray.send(&mut harness, WM_LBUTTONUP, at(90));
-    tray.send(&mut harness, NIN_SELECT, at(90));
-    harness.ctx.set_window_focused(true);
-    tray.frame(&mut harness, at(120));
-    let foregrounds = native.0.borrow().foregrounds;
-
-    // The second press takes the focus away, but the double click and its
-    // trailing select arrive before the popup draws again.
-    harness.ctx.set_window_focused(false);
-    assert_eq!(
-        tray.deliver(&mut harness, WM_LBUTTONDBLCLK, at(200)),
-        [PopupToggleAction::RemainShown]
-    );
-    tray.deliver(&mut harness, WM_LBUTTONUP, at(290));
-    assert_eq!(tray.deliver(&mut harness, NIN_SELECT, at(290)), []);
-    tray.frame(&mut harness, at(320));
-    tray.frame(&mut harness, at(340));
-    assert!(tray.visible, "a double click leaves the popup open");
-    assert_eq!(
-        native.0.borrow().foregrounds,
-        foregrounds + 1,
-        "the popup asks for the focus once"
-    );
-    harness.ctx.set_window_focused(true);
-    tray.frame(&mut harness, at(360));
-    assert!(tray.visible, "and keeps it once focused");
 }
 
 #[test]
@@ -493,6 +370,49 @@ fn the_popup_opens_beside_the_icon_keeps_its_taskbar_edge_as_it_grows_and_asks_f
         1,
         "an unfocused popup asks for the foreground once"
     );
+}
+
+#[test]
+fn below_a_menu_bar_the_popup_keeps_its_top_edge_when_the_system_resizes_it_upward() {
+    let screen = Screen {
+        bounds: rect(0, 0, 1920, 1080),
+        work_area: rect(0, 30, 1920, 1080),
+        scale: 1.0,
+    };
+    let mut harness = popup(FakeSource::connected(vec![summary("ONE")]));
+    let native = FakeNative::with_window(vec![screen], (360, 400));
+    native.0.borrow_mut().grows_upward = true;
+    harness.app.native = native.clone();
+    let top = screen.work_area.top + look().sizes.popup_margin as i32;
+
+    show_for(
+        &mut harness,
+        TrayActivation {
+            anchor: Anchor {
+                icon: Some(rect(1200, 0, 1234, 30)),
+                point: None,
+                cursor: Point::default(),
+            },
+            trigger: Trigger::Click,
+        },
+    );
+    let output = harness.output().clone();
+    native.after(&output);
+    settle(&mut harness, output);
+    let small = native.rect();
+    assert_eq!(small.top, top);
+
+    let generation = harness.app.source.generation();
+    harness.app.source.apply(WorkerEvent::Structure {
+        generation,
+        monitors: vec![summary("ONE"), summary("TWO")],
+    });
+    let output = harness.frame();
+    native.after(&output);
+    settle(&mut harness, output);
+    let large = native.rect();
+    assert!(large.height() > small.height(), "{small:?} {large:?}");
+    assert_eq!(large.top, top);
 }
 
 #[test]
@@ -611,110 +531,6 @@ fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
     }
 }
 
-/// Feeds `sequence` to the tray window and returns each activation's
-/// trigger.
-fn activations(sequence: &[u32], start: Instant) -> Vec<Trigger> {
-    let queue = EventQueue::new(|| {});
-    let mut window = WindowState::new(queue.clone(), 0xc123, DOUBLE_CLICK, Arc::new(|_: &str| {}));
-    for (step, event) in sequence.iter().enumerate() {
-        let at = start + Duration::from_millis(40 * step as u64);
-        let lparam = LPARAM(((ICON_ID << 16) | event) as isize);
-        window.handle(ICON_CALLBACK, WPARAM(0), lparam, at);
-    }
-    std::iter::from_fn(|| queue.pop())
-        .map(|event| match event {
-            NativeEvent::Activate(activation) => activation.trigger,
-            other => panic!("unexpected {other:?}"),
-        })
-        .collect()
-}
-
-/// The tray icon's window and the popup as the application drives them:
-/// tray messages become activations of a popup that is visible or not.
-struct Tray {
-    queue: EventQueue,
-    state: WindowState,
-    visible: bool,
-}
-
-impl Tray {
-    fn new() -> Self {
-        let queue = EventQueue::new(|| {});
-        let state = WindowState::new(queue.clone(), 0xc123, DOUBLE_CLICK, Arc::new(|_: &str| {}));
-        Self {
-            queue,
-            state,
-            visible: false,
-        }
-    }
-
-    /// Delivers a tray message at `at`, after a frame for the focus change a
-    /// mouse press brings, and returns what its activations did.
-    fn send(
-        &mut self,
-        harness: &mut Harness<PopupApp>,
-        event: u32,
-        at: Instant,
-    ) -> Vec<PopupToggleAction> {
-        self.frame(harness, at);
-        self.deliver(harness, event, at)
-    }
-
-    /// Delivers a tray message at `at` before the popup draws a frame for
-    /// any focus change, as when the system handles the message first, and
-    /// returns what its activations did. A popup that shows draws its first
-    /// frame, as CPUI draws one before it shows a window.
-    fn deliver(
-        &mut self,
-        harness: &mut Harness<PopupApp>,
-        event: u32,
-        at: Instant,
-    ) -> Vec<PopupToggleAction> {
-        let lparam = LPARAM(((ICON_ID << 16) | event) as isize);
-        self.state.handle(ICON_CALLBACK, WPARAM(0), lparam, at);
-        let mut actions = Vec::new();
-        while let Some(event) = self.queue.pop() {
-            let NativeEvent::Activate(activation) = event else {
-                panic!("unexpected {event:?}");
-            };
-            let app = &mut harness.app;
-            let action = app
-                .window
-                .activate(
-                    self.visible,
-                    opening(activation.trigger),
-                    at,
-                    &mut app.source,
-                )
-                .expect("activation");
-            match action {
-                PopupToggleAction::Show => self.visible = true,
-                PopupToggleAction::Hide => self.visible = false,
-                _ => {}
-            }
-            actions.push(action);
-            if action == PopupToggleAction::Show {
-                self.frame(harness, at);
-            }
-        }
-        actions
-    }
-
-    /// Draws the popup at `at` while it is visible.
-    fn frame(&mut self, harness: &mut Harness<PopupApp>, at: Instant) {
-        if !self.visible {
-            return;
-        }
-        harness.app.now = at;
-        let output = harness.frame();
-        harness.app.native.after(&output);
-        if output.hide_window {
-            self.visible = false;
-            harness.app.native.0.borrow_mut().visible = false;
-        }
-    }
-}
-
 struct PopupApp {
     window: PopupWindow,
     source: FakeSource,
@@ -805,148 +621,6 @@ fn opening(trigger: Trigger) -> TrayActivation {
     TrayActivation {
         anchor: Anchor::default(),
         trigger,
-    }
-}
-
-fn look() -> Look {
-    Look::windows_11(Accent::WINDOWS_DEFAULT)
-}
-
-/// A native popup window that the system sizes and shows as CPUI asks, on
-/// monitors with their own scales, as a per-monitor DPI-aware window: moved
-/// onto a monitor of another scale, or when its monitor's scale changes, the
-/// window keeps its logical size.
-#[derive(Clone)]
-struct FakeNative(Rc<RefCell<NativeState>>);
-
-struct NativeState {
-    /// `None` without a native window.
-    handle: Option<isize>,
-    screens: Vec<Screen>,
-    rect: Rect,
-    scale: f32,
-    /// The last size CPUI asked for, in logical pixels.
-    logical: (f32, f32),
-    visible: bool,
-    foregrounds: usize,
-}
-
-impl Default for FakeNative {
-    fn default() -> Self {
-        Self(Rc::new(RefCell::new(NativeState {
-            handle: None,
-            screens: vec![SCREEN],
-            rect: Rect::default(),
-            scale: 1.0,
-            logical: (0.0, 0.0),
-            visible: false,
-            foregrounds: 0,
-        })))
-    }
-}
-
-impl FakeNative {
-    /// A window of `size` physical pixels at the top left of the first of
-    /// `screens`.
-    fn with_window(screens: Vec<Screen>, size: (i32, i32)) -> Self {
-        let native = Self::default();
-        {
-            let mut state = native.0.borrow_mut();
-            let corner = screens[0].work_area;
-            state.handle = Some(1);
-            state.scale = screens[0].scale;
-            state.screens = screens;
-            state.rect = Rect {
-                left: corner.left,
-                top: corner.top,
-                right: corner.left + size.0,
-                bottom: corner.top + size.1,
-            };
-        }
-        native
-    }
-
-    fn rect(&self) -> Rect {
-        self.0.borrow().rect
-    }
-
-    fn scale(&self) -> f32 {
-        self.0.borrow().scale
-    }
-
-    /// Applies a frame's resize at the window's scale and shows the window,
-    /// as CPUI does after a frame.
-    fn after(&self, output: &cpui::FrameOutput) {
-        let mut state = self.0.borrow_mut();
-        if let Some((width, height)) = output.window_size {
-            state.logical = (width, height);
-            let scale = state.scale;
-            let physical = |length: f32| (length * scale).round() as i32;
-            state.rect.right = state.rect.left + physical(width);
-            state.rect.bottom = state.rect.top + physical(height);
-        }
-        state.visible = true;
-    }
-
-    /// Changes the scale of the monitor at `index`, as the display settings
-    /// do.
-    fn rescale(&self, index: usize, scale: f32) {
-        let mut state = self.0.borrow_mut();
-        state.screens[index].scale = scale;
-        state.follow_scale();
-    }
-}
-
-impl NativeState {
-    /// Rescales the window to the scale of the monitor its top left is on.
-    fn follow_scale(&mut self) {
-        let corner = Point {
-            x: self.rect.left,
-            y: self.rect.top,
-        };
-        let Some(screen) = self.screens.iter().find(|s| s.bounds.contains(corner)) else {
-            return;
-        };
-        if screen.scale != self.scale {
-            let ratio = screen.scale / self.scale;
-            let (width, height) = self.rect.size();
-            self.rect.right = self.rect.left + (width as f32 * ratio).round() as i32;
-            self.rect.bottom = self.rect.top + (height as f32 * ratio).round() as i32;
-            self.scale = screen.scale;
-        }
-    }
-}
-
-impl PopupNative for FakeNative {
-    fn prepare(&mut self, _window: isize) {}
-
-    fn screens(&self) -> Vec<Screen> {
-        self.0.borrow().screens.clone()
-    }
-
-    fn frame(&self, _window: isize) -> Option<WindowFrame> {
-        let state = self.0.borrow();
-        Some(WindowFrame {
-            rect: state.rect,
-            scale: state.scale,
-            visible: state.visible,
-        })
-    }
-
-    fn move_to(&mut self, _window: isize, at: Point) {
-        let mut state = self.0.borrow_mut();
-        let (width, height) = state.rect.size();
-        state.rect = Rect {
-            left: at.x,
-            top: at.y,
-            right: at.x + width,
-            bottom: at.y + height,
-        };
-        state.follow_scale();
-    }
-
-    fn foreground(&mut self, _window: isize) {
-        self.0.borrow_mut().foregrounds += 1;
     }
 }
 

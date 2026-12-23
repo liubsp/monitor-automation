@@ -90,8 +90,9 @@ impl NativePopup {
         })
     }
 
-    /// Moves the window without resizing or activating it.
-    pub fn move_to(window: isize, at: Point) {
+    /// Moves the window without resizing or activating it. Its top left
+    /// corner stays in place when its size changes, so `_size` doesn't matter.
+    pub fn move_to(window: isize, at: Point, _size: (i32, i32)) {
         let _ = unsafe {
             SetWindowPos(
                 hwnd(window),

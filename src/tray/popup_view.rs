@@ -9,6 +9,7 @@ use crate::{
     tray::{
         popup_state::{MonitorState, PopupState},
         settings_controller::{RegistrationState, ShortcutRegistration},
+        wording::shortcut_label,
     },
 };
 
@@ -197,5 +198,5 @@ fn shortcut_for(
                 && registration.binding.monitor_id == *monitor_id
                 && registration.binding.input == name
         })
-        .map(|registration| registration.binding.shortcut.to_string())
+        .map(|registration| shortcut_label(registration.binding.shortcut))
 }

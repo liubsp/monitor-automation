@@ -188,7 +188,21 @@ fn only_active_shortcuts_appear_as_input_hints() {
         .iter()
         .map(|row| row.shortcut.clone())
         .collect::<Vec<_>>();
-    assert_eq!(hints, [Some("Ctrl+Alt+1".to_owned()), None, None]);
+    assert_eq!(
+        hints,
+        [
+            Some(
+                if cfg!(target_os = "macos") {
+                    "⌃⌥1"
+                } else {
+                    "Ctrl+Alt+1"
+                }
+                .to_owned()
+            ),
+            None,
+            None
+        ]
+    );
 }
 
 fn message(state: &PopupState) -> (MessageKind, Note) {

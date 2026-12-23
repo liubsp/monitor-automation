@@ -17,6 +17,7 @@ use monitor_automation::{
             ShortcutBinding, ShortcutRegistration, WorkerTarget,
         },
         startup::{StartupState, StartupTarget},
+        ui::theme::{Accent, Look},
         worker::{WorkerCommand, WorkerEvent},
     },
 };
@@ -30,6 +31,28 @@ use std::{
 pub const DISPLAYPORT: Input = Input::standard(0x0f);
 pub const HDMI_1: Input = Input::standard(0x11);
 pub const HDMI_2: Input = Input::standard(0x12);
+
+/// A backup path as long as a real one. On Windows it has nowhere to break a
+/// line.
+pub const BACKUP: &str = if cfg!(windows) {
+    r"C:\Users\someone\AppData\Roaming\monitor-automation\config\config.ron.bak"
+} else {
+    "/Users/someone/Library/Application Support/monitor-automation/config.ron.bak"
+};
+pub const PROFILES: &str = if cfg!(windows) {
+    r"C:\Users\someone\AppData\Roaming\monitor-automation\config\profiles.ron"
+} else {
+    "/Users/someone/Library/Application Support/monitor-automation/profiles.ron"
+};
+
+/// The look of the system the tests run on.
+pub fn look() -> Look {
+    if cfg!(target_os = "macos") {
+        Look::macos(Accent::MACOS_DEFAULT)
+    } else {
+        Look::windows_11(Accent::WINDOWS_DEFAULT)
+    }
+}
 
 /// A vendor input, named the way a monitor profile names it.
 pub fn usb_c() -> Input {

@@ -4,7 +4,7 @@ use monitor_automation::{
     input::InputName,
     shortcut::Shortcut,
 };
-use std::{fs, path::Path};
+use std::fs;
 use tempfile::TempDir;
 
 fn input(name: &str) -> InputName {
@@ -360,7 +360,8 @@ fn failed_atomic_replace_preserves_the_previous_config() {
     assert_file_still_contains_alias(&path, "ONE");
 }
 
-fn assert_file_still_contains_alias(path: &Path, serial: &str) {
+#[cfg(windows)]
+fn assert_file_still_contains_alias(path: &std::path::Path, serial: &str) {
     let contents = fs::read_to_string(path).expect("read preserved config");
     assert!(
         contents.contains(serial),

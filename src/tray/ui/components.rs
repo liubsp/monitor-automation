@@ -1,22 +1,38 @@
 //! Pieces the popup and Settings are built from, drawn with the values of a
 //! [`Look`].
 
-use super::theme::Look;
+use super::theme::{Layout, Look};
+use crate::{shortcut::Shortcut, tray::wording::shortcut_keys};
 use cpui::{Color, IconName, Style, Theme, Ui};
 
-/// A card: the card fill, a hairline stroke, and no shadow.
+/// A card: the card fill and no shadow, with a hairline stroke on Windows.
 #[must_use]
 pub fn card(look: &Look, theme: &Theme) -> Style {
     let palette = look.palette(theme);
-    Style::column()
+    let card = Style::column()
         .w_fill()
         .bg(palette.card)
-        .border(1, palette.card_stroke)
-        .rounded(look.radius.card)
+        .rounded(look.radius.card);
+    match look.layout {
+        Layout::Fluent => card.border(1, palette.card_stroke),
+        Layout::Mac => card,
+    }
 }
 
-/// A hairline between the rows of a card.
+/// A hairline between the rows of a card, inset like their text on macOS.
 pub fn divider(ui: &mut Ui<'_>, look: &Look) {
+    match look.layout {
+        Layout::Fluent => hairline(ui, look),
+        Layout::Mac => ui
+            .row()
+            .w_fill()
+            .px(look.space.l)
+            .children(|ui| hairline(ui, look)),
+    }
+}
+
+/// A hairline across the space there is.
+pub fn hairline(ui: &mut Ui<'_>, look: &Look) {
     let color = look.palette(&ui.theme()).divider;
     ui.container(Style::row().w_fill().h(1).bg(color))
         .children(|_| {});
@@ -42,13 +58,22 @@ pub fn icon_slot(ui: &mut Ui<'_>, look: &Look, icon: IconName, size: f32, color:
 }
 
 /// A shortcut drawn as key caps, one per key, framed in `frame` or the
-/// strong border.
-pub fn key_caps(ui: &mut Ui<'_>, look: &Look, shortcut: &str, frame: Option<Color>) {
+/// strong border, or on macOS as its menus write it, in `frame`'s color.
+pub fn key_caps(ui: &mut Ui<'_>, look: &Look, shortcut: Shortcut, frame: Option<Color>) {
     let theme = ui.theme();
     let palette = *look.palette(&theme);
+    if look.layout == Layout::Mac {
+        ui.row().gap(1).children(|ui| {
+            for key in shortcut_keys(shortcut) {
+                ui.text(&key)
+                    .text_color(frame.unwrap_or(palette.text_secondary));
+            }
+        });
+        return;
+    }
     let height = Look::around_text(&theme, look.sizes.key_cap, look.text.caption);
     ui.row().gap(look.space.xs).children(|ui| {
-        for key in shortcut.split('+') {
+        for key in shortcut_keys(shortcut) {
             ui.row()
                 .h(height)
                 .min_w(height)
@@ -58,7 +83,7 @@ pub fn key_caps(ui: &mut Ui<'_>, look: &Look, shortcut: &str, frame: Option<Colo
                 .border(1, frame.unwrap_or(palette.border_strong))
                 .rounded(look.radius.control)
                 .children(|ui| {
-                    ui.text(key).text_size(look.text.caption).font_semibold();
+                    ui.text(&key).text_size(look.text.caption).font_semibold();
                 });
         }
     });

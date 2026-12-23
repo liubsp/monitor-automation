@@ -1,50 +1,18 @@
 use crate::support::{DISPLAYPORT, HDMI_1, HDMI_2, binding, configured, registration, usb_c};
-use monitor_automation::tray::{
-    settings_controller::{
-        HotkeyRegistrar, RegistrationState, ShortcutRegistration, replace_registrations,
-    },
-    windows::{
+use monitor_automation::{
+    shortcut::Shortcut,
+    tray::{
         hotkeys::{HotkeyApi, HotkeyRegistrarHandle},
         runtime::HotkeyBindings,
+        settings_controller::{
+            HotkeyRegistrar, RegistrationState, ShortcutRegistration, replace_registrations,
+        },
     },
 };
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
-};
-#[test]
-fn registration_includes_no_repeat_and_runtime_clone_resolves_the_stable_target() {
-    let (mut settings_handle, runtime_handle, api) = hotkeys();
-    let binding = binding(usb_c(), "Ctrl+Alt+1");
 
-    settings_handle
-        .register(&binding)
-        .expect("register synthetic shortcut");
-
-    let call = api.borrow().registrations[0];
-    assert_eq!(call.modifiers, (MOD_CONTROL | MOD_ALT | MOD_NOREPEAT).0);
-    assert_eq!(call.key, u32::from(b'1'));
-    assert_eq!(runtime_handle.binding(call.id as usize), Some(binding));
-}
-
-#[test]
-fn registration_maps_every_supported_modifier_and_key_family() {
-    let (mut registrar, _runtime_handle, api) = hotkeys();
-
-    registrar.register(&binding(usb_c(), "Alt+A")).unwrap();
-    registrar
-        .register(&binding(HDMI_1, "Ctrl+Shift+Win+F24"))
-        .unwrap();
-
-    let calls = &api.borrow().registrations;
-    assert_eq!(calls[0].modifiers, (MOD_ALT | MOD_NOREPEAT).0);
-    assert_eq!(calls[0].key, u32::from(b'A'));
-    assert_eq!(
-        calls[1].modifiers,
-        (MOD_CONTROL | MOD_SHIFT | MOD_WIN | MOD_NOREPEAT).0
-    );
-    assert_eq!(calls[1].key, 0x87);
-}
+#[cfg(windows)]
+mod windows;
 
 #[test]
 fn replacing_registrations_retains_successes_and_reports_each_os_conflict() {
@@ -53,8 +21,8 @@ fn replacing_registrations_retains_successes_and_reports_each_os_conflict() {
     registrar.register(&old).unwrap();
     let old_id = api.borrow().registrations[0].id;
     api.borrow_mut()
-        .conflict_keys
-        .extend([u32::from(b'2'), u32::from(b'3')]);
+        .conflicts
+        .extend([shortcut("Ctrl+Alt+2"), shortcut("Ctrl+Alt+3")]);
     let config = configured(
         "ONE",
         None,
@@ -90,17 +58,17 @@ fn replacing_registrations_retains_successes_and_reports_each_os_conflict() {
         .registrations
         .iter()
         .copied()
-        .find(|call| call.key == u32::from(b'1'))
+        .find(|call| call.shortcut == shortcut("Ctrl+Alt+1"))
         .unwrap();
     assert_eq!(
         runtime_handle.binding(successful_call.id as usize),
         Some(binding(usb_c(), "Ctrl+Alt+1"))
     );
+    let api = api.borrow();
     for failed_call in api
-        .borrow()
         .registrations
         .iter()
-        .filter(|call| call.key == u32::from(b'2') || call.key == u32::from(b'3'))
+        .filter(|call| api.conflicts.contains(&call.shortcut))
     {
         assert_eq!(runtime_handle.binding(failed_call.id as usize), None);
     }
@@ -151,15 +119,14 @@ fn exhausted_native_ids_remain_exhausted_after_clear() {
 #[derive(Clone, Copy)]
 struct RegistrationCall {
     id: i32,
-    modifiers: u32,
-    key: u32,
+    shortcut: Shortcut,
 }
 
 #[derive(Default)]
 struct FakeApiState {
     registrations: Vec<RegistrationCall>,
     unregistrations: Vec<i32>,
-    conflict_keys: BTreeSet<u32>,
+    conflicts: BTreeSet<Shortcut>,
 }
 
 struct FakeApi {
@@ -167,16 +134,10 @@ struct FakeApi {
 }
 
 impl HotkeyApi for FakeApi {
-    fn register(&mut self, id: i32, modifiers: HOT_KEY_MODIFIERS, key: u32) -> Result<(), String> {
-        self.state
-            .borrow_mut()
-            .registrations
-            .push(RegistrationCall {
-                id,
-                modifiers: modifiers.0,
-                key,
-            });
-        if self.state.borrow().conflict_keys.contains(&key) {
+    fn register(&mut self, id: i32, shortcut: Shortcut) -> Result<(), String> {
+        let mut state = self.state.borrow_mut();
+        state.registrations.push(RegistrationCall { id, shortcut });
+        if state.conflicts.contains(&shortcut) {
             Err("synthetic operating-system conflict".to_owned())
         } else {
             Ok(())
@@ -186,6 +147,10 @@ impl HotkeyApi for FakeApi {
     fn unregister(&mut self, id: i32) {
         self.state.borrow_mut().unregistrations.push(id);
     }
+}
+
+fn shortcut(text: &str) -> Shortcut {
+    text.parse().expect("a valid shortcut")
 }
 
 fn hotkeys() -> (

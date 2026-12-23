@@ -1,21 +1,12 @@
 #![cfg(windows)]
 
-use monitor_automation::{
-    backend::windows::{
-        decode_edid_manufacturer,
-        edid::{device_instance_from_path, parse_edid_identity},
-        topology::{
-            GdiMonitorRecord, PathRecord, PhysicalHandleRecord, PhysicalMonitor, TargetRecord,
-            associate_topology, inactive_targets,
-        },
+use monitor_automation::backend::windows::{
+    edid::device_instance_from_path,
+    topology::{
+        GdiMonitorRecord, PathRecord, PhysicalHandleRecord, PhysicalMonitor, TargetRecord,
+        associate_topology, inactive_targets,
     },
-    identity::MonitorId,
 };
-
-#[test]
-fn windows_edid_manufacturer_word_uses_edid_byte_order() {
-    assert_eq!(decode_edid_manufacturer(0xB306), "AUS");
-}
 
 #[test]
 fn one_target_is_associated_with_its_gdi_monitor() {
@@ -144,32 +135,6 @@ fn a_connected_display_windows_isnt_using_is_listed_once() {
 }
 
 #[test]
-fn synthetic_edid_parses_model_and_text_serial() {
-    let bytes = synthetic_edid(Some("SERIAL-ONE"), 65536);
-
-    let identity = parse_edid_identity(&bytes, "DISPLAY\\ACM1234\\INSTANCE1").expect("valid EDID");
-
-    assert_eq!(identity.manufacturer_id, "AUS");
-    assert_eq!(identity.product_code, 0xAA06);
-    assert_eq!(identity.model_name.as_deref(), Some("SYNTH DISPLAY"));
-    assert_eq!(identity.serial_number.as_deref(), Some("SERIAL-ONE"));
-    assert_eq!(identity.numeric_serial, Some(65536));
-}
-
-#[test]
-fn edid_without_a_serial_uses_the_supplied_instance_path() {
-    let identity = parse_edid_identity(&synthetic_edid(None, 0), "DISPLAY\\ACM1234\\INSTANCE1")
-        .expect("valid EDID");
-
-    assert_eq!(identity.serial_number, None);
-    assert_eq!(identity.numeric_serial, Some(0));
-    assert_eq!(
-        MonitorId::from_identity(&identity).as_str(),
-        "AUS-SYNTH-DISPLAY-DISPLAY-ACM1234-INSTANCE1"
-    );
-}
-
-#[test]
 fn windows_monitor_device_path_maps_to_its_registry_instance() {
     let instance = device_instance_from_path(
         r"\\?\DISPLAY#ACM1234#INSTANCE1#{00000000-0000-0000-0000-000000000000}",
@@ -207,41 +172,4 @@ fn physical(monitor_handle: usize, physical_handle: usize) -> PhysicalHandleReco
         monitor_handle,
         physical_handle,
     }
-}
-
-fn synthetic_edid(text_serial: Option<&str>, numeric_serial: u32) -> [u8; 128] {
-    let mut bytes = [0_u8; 128];
-    bytes[..20].copy_from_slice(&[
-        0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x06, 0xb3, 0x06, 0xaa, 0x00, 0x00, 0x00,
-        0x00, 1, 35, 1, 4,
-    ]);
-    bytes[12..16].copy_from_slice(&numeric_serial.to_le_bytes());
-    bytes[20..54].fill(0);
-    write_text_descriptor(&mut bytes[54..72], 0xfc, "SYNTH DISPLAY");
-    if let Some(serial) = text_serial {
-        write_text_descriptor(&mut bytes[72..90], 0xff, serial);
-    } else {
-        write_dummy_descriptor(&mut bytes[72..90]);
-    }
-    write_dummy_descriptor(&mut bytes[90..108]);
-    write_dummy_descriptor(&mut bytes[108..126]);
-    bytes[126] = 0;
-    bytes[127] = 0_u8.wrapping_sub(
-        bytes[..127]
-            .iter()
-            .fold(0_u8, |sum, byte| sum.wrapping_add(*byte)),
-    );
-    bytes
-}
-
-fn write_text_descriptor(destination: &mut [u8], kind: u8, text: &str) {
-    destination.fill(b' ');
-    destination[..5].copy_from_slice(&[0, 0, 0, kind, 0]);
-    let text = text.as_bytes();
-    destination[5..5 + text.len()].copy_from_slice(text);
-}
-
-fn write_dummy_descriptor(destination: &mut [u8]) {
-    destination.fill(0);
-    destination[3] = 0x10;
 }

@@ -33,12 +33,14 @@ pub trait PopupSource {
 /// The native operations on the popup window, which is identified by its
 /// raw handle.
 pub trait PopupNative {
-    /// Makes a new window a tool window with rounded corners.
+    /// Gives a new window the behavior and corners of a popup.
     fn prepare(&mut self, window: isize);
     fn screens(&self) -> Vec<Screen>;
     fn frame(&self, window: isize) -> Option<WindowFrame>;
-    /// Moves the window without resizing or activating it.
-    fn move_to(&mut self, window: isize, at: Point);
+    /// Moves the window without resizing or activating it, so that its top
+    /// left corner is `at` once it has `size`, its own or the one it was just
+    /// asked to take.
+    fn move_to(&mut self, window: isize, at: Point, size: (i32, i32));
     /// Brings the window to the foreground.
     fn foreground(&mut self, window: isize);
 }
@@ -281,6 +283,7 @@ impl PopupWindow {
                     x: work.left,
                     y: work.top,
                 },
+                frame.rect.size(),
             );
             frame = native.frame(window).unwrap_or(frame);
         }
@@ -289,7 +292,7 @@ impl PopupWindow {
         let size = resize.map_or(frame.rect.size(), |(width, height)| {
             (physical(width), physical(height))
         });
-        native.move_to(window, target.position(size.0, size.1));
+        native.move_to(window, target.position(size.0, size.1), size);
         self.placed = Some(Placed {
             target,
             size,

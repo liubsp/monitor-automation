@@ -1,6 +1,6 @@
 use crate::support::{
-    HDMI_1, HDMI_2, TestCoordinator, World, configured, monitor_config, monitor_id, not_in_use,
-    shortcut, summary, usb_c,
+    BACKUP, HDMI_1, HDMI_2, PROFILES, TestCoordinator, World, configured, look, monitor_config,
+    monitor_id, not_in_use, shortcut, summary, usb_c,
 };
 use cpui::{Key, Ui, accesskit::Toggled};
 use cpui_test::{Element, Harness, Role, Setup};
@@ -12,8 +12,9 @@ use monitor_automation::{
         startup::StartupState,
         ui::{
             settings_window::{CaptureNative, SettingsWindow},
-            theme::{Accent, Look},
+            theme::Look,
         },
+        wording,
         worker::WorkerEvent,
     },
 };
@@ -21,9 +22,6 @@ use std::collections::BTreeMap;
 const KEY_CONTROL: u32 = 0x11;
 const KEY_ESCAPE: u32 = 0x1b;
 const KEY_F13: u32 = 0x7c;
-/// A backup path as long as a real one, with nowhere to break a line.
-const BACKUP: &str = r"C:\Users\someone\AppData\Roaming\monitor-automation\config\config.ron.bak";
-const PROFILES: &str = r"C:\Users\someone\AppData\Roaming\monitor-automation\config\profiles.ron";
 
 #[test]
 fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_can_be_cleared() {
@@ -38,7 +36,7 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
     let world = new_world(Ok(config));
     let mut harness = settings(&world, &["ONE", "TWO"]);
 
-    assert!(label(&harness, "Start with Windows").is_some());
+    assert!(label(&harness, wording::STARTUP).is_some());
     assert!(label(&harness, "Panel ONE").is_some());
     assert!(label(&harness, "Panel TWO").is_some());
     assert_eq!(aliases(&harness), ["desk", ""]);
@@ -55,8 +53,11 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
         ]
     );
     assert!(label(&harness, "This monitor doesn't offer this input now.").is_some());
-    for key in ["Ctrl", "Alt", "1", "9"] {
-        assert!(!labels_named(&harness, key).is_empty(), "{key}");
+    for key in ["Ctrl+Alt+1", "Ctrl+Alt+9"]
+        .into_iter()
+        .flat_map(|text| wording::shortcut_keys(shortcut(text)))
+    {
+        assert!(!labels_named(&harness, &key).is_empty(), "{key}");
     }
     let change = buttons(&harness, "Change shortcut");
     assert_eq!(
@@ -163,13 +164,7 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
 
     press(&mut harness, CaptureInput::key(u32::from(b'A')));
     assert!(harness.app.native.running, "a rejected key keeps capturing");
-    assert!(
-        label(
-            &harness,
-            "A shortcut must include Ctrl, Alt, Shift, or Win."
-        )
-        .is_some()
-    );
+    assert!(label(&harness, wording::CAPTURE_MODIFIERS).is_some());
 
     harness.app.native.keys.extend([
         CaptureInput {
@@ -187,7 +182,7 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
     assert!(!harness.app.native.running);
     assert_eq!(world.hotkeys.borrow().active, active, "resumed");
     assert!(label(&harness, "Press a shortcut").is_none());
-    assert!(!labels_named(&harness, "Win").is_empty());
+    assert!(!labels_named(&harness, &wording::shortcut_keys(shortcut("Win+F13"))[0]).is_empty());
     assert!(!labels_named(&harness, "F13").is_empty());
 
     click_nth(&mut harness, "Change shortcut", 0);
@@ -339,23 +334,19 @@ fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails(
         Toggled::True,
         "a failed change keeps the state"
     );
-    assert!(
-        label(
-            &harness,
-            "The app couldn't be removed from the apps that start with Windows."
-        )
-        .is_some()
-    );
+    assert!(label(&harness, wording::STARTUP_NOT_DISABLED).is_some());
     assert!(!label_containing(&harness, "synthetic registry failure"));
 
-    let stale = new_world(Ok(Config::default()));
-    stale.startup.borrow_mut().state = StartupState::StaleApplicationPath;
-    let harness = settings(&stale, &["ONE"]);
-    assert_eq!(switch(&harness), Toggled::False);
-    assert!(label_containing(
-        &harness,
-        "Windows starts a copy of the app from another folder."
-    ));
+    for (state, notice) in [
+        (StartupState::StaleApplicationPath, wording::STARTUP_STALE),
+        (StartupState::NeedsApproval, wording::STARTUP_NEEDS_APPROVAL),
+    ] {
+        let world = new_world(Ok(Config::default()));
+        world.startup.borrow_mut().state = state;
+        let harness = settings(&world, &["ONE"]);
+        assert_eq!(switch(&harness), Toggled::False);
+        assert!(label_containing(&harness, notice));
+    }
 }
 
 #[test]
@@ -596,7 +587,9 @@ fn key_caps_hold_their_text_at_any_windows_text_size() {
     for scale in [1.0, 1.5, 2.0, 3.0] {
         harness.ctx.set_system_text_scale(scale);
         harness.frame();
-        let text = label(&harness, "Ctrl").expect("key cap").rect();
+        let text = label(&harness, &wording::shortcut_keys(shortcut("Ctrl+Alt+1"))[0])
+            .expect("key cap")
+            .rect();
         let snapshot = harness.snapshot();
         let pixel =
             |x: f32, y: f32| snapshot.pixels[y as usize * snapshot.width as usize + x as usize];
@@ -687,10 +680,6 @@ fn open(_world: &World, coordinator: TestCoordinator, size: (f32, f32)) -> Harne
     let mut harness = Harness::with(setup, app(coordinator));
     harness.frame();
     harness
-}
-
-fn look() -> Look {
-    Look::windows_11(Accent::WINDOWS_DEFAULT)
 }
 
 /// Delivers a key to a running capture and draws its result.
