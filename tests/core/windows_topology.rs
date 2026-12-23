@@ -1,5 +1,3 @@
-#![cfg(windows)]
-
 use monitor_automation::backend::windows::{
     edid::device_instance_from_path,
     topology::{
