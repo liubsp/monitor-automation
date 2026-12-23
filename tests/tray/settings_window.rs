@@ -1,24 +1,24 @@
 use crate::support::{
-    BACKUP, HDMI_1, HDMI_2, PROFILES, TestCoordinator, World, configured, look, monitor_config,
+    BACKUP, HDMI_1, HDMI_2, PROFILES, World, configured, label_containing, look, monitor_config,
     monitor_id, not_in_use, shortcut, summary, usb_c,
 };
-use cpui::{Key, Ui, accesskit::Toggled};
-use cpui_test::{Element, Harness, Role, Setup};
+use cpui::accesskit::Toggled;
+use cpui_test::Role;
 use monitor_automation::{
     config::Config,
     profile::{ProfileError, ProfilesFileError},
-    tray::{
-        settings_model::CaptureInput,
-        startup::StartupState,
-        ui::{
-            settings_window::{CaptureNative, SettingsWindow},
-            theme::Look,
-        },
-        wording,
-        worker::WorkerEvent,
-    },
+    tray::{settings_model::CaptureInput, startup::StartupState, wording, worker::WorkerEvent},
 };
 use std::collections::BTreeMap;
+
+pub(crate) mod app;
+mod layout;
+
+use app::{
+    aliases, buttons, click_nth, label, labels_ending, labels_named, open, press, save, set_alias,
+    settings, switch,
+};
+
 const KEY_CONTROL: u32 = 0x11;
 const KEY_ESCAPE: u32 = 0x1b;
 const KEY_F13: u32 = 0x7c;
@@ -33,7 +33,7 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
     config
         .monitors
         .insert(monitor_id("TWO"), monitor_config(None, &[]));
-    let world = new_world(Ok(config));
+    let world = World::new(Ok(config));
     let mut harness = settings(&world, &["ONE", "TWO"]);
 
     assert!(label(&harness, wording::STARTUP).is_some());
@@ -70,13 +70,12 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
     );
 
     click_nth(&mut harness, "Clear shortcut", 3);
-    harness.click(Role::Button, "Save");
+    save(&mut harness);
 
     assert_eq!(
-        world.storage.borrow().saved.last().unwrap().monitors[&monitor_id("ONE")].shortcuts,
+        world.saved().monitors[&monitor_id("ONE")].shortcuts,
         BTreeMap::from([(usb_c().name(), shortcut("Ctrl+Alt+1"))])
     );
-    harness.frame();
     assert!(
         label(&harness, "hdmi-2 shortcut").is_none(),
         "a cleared and saved withdrawn row goes"
@@ -85,18 +84,14 @@ fn each_connected_monitor_shows_its_alias_and_shortcuts_and_a_withdrawn_input_ca
 
 #[test]
 fn a_display_windows_isnt_using_keeps_an_editable_alias_and_its_saved_shortcuts() {
-    let world = new_world(Ok(configured(
+    let world = World::new(Ok(configured(
         "TV",
         Some("Living room"),
         &[(HDMI_1, "Ctrl+Alt+5")],
     )));
     let mut coordinator = world.coordinator();
     world.connect_monitors(&mut coordinator, vec![summary("ONE"), not_in_use("TV")]);
-    let mut harness = open(
-        &world,
-        coordinator,
-        (look().sizes.settings_window.0, 1400.0),
-    );
+    let mut harness = open(coordinator, (look().sizes.settings_window.0, 1400.0));
 
     assert_eq!(aliases(&harness), ["", "Living room"]);
     assert_eq!(
@@ -114,9 +109,9 @@ fn a_display_windows_isnt_using_keeps_an_editable_alias_and_its_saved_shortcuts(
     ));
 
     set_alias(&mut harness, 1, "TV");
-    harness.click(Role::Button, "Save");
+    save(&mut harness);
 
-    let saved = world.storage.borrow().saved.last().unwrap().monitors[&monitor_id("TV")].clone();
+    let saved = world.saved().monitors[&monitor_id("TV")].clone();
     assert_eq!(saved.alias.as_deref(), Some("TV"));
     assert_eq!(
         saved.shortcuts,
@@ -127,9 +122,9 @@ fn a_display_windows_isnt_using_keeps_an_editable_alias_and_its_saved_shortcuts(
 
 #[test]
 fn settings_opened_before_the_first_structure_offers_no_alias_field_until_it_arrives() {
-    let world = new_world(Ok(configured("ONE", Some("desk"), &[])));
+    let world = World::new(Ok(configured("ONE", Some("desk"), &[])));
     let coordinator = world.coordinator();
-    let mut harness = open(&world, coordinator, look().sizes.settings_window);
+    let mut harness = open(coordinator, look().sizes.settings_window);
 
     assert!(harness.all(Role::TextInput).is_empty());
     assert!(label(&harness, "Looking for monitors…").is_some());
@@ -152,7 +147,7 @@ fn settings_opened_before_the_first_structure_offers_no_alias_field_until_it_arr
 
 #[test]
 fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
-    let world = new_world(Ok(configured("ONE", None, &[(usb_c(), "Ctrl+Alt+1")])));
+    let world = World::new(Ok(configured("ONE", None, &[(usb_c(), "Ctrl+Alt+1")])));
     let mut harness = settings(&world, &["ONE"]);
     let active = world.hotkeys.borrow().active.clone();
     assert_eq!(active.len(), 1);
@@ -190,8 +185,8 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
     assert!(!harness.app.native.running);
     assert_eq!(world.hotkeys.borrow().active, active);
 
-    harness.click(Role::Button, "Save");
-    let saved = world.storage.borrow().saved.last().unwrap().clone();
+    save(&mut harness);
+    let saved = world.saved();
     assert_eq!(
         saved.monitors[&monitor_id("ONE")].shortcuts,
         BTreeMap::from([
@@ -205,15 +200,14 @@ fn a_captured_shortcut_fills_its_row_and_hotkeys_pause_only_while_capturing() {
 #[test]
 fn a_failed_save_keeps_the_edits_and_the_active_hotkeys() {
     let original = configured("ONE", Some("desk"), &[(usb_c(), "Ctrl+Alt+1")]);
-    let world = new_world(Ok(original.clone()));
+    let world = World::new(Ok(original.clone()));
     let mut harness = settings(&world, &["ONE", "TWO"]);
     let active = world.hotkeys.borrow().active.clone();
 
     world.storage.borrow_mut().save_error = Some("synthetic disk full".to_owned());
     set_alias(&mut harness, 0, "office");
     click_nth(&mut harness, "Change shortcut", 2);
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert!(label(&harness, "Settings weren't saved").is_some());
     assert!(label_containing(&harness, "synthetic disk full"));
@@ -228,8 +222,7 @@ fn a_failed_save_keeps_the_edits_and_the_active_hotkeys() {
     world.storage.borrow_mut().save_error = None;
     let other = monitor_id("TWO").as_str().to_ascii_lowercase();
     set_alias(&mut harness, 0, &other);
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert!(label(&harness, "A monitor ID can't be used as a name.").is_some());
     assert_eq!(aliases(&harness), [other.as_str(), ""]);
@@ -239,22 +232,20 @@ fn a_failed_save_keeps_the_edits_and_the_active_hotkeys() {
 
 #[test]
 fn ordinary_names_save_and_a_name_already_in_use_is_refused_on_its_own_row() {
-    let world = new_world(Ok(Config::default()));
+    let world = World::new(Ok(Config::default()));
     let mut harness = settings(&world, &["ONE", "TWO"]);
 
     set_alias(&mut harness, 0, "Asus");
     set_alias(&mut harness, 1, " Living room ");
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert!(label(&harness, "Settings saved.").is_some());
-    let saved = world.storage.borrow().saved.last().unwrap().clone();
+    let saved = world.saved();
     assert_eq!(saved.alias_for(&monitor_id("ONE")), Some("Asus"));
     assert_eq!(saved.alias_for(&monitor_id("TWO")), Some("Living room"));
 
     set_alias(&mut harness, 1, "ASUS");
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert_eq!(world.storage.borrow().saved.len(), 1, "nothing more saved");
     assert_eq!(aliases(&harness), ["Asus", "ASUS"], "the edits stay");
@@ -271,8 +262,7 @@ fn ordinary_names_save_and_a_name_already_in_use_is_refused_on_its_own_row() {
     );
     let first_id = monitor_id("ONE").as_str().to_lowercase();
     set_alias(&mut harness, 1, &first_id);
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert!(label(&harness, "A monitor ID can't be used as a name.").is_some());
     assert_eq!(world.storage.borrow().saved.len(), 1);
@@ -280,7 +270,7 @@ fn ordinary_names_save_and_a_name_already_in_use_is_refused_on_its_own_row() {
 
 #[test]
 fn a_registration_conflict_shows_only_on_its_own_row() {
-    let world = new_world(Ok(configured("ONE", None, &[(usb_c(), "Ctrl+Alt+1")])));
+    let world = World::new(Ok(configured("ONE", None, &[(usb_c(), "Ctrl+Alt+1")])));
     world
         .hotkeys
         .borrow_mut()
@@ -297,8 +287,7 @@ fn a_registration_conflict_shows_only_on_its_own_row() {
             ..CaptureInput::key(u32::from(b'2'))
         },
     );
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert!(label(&harness, "Settings saved.").is_some());
     let conflicts = labels_named(
@@ -317,7 +306,7 @@ fn a_registration_conflict_shows_only_on_its_own_row() {
 
 #[test]
 fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails() {
-    let world = new_world(Ok(Config::default()));
+    let world = World::new(Ok(Config::default()));
     let mut harness = settings(&world, &["ONE"]);
     assert_eq!(switch(&harness), Toggled::False);
 
@@ -341,7 +330,7 @@ fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails(
         (StartupState::StaleApplicationPath, wording::STARTUP_STALE),
         (StartupState::NeedsApproval, wording::STARTUP_NEEDS_APPROVAL),
     ] {
-        let world = new_world(Ok(Config::default()));
+        let world = World::new(Ok(Config::default()));
         world.startup.borrow_mut().state = state;
         let harness = settings(&world, &["ONE"]);
         assert_eq!(switch(&harness), Toggled::False);
@@ -351,7 +340,7 @@ fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails(
 
 #[test]
 fn closing_discards_the_edits_and_ends_a_capture_and_reopening_shows_the_active_settings() {
-    let world = new_world(Ok(configured(
+    let world = World::new(Ok(configured(
         "ONE",
         Some("desk"),
         &[(usb_c(), "Ctrl+Alt+1")],
@@ -389,7 +378,7 @@ fn closing_discards_the_edits_and_ends_a_capture_and_reopening_shows_the_active_
 
 #[test]
 fn reopening_settings_shows_an_edit_another_program_made_to_the_file() {
-    let world = new_world(Ok(configured(
+    let world = World::new(Ok(configured(
         "ONE",
         Some("desk"),
         &[(usb_c(), "Ctrl+Alt+1")],
@@ -411,14 +400,13 @@ fn reopening_settings_shows_an_edit_another_program_made_to_the_file() {
 #[test]
 fn a_save_over_a_file_changed_since_opening_is_refused_and_keeps_the_edits() {
     let original = configured("ONE", Some("desk"), &[(usb_c(), "Ctrl+Alt+1")]);
-    let world = new_world(Ok(original.clone()));
+    let world = World::new(Ok(original.clone()));
     let mut harness = settings(&world, &["ONE"]);
     let external = configured("ONE", Some("lab"), &[(usb_c(), "Ctrl+Alt+1")]);
     world.storage.borrow_mut().load = Ok(external.clone());
 
     set_alias(&mut harness, 0, "office");
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert!(label(&harness, "Settings weren't saved").is_some());
     assert!(label_containing(
@@ -431,11 +419,11 @@ fn a_save_over_a_file_changed_since_opening_is_refused_and_keeps_the_edits() {
 
 #[test]
 fn an_unreadable_settings_file_opens_settings_with_its_error_and_saving_keeps_a_copy() {
-    let world = new_world(Err("synthetic parse error at 1:5".to_owned()));
+    let world = World::new(Err("synthetic parse error at 1:5".to_owned()));
     let coordinator = world.coordinator();
     assert!(coordinator.settings().should_open_settings());
     assert!(world.hotkeys.borrow().active.is_empty());
-    let mut harness = open(&world, coordinator, look().sizes.settings_window);
+    let mut harness = open(coordinator, look().sizes.settings_window);
     world.connect(&mut harness.app.coordinator, &["ONE"]);
     harness.frame();
 
@@ -444,8 +432,7 @@ fn an_unreadable_settings_file_opens_settings_with_its_error_and_saving_keeps_a_
     assert!(label_containing(&harness, BACKUP));
 
     set_alias(&mut harness, 0, "desk");
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert_eq!(world.storage.borrow().backups, 1);
     assert_eq!(
@@ -458,7 +445,7 @@ fn an_unreadable_settings_file_opens_settings_with_its_error_and_saving_keeps_a_
 
 #[test]
 fn an_ignored_profiles_file_is_shown_in_settings_and_stays_after_a_save() {
-    let world = new_world(Ok(Config::default()));
+    let world = World::new(Ok(Config::default()));
     let coordinator = world.coordinator_with(Some(ProfilesFileError {
         path: PROFILES.into(),
         error: ProfileError::Invalid {
@@ -467,7 +454,7 @@ fn an_ignored_profiles_file_is_shown_in_settings_and_stays_after_a_save() {
         },
     }));
     assert!(!coordinator.settings().should_open_settings());
-    let mut harness = open(&world, coordinator, look().sizes.settings_window);
+    let mut harness = open(coordinator, look().sizes.settings_window);
     world.connect(&mut harness.app.coordinator, &["ONE"]);
     harness.frame();
 
@@ -481,311 +468,8 @@ fn an_ignored_profiles_file_is_shown_in_settings_and_stays_after_a_save() {
     assert!(!label_containing(&harness, "couldn't be read"));
 
     set_alias(&mut harness, 0, "desk");
-    harness.click(Role::Button, "Save");
-    harness.frame();
+    save(&mut harness);
 
     assert_eq!(world.storage.borrow().saved.len(), 1);
     assert!(label(&harness, "The monitor profiles file was ignored").is_some());
-}
-
-#[test]
-fn settings_fits_its_default_and_minimum_sizes_in_both_themes_and_at_high_scale() {
-    let look = look();
-    let (light, dark) = look.themes();
-    for size in [look.sizes.settings_window, look.sizes.settings_min] {
-        for theme in [light, dark] {
-            for scale in [1.0, 1.5] {
-                let world = new_world(Err(
-                    "synthetic parse error with a long explanation of where the file went wrong"
-                        .to_owned(),
-                ));
-                let coordinator = world.coordinator();
-                let setup = Setup::new()
-                    .size(size.0, size.1)
-                    .scale(scale)
-                    .theme(theme)
-                    .fonts(look.font_set());
-                let mut harness = Harness::with(setup, app(coordinator));
-                world.connect(&mut harness.app.coordinator, &["ONE"]);
-                harness.frame();
-                let case = format!("{size:?} {scale} dark={}", theme == dark);
-
-                fits(&harness, size, &case);
-                within(
-                    &find_label(&harness, "long explanation", &case),
-                    size,
-                    &case,
-                );
-
-                set_alias(&mut harness, 0, "desk");
-                harness.click(Role::Button, "Save");
-                harness.frame();
-                let case = format!("{case} saved");
-                fits(&harness, size, &case);
-                within(&find_label(&harness, "Settings saved", &case), size, &case);
-            }
-        }
-    }
-}
-
-#[test]
-fn tab_reaches_every_control() {
-    let world = new_world(Ok(configured(
-        "ONE",
-        Some("desk"),
-        &[(usb_c(), "Ctrl+Alt+1")],
-    )));
-    let mut harness = settings(&world, &["ONE"]);
-    let mut reached = Vec::new();
-    for _ in 0..40 {
-        harness.key(Key::Tab);
-        if let Some(focused) = harness.focused() {
-            if reached.iter().any(|(id, _)| *id == focused.id) {
-                continue;
-            }
-            reached.push((
-                focused.id,
-                (focused.node.role(), focused.name().map(str::to_owned)),
-            ));
-        }
-    }
-    let reached = reached
-        .into_iter()
-        .map(|(_, control)| control)
-        .collect::<Vec<_>>();
-    let count = |role: Role, name: Option<&str>| {
-        reached
-            .iter()
-            .filter(|(r, n)| *r == role && (name.is_none() || n.as_deref() == name))
-            .count()
-    };
-
-    assert_eq!(count(Role::Switch, None), 2, "{reached:?}");
-    assert_eq!(count(Role::TextInput, None), 1, "{reached:?}");
-    assert_eq!(
-        count(Role::Button, Some("Change shortcut")),
-        3,
-        "{reached:?}"
-    );
-    assert_eq!(
-        count(Role::Button, Some("Clear shortcut")),
-        1,
-        "{reached:?}"
-    );
-    assert_eq!(count(Role::Button, Some("Save")), 1, "{reached:?}");
-    assert_eq!(count(Role::Button, Some("Cancel")), 1, "{reached:?}");
-}
-
-#[test]
-fn key_caps_hold_their_text_at_any_windows_text_size() {
-    let world = new_world(Ok(configured(
-        "ONE",
-        Some("desk"),
-        &[(usb_c(), "Ctrl+Alt+1")],
-    )));
-    let mut harness = settings(&world, &["ONE"]);
-    for scale in [1.0, 1.5, 2.0, 3.0] {
-        harness.ctx.set_system_text_scale(scale);
-        harness.frame();
-        let text = label(&harness, &wording::shortcut_keys(shortcut("Ctrl+Alt+1"))[0])
-            .expect("key cap")
-            .rect();
-        let snapshot = harness.snapshot();
-        let pixel =
-            |x: f32, y: f32| snapshot.pixels[y as usize * snapshot.width as usize + x as usize];
-        // Beside the text, inside the cap's padding.
-        let x = text.x - 2.0;
-        let cap = pixel(x, text.y + text.h / 2.0);
-        assert_eq!(
-            [pixel(x, text.y + 1.0), pixel(x, text.y + text.h - 2.0)],
-            [cap, cap],
-            "text scale {scale}: the key cap is as tall as its text at {text:?}"
-        );
-    }
-}
-
-/// Save and Cancel show in full, and no label on screen runs past the right
-/// edge.
-fn fits(harness: &Harness<SettingsApp>, size: (f32, f32), case: &str) {
-    for name in ["Save", "Cancel"] {
-        within(&harness.get(Role::Button, name), size, case);
-    }
-    for element in harness.all(Role::Label) {
-        let rect = element.rect();
-        if rect.y + rect.h <= size.1 {
-            assert!(rect.x + rect.w <= size.0 + 0.5, "{case}: {element:?}");
-        }
-    }
-}
-
-fn find_label(harness: &Harness<SettingsApp>, part: &str, case: &str) -> Element {
-    harness
-        .all(Role::Label)
-        .into_iter()
-        .find(|label| label.name().is_some_and(|name| name.contains(part)))
-        .unwrap_or_else(|| panic!("{case}: {part:?} shows"))
-}
-
-fn within(element: &Element, size: (f32, f32), case: &str) {
-    let rect = element.rect();
-    assert!(
-        rect.w > 0.0
-            && rect.h > 0.0
-            && rect.x >= 0.0
-            && rect.y >= 0.0
-            && rect.x + rect.w <= size.0 + 0.5
-            && rect.y + rect.h <= size.1 + 0.5,
-        "{case}: {:?} at {rect:?}",
-        element.name()
-    );
-}
-
-struct SettingsApp {
-    window: SettingsWindow,
-    coordinator: TestCoordinator,
-    native: FakeCapture,
-    look: Look,
-}
-
-impl cpui::App for SettingsApp {
-    fn ui(&mut self, ui: &mut Ui<'_>) {
-        let fatal = self
-            .window
-            .ui(ui, &self.look, &mut self.coordinator, &mut self.native);
-        assert_eq!(fatal, None);
-    }
-}
-
-fn app(coordinator: TestCoordinator) -> SettingsApp {
-    SettingsApp {
-        window: SettingsWindow::new(),
-        coordinator,
-        native: FakeCapture::default(),
-        look: look(),
-    }
-}
-
-/// Settings over the monitors `serials`, in a window tall enough to show
-/// every row.
-fn settings(world: &World, serials: &[&str]) -> Harness<SettingsApp> {
-    let mut coordinator = world.coordinator();
-    world.connect(&mut coordinator, serials);
-    let width = look().sizes.settings_window.0;
-    open(world, coordinator, (width, 1400.0))
-}
-
-fn open(_world: &World, coordinator: TestCoordinator, size: (f32, f32)) -> Harness<SettingsApp> {
-    let look = look();
-    let setup = Setup::new().size(size.0, size.1).theme(look.themes().0);
-    let mut harness = Harness::with(setup, app(coordinator));
-    harness.frame();
-    harness
-}
-
-/// Delivers a key to a running capture and draws its result.
-fn press(harness: &mut Harness<SettingsApp>, input: CaptureInput) {
-    assert!(harness.app.native.running, "capturing");
-    harness.app.native.keys.push(input);
-    harness.frame();
-    harness.frame();
-}
-
-fn click_nth(harness: &mut Harness<SettingsApp>, name: &str, index: usize) {
-    let button = buttons(harness, name).remove(index);
-    harness.click_at(button.center());
-    harness.frame();
-}
-
-fn set_alias(harness: &mut Harness<SettingsApp>, index: usize, alias: &str) {
-    let field = harness.all(Role::TextInput).remove(index);
-    harness.click_at(field.center());
-    harness.shortcut(cpui::Shortcut::command('a'));
-    harness.key(Key::Backspace);
-    harness.type_text(alias);
-    harness.frame();
-}
-
-fn buttons(harness: &Harness<SettingsApp>, name: &str) -> Vec<Element> {
-    harness
-        .all(Role::Button)
-        .into_iter()
-        .filter(|button| button.name() == Some(name))
-        .collect()
-}
-
-fn aliases(harness: &Harness<SettingsApp>) -> Vec<String> {
-    harness
-        .all(Role::TextInput)
-        .iter()
-        .map(|input| input.node.value().unwrap_or_default().to_owned())
-        .collect()
-}
-
-fn switch(harness: &Harness<SettingsApp>) -> Toggled {
-    harness.all(Role::Switch)[0]
-        .node
-        .toggled()
-        .expect("switch state")
-}
-
-fn label(harness: &Harness<SettingsApp>, name: &str) -> Option<Element> {
-    labels_named(harness, name).pop()
-}
-
-fn labels_named(harness: &Harness<SettingsApp>, name: &str) -> Vec<Element> {
-    harness
-        .all(Role::Label)
-        .into_iter()
-        .filter(|label| label.name() == Some(name))
-        .collect()
-}
-
-fn labels_ending(harness: &Harness<SettingsApp>, suffix: &str) -> Vec<String> {
-    harness
-        .all(Role::Label)
-        .iter()
-        .filter_map(|label| label.name())
-        .filter(|name| name.ends_with(suffix))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn label_containing(harness: &Harness<SettingsApp>, text: &str) -> bool {
-    harness
-        .all(Role::Label)
-        .iter()
-        .any(|label| label.name().is_some_and(|name| name.contains(text)))
-}
-
-/// The keyboard hook, with the keys a test presses.
-#[derive(Default)]
-struct FakeCapture {
-    running: bool,
-    keys: Vec<CaptureInput>,
-}
-
-impl CaptureNative for FakeCapture {
-    fn start(&mut self) -> Result<(), String> {
-        self.running = true;
-        Ok(())
-    }
-
-    fn stop(&mut self) {
-        self.running = false;
-    }
-
-    fn take(&mut self) -> Vec<CaptureInput> {
-        if self.running {
-            std::mem::take(&mut self.keys)
-        } else {
-            Vec::new()
-        }
-    }
-}
-
-/// A world whose backup path is as long as a real one.
-fn new_world(load: Result<Config, String>) -> World {
-    let world = World::new(load);
-    world.storage.borrow_mut().backup_path = BACKUP.into();
-    world
 }

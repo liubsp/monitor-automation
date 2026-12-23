@@ -1,18 +1,16 @@
 //! OLED protection in Settings, and as the tray app runs it.
 
-use crate::support::{World, app, look, monitor_id};
-use cpui::Ui;
-use cpui_test::{Harness, Role, Setup};
+use crate::{
+    settings_window::app::{SettingsApp, open, save},
+    support::{World, app, look, monitor_id},
+};
+use cpui_test::{Harness, Role};
 use monitor_automation::{
     config::Config,
     protection::{
         Access, AppRule, Dimming, MonitorRule, OtherApps, Protection, guard::Status, policy::Holder,
     },
-    tray::{
-        protection_view::protection_section,
-        settings_model::CaptureInput,
-        ui::settings_window::{CaptureNative, SettingsWindow},
-    },
+    tray::protection_view::protection_section,
 };
 use std::{collections::BTreeMap, time::Duration};
 
@@ -26,8 +24,8 @@ fn protection_turned_on_in_settings_applies_once_it_is_saved() {
     let status = |harness: &Harness<SettingsApp>| harness.app.coordinator.protector().status();
     assert_eq!(status(&harness), Status::Off);
 
-    harness.click(Role::Button, "Save");
-    assert!(world.storage.borrow().saved[0].protection.enabled);
+    save(&mut harness);
+    assert!(world.saved().protection.enabled);
     assert!(matches!(status(&harness), Status::Ready { .. }));
 }
 
@@ -44,7 +42,7 @@ fn an_app_that_asked_can_be_blocked_and_another_added() {
 
     choose(&mut harness, 5, "Block");
     choose(&mut harness, 6, "Player");
-    harness.click(Role::Button, "Save");
+    save(&mut harness);
 
     let rule = |name: &str, access| {
         let app = app(name);
@@ -55,7 +53,7 @@ fn an_app_that_asked_can_be_blocked_and_another_added() {
         (app.id, rule)
     };
     assert_eq!(
-        world.storage.borrow().saved[0].protection.apps,
+        world.saved().protection.apps,
         BTreeMap::from([
             rule("Caffeine", Access::Block),
             rule("Player", Access::Allow)
@@ -80,10 +78,10 @@ fn a_rule_can_be_taken_back_and_the_delays_changed() {
     choose(&mut harness, 1, "Never");
     choose(&mut harness, 4, "Only apps allowed below");
     choose(&mut harness, 5, "Default");
-    harness.click(Role::Button, "Save");
+    save(&mut harness);
 
     assert_eq!(
-        world.storage.borrow().saved[0].protection,
+        world.saved().protection,
         Protection {
             enabled: true,
             black_after_seconds: Some(120),
@@ -106,9 +104,9 @@ fn the_dimming_can_be_set_and_its_strength_shows_at_once() {
     choose(&mut harness, 3, "50%");
     world.guarded.tick();
     assert_eq!(world.guarded.cover.get(), Some(0.5));
-    harness.click(Role::Button, "Save");
+    save(&mut harness);
     assert_eq!(
-        world.storage.borrow().saved[0].protection.dimming,
+        world.saved().protection.dimming,
         Dimming {
             seconds_before: Some(60),
             percent: 50,
@@ -132,9 +130,9 @@ fn a_monitor_set_apart_in_settings_is_left_on() {
     harness.settle();
     let last = harness.all(Role::ComboBox).len() - 1;
     choose(&mut harness, last, "Not protected");
-    harness.click(Role::Button, "Save");
+    save(&mut harness);
     assert_eq!(
-        world.storage.borrow().saved[0].protection.monitors,
+        world.saved().protection.monitors,
         BTreeMap::from([(monitor_id("0001"), MonitorRule::Unprotected)])
     );
 
@@ -206,46 +204,12 @@ fn enabled(protection: Protection) -> Config {
     }
 }
 
-struct SettingsApp {
-    window: SettingsWindow,
-    coordinator: crate::support::TestCoordinator,
-}
-
-impl cpui::App for SettingsApp {
-    fn ui(&mut self, ui: &mut Ui<'_>) {
-        self.window
-            .ui(ui, &look(), &mut self.coordinator, &mut NoCapture);
-    }
-}
-
-struct NoCapture;
-
-impl CaptureNative for NoCapture {
-    fn start(&mut self) -> Result<(), String> {
-        Err("no capture here".to_owned())
-    }
-
-    fn stop(&mut self) {}
-
-    fn take(&mut self) -> Vec<CaptureInput> {
-        Vec::new()
-    }
-}
-
+/// Settings before any monitor is found.
 fn settings(world: &World) -> Harness<SettingsApp> {
-    let look = look();
-    let setup = Setup::new()
-        .size(look.sizes.settings_window.0, 1400.0)
-        .theme(look.themes().0);
-    let mut harness = Harness::with(
-        setup,
-        SettingsApp {
-            window: SettingsWindow::new(),
-            coordinator: world.coordinator(),
-        },
-    );
-    harness.frame();
-    harness
+    open(
+        world.coordinator(),
+        (look().sizes.settings_window.0, 1400.0),
+    )
 }
 
 /// Opens the select at `index` and chooses the option that says `option`.

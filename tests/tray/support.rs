@@ -1,6 +1,7 @@
 //! Synthetic monitors and settings, and the fakes around the coordinator,
 //! shared by the tray tests.
 
+use cpui_test::{Harness, Role};
 use monitor_automation::{
     app::{MonitorSummary, Problem},
     config::{Config, MonitorConfig},
@@ -199,6 +200,14 @@ pub fn connected(monitors: Vec<MonitorSummary>) -> PopupState {
     state
 }
 
+/// Whether a label shown says `text`, maybe among more.
+pub fn label_containing<A: cpui::App>(harness: &Harness<A>, text: &str) -> bool {
+    harness
+        .all(Role::Label)
+        .iter()
+        .any(|label| label.name().is_some_and(|name| name.contains(text)))
+}
+
 /// What the fakes did, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -257,7 +266,7 @@ impl World {
                 load,
                 saved: Vec::new(),
                 save_error: None,
-                backup_path: "synthetic.bak".into(),
+                backup_path: BACKUP.into(),
                 backups: 0,
             })),
             hotkeys: Rc::default(),
@@ -334,6 +343,12 @@ impl World {
             self.guarded.protector(),
         )
         .expect("coordinator")
+    }
+
+    /// The settings saved last.
+    pub fn saved(&self) -> Config {
+        let storage = self.storage.borrow();
+        storage.saved.last().expect("a save").clone()
     }
 
     /// The generations of the refreshes sent to the worker.
