@@ -73,9 +73,10 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
         .map(|monitor| monitor.record.clone())
         .collect::<Vec<_>>();
     let associations = associate_topology(&path_records, &gdi_records, &physical_records)?;
-    let details_by_source = path_details
+    // Displays that show the same picture share their source.
+    let details_by_target = path_details
         .into_iter()
-        .map(|details| (details.record.source_name.clone(), details))
+        .map(|details| (details.record.target_device_path.clone(), details))
         .collect::<HashMap<_, _>>();
     let mut ddc_by_handle = physical_monitors
         .into_iter()
@@ -85,9 +86,9 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
     let mut monitors = associations
         .into_iter()
         .map(|association| {
-            let details = &details_by_source
-                .get(&association.source_name)
-                .expect("association source came from path details")
+            let details = &details_by_target
+                .get(&association.target_device_path)
+                .expect("association target came from path details")
                 .target;
             let identity = identity(details);
             let id = MonitorId::from_identity(&identity);
@@ -545,7 +546,7 @@ fn connection_name(technology: DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY) -> &'stati
     }
 }
 
-fn wide_string(value: &[u16]) -> String {
+pub(crate) fn wide_string(value: &[u16]) -> String {
     let length = value
         .iter()
         .position(|unit| *unit == 0)

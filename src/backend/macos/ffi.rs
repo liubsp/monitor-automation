@@ -53,6 +53,7 @@ unsafe extern "C" {
     fn CGDisplayModelNumber(display: u32) -> u32;
     fn CGDisplaySerialNumber(display: u32) -> u32;
     fn CGDisplayIsBuiltin(display: u32) -> u32;
+    fn CGDisplayMirrorsDisplay(display: u32) -> u32;
 }
 
 fn check(operation: &'static str, code: i32) -> Result<(), BackendError> {
@@ -67,6 +68,8 @@ fn check(operation: &'static str, code: i32) -> Result<(), BackendError> {
 #[derive(Clone, Copy)]
 pub struct OnlineDisplay {
     pub id: u32,
+    /// The display whose picture it shows: itself, unless it mirrors another.
+    pub shows: u32,
     pub vendor: u32,
     pub product: u32,
     pub serial: u32,
@@ -86,6 +89,10 @@ pub fn online_displays() -> Result<Vec<OnlineDisplay>, BackendError> {
         .map(|id| unsafe {
             OnlineDisplay {
                 id,
+                shows: match CGDisplayMirrorsDisplay(id) {
+                    0 => id,
+                    mirrored => mirrored,
+                },
                 vendor: CGDisplayVendorNumber(id),
                 product: CGDisplayModelNumber(id),
                 serial: CGDisplaySerialNumber(id),

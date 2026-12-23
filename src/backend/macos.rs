@@ -49,7 +49,7 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
                 id: MonitorId::from_identity(&identity),
                 identity,
                 connection: Connection {
-                    source_name: display.map(source_name),
+                    source_name: display.map(|display| source_name(display.shows)),
                     target_name: service.connection_name(),
                 },
                 ddc: DdcAccess::Available(Box::new(MacDdcHandle {
@@ -81,8 +81,9 @@ fn take_display(
     Some(displays.remove(index))
 }
 
-fn source_name(display: OnlineDisplay) -> String {
-    format!("display {}", display.id)
+/// What [`Connection`] calls the display with this Core Graphics ID.
+pub(crate) fn source_name(id: u32) -> String {
+    format!("display {id}")
 }
 
 /// The three-letter manufacturer ID, or an empty string when macOS doesn't
@@ -107,13 +108,13 @@ fn without_service(display: OnlineDisplay) -> DetectedMonitor {
         model_name: None,
         serial_number: None,
         numeric_serial: Some(display.serial),
-        os_instance_id: Some(source_name(display)),
+        os_instance_id: Some(source_name(display.id)),
     };
     DetectedMonitor {
         id: MonitorId::from_identity(&identity),
         identity,
         connection: Connection {
-            source_name: Some(source_name(display)),
+            source_name: Some(source_name(display.shows)),
             target_name: display.built_in.then(|| "internal".to_owned()),
         },
         ddc: DdcAccess::Unavailable {
