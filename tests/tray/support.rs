@@ -18,6 +18,7 @@ use monitor_automation::{
     shortcut::Shortcut,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
+        geometry::Rect,
         popup_state::PopupState,
         settings_controller::{
             HotkeyRegistrar, RegistrationState, SettingsController, SettingsStorage,
@@ -198,6 +199,15 @@ pub fn connected(monitors: Vec<MonitorSummary>) -> PopupState {
         monitors,
     });
     state
+}
+
+pub fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+    Rect {
+        left,
+        top,
+        right,
+        bottom,
+    }
 }
 
 /// Whether a label shown says `text`, maybe among more.

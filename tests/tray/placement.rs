@@ -1,3 +1,4 @@
+use crate::support::rect;
 use monitor_automation::tray::{
     geometry::{Point, Rect, Screen},
     ui::placement::{Anchor, Edge, centered, centered_origin, settings_screen, target},
@@ -274,13 +275,4 @@ fn anchor(icon: Option<Rect>, point: Option<Point>) -> Anchor {
 
 fn point(x: i32, y: i32) -> Point {
     Point { x, y }
-}
-
-fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
-    Rect {
-        left,
-        top,
-        right,
-        bottom,
-    }
 }
