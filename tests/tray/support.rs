@@ -20,6 +20,7 @@ use monitor_automation::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::Rect,
         popup_state::PopupState,
+        runtime::HotkeyBindings,
         settings_controller::{
             HotkeyRegistrar, RegistrationState, SettingsController, SettingsStorage,
             ShortcutBinding, ShortcutRegistration, WorkerTarget,
@@ -226,6 +227,9 @@ pub enum Event {
     Reload(Config),
     ClearHotkeys,
     Register(ShortcutBinding),
+    IconRemoved,
+    WorkerStopped,
+    WindowDestroyed,
 }
 
 pub struct StorageState {
@@ -488,9 +492,12 @@ impl CoordinatorWorker for FakeWorker {
         self.events.borrow_mut().pop_front()
     }
 
-    fn shutdown(&mut self) {}
+    fn shutdown(&mut self) {
+        self.log.borrow_mut().push(Event::WorkerStopped);
+    }
 }
 
+#[derive(Clone)]
 pub struct FakeHotkeys {
     state: Rc<RefCell<HotkeyState>>,
     log: Rc<RefCell<Vec<Event>>>,
@@ -510,6 +517,14 @@ impl HotkeyRegistrar for FakeHotkeys {
         }
         state.active.insert(binding.clone());
         Ok(())
+    }
+}
+
+/// Native IDs count the active shortcuts from 1.
+impl HotkeyBindings for FakeHotkeys {
+    fn binding(&self, native_id: usize) -> Option<ShortcutBinding> {
+        let state = self.state.borrow();
+        state.active.iter().nth(native_id.checked_sub(1)?).cloned()
     }
 }
 
