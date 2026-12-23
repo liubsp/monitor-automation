@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "monitor-automation"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
  "clap",

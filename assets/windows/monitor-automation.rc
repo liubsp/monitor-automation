@@ -1,12 +1,17 @@
 #include <windows.h>
 
+#define STRINGIZE(x) #x
+#define TEXT_OF(x) STRINGIZE(x)
+
 1 RT_MANIFEST "monitor-automation.manifest"
 // The project's own drawing, for a light and a dark taskbar.
 101 ICON "tray-light-taskbar.ico"
 102 ICON "tray-dark-taskbar.ico"
 
-// Names the program to Windows. The project has no version numbers.
+// build.rs defines VERSION_NUMBER and VERSION_TEXT from the package version.
 VS_VERSION_INFO VERSIONINFO
+FILEVERSION VERSION_NUMBER
+PRODUCTVERSION VERSION_NUMBER
 FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -18,9 +23,11 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "Monitor Automation"
+            VALUE "FileVersion", TEXT_OF(VERSION_TEXT)
             VALUE "InternalName", "monitor-automation-tray"
             VALUE "OriginalFilename", "monitor-automation-tray.exe"
             VALUE "ProductName", "Monitor Automation"
+            VALUE "ProductVersion", TEXT_OF(VERSION_TEXT)
         END
     END
     BLOCK "VarFileInfo"

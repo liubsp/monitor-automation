@@ -20,25 +20,26 @@ video, a call or a game. See [OLED protection](docs/tray.md#oled-protection).
 
 ### Windows
 
-With [Git](https://git-scm.com/downloads) and
-[Rust](https://rustup.rs/) installed, build both programs and put them on your
-`Path`:
+Download `monitor-automation-<version>-windows-x64.zip` from the
+[latest release](https://github.com/liubsp/monitor-automation/releases/latest)
+and extract it into a folder of its own, such as
+`%LOCALAPPDATA%\Programs\Monitor Automation\`. Add that folder to your user
+`Path` to use the command line. The programs aren't signed, so Windows
+SmartScreen may warn about an unknown publisher the first time; choose
+**More info**, then **Run anyway**.
 
-```text
-git clone https://github.com/liubsp/monitor-automation.git
-cd monitor-automation
-cargo install --path . --locked
-```
+Then start `monitor-automation-tray.exe`.
 
-Then start `monitor-automation-tray` from a new terminal.
+Release 0.1.0 has no OLED protection yet;
+[build from source](docs/installation.md#build-from-source) to use it.
 
 ### macOS
 
-With Rust and Xcode's command-line tools installed, get the source the same way,
-build the app in its folder, and open it:
+There is no download for macOS yet. With Rust and Xcode's command-line tools
+installed, build the app from the source folder and open it:
 
 ```text
-sh scripts/macos-app.sh ~/Applications
+sh release/macos-app.sh ~/Applications
 open ~/Applications/"Monitor Automation.app"
 ```
 

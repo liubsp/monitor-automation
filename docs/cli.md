@@ -137,7 +137,7 @@ monitor-automation alias remove "Living room"
 
 With `--porcelain`, every command prints the stable format below, one
 tab-separated line per item. Use it in scripts: the readable output may
-change at any time. Errors and exit status are the same in both
+change between versions. Errors and exit status are the same in both
 formats.
 
 ```text
