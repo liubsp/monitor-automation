@@ -2,7 +2,7 @@
 //! shared by the tray tests.
 
 use monitor_automation::{
-    app::MonitorSummary,
+    app::{MonitorSummary, Problem},
     config::{Config, MonitorConfig},
     identity::{MonitorId, MonitorIdentity},
     input::Input,
@@ -155,6 +155,36 @@ pub fn generation(command: &WorkerCommand) -> u64 {
     match command {
         WorkerCommand::Refresh { generation, .. } => *generation,
         command => panic!("expected a refresh, got {command:?}"),
+    }
+}
+
+/// The input read from the monitor `serial` during a refresh.
+pub fn input_read(
+    generation: u64,
+    operation: u64,
+    serial: &str,
+    result: Result<Input, Problem>,
+) -> WorkerEvent {
+    WorkerEvent::InputRead {
+        generation,
+        operation,
+        monitor_id: monitor_id(serial),
+        result,
+    }
+}
+
+/// The input the monitor `serial` reports after a switch.
+pub fn set_read_back(
+    generation: u64,
+    operation: u64,
+    serial: &str,
+    result: Result<Input, Problem>,
+) -> WorkerEvent {
+    WorkerEvent::SetReadBack {
+        generation,
+        operation,
+        monitor_id: monitor_id(serial),
+        result,
     }
 }
 
