@@ -57,6 +57,26 @@ pub fn icon_slot(ui: &mut Ui<'_>, look: &Look, icon: IconName, size: f32, color:
     });
 }
 
+/// What an [`icon_tile`] is filled with, after the squares in System Settings.
+/// They tell the rows apart, so they don't follow the accent color.
+pub const TILE_GREEN: Color = Color::hex(0x34c759);
+pub const TILE_BLUE: Color = Color::hex(0x0a84ff);
+
+/// A white icon on a colored rounded square, which names a row on macOS.
+pub fn icon_tile(ui: &mut Ui<'_>, look: &Look, icon: IconName, fill: Color) {
+    let size = look.sizes.icon_large + look.space.m;
+    let tile = Style::row()
+        .size(size, size)
+        .rounded(look.radius.control + 1.0)
+        .bg(fill)
+        .center();
+    ui.container(tile).children(|ui| {
+        ui.icon(icon)
+            .size(look.sizes.icon_large)
+            .text_color(Color::hex(0xffffff));
+    });
+}
+
 /// A shortcut drawn as key caps, one per key, framed in `frame` or the
 /// strong border, or on macOS as its menus write it, in `frame`'s color.
 pub fn key_caps(ui: &mut Ui<'_>, look: &Look, shortcut: Shortcut, frame: Option<Color>) {

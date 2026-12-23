@@ -147,14 +147,17 @@ fn startup_card(
     let palette = *look.palette(&theme);
     ui.container(components::card(look, &theme)).children(|ui| {
         header_row(ui, look, |ui| {
-            if look.layout == Layout::Fluent {
-                components::icon_slot(
+            match look.layout {
+                Layout::Fluent => components::icon_slot(
                     ui,
                     look,
                     IconName::Power,
                     look.sizes.icon_large,
                     palette.foreground,
-                );
+                ),
+                Layout::Mac => {
+                    components::icon_tile(ui, look, IconName::Power, components::TILE_GREEN);
+                }
             }
             labelled(ui, look, |ui| {
                 ui.text(wording::STARTUP).w_fill();
@@ -220,7 +223,11 @@ fn monitor_card(
             .w_fill()
             .px(look.space.l)
             .pt(look.space.l)
-            .children(|ui| monitor_title(ui, look, monitor));
+            .gap(look.space.l)
+            .children(|ui| {
+                components::icon_tile(ui, look, IconName::Monitor, components::TILE_BLUE);
+                monitor_title(ui, look, monitor);
+            });
     }
     ui.container(components::card(look, &theme)).children(|ui| {
         if look.layout == Layout::Fluent {
