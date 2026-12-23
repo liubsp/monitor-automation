@@ -121,9 +121,8 @@ pub fn shortcut(value: &str) -> Shortcut {
 /// Settings for one monitor.
 pub fn configured(serial: &str, alias: Option<&str>, shortcuts: &[(Input, &str)]) -> Config {
     Config {
-        protection: Protection::default(),
-        version: 2,
         monitors: BTreeMap::from([(monitor_id(serial), monitor_config(alias, shortcuts))]),
+        ..Config::default()
     }
 }
 

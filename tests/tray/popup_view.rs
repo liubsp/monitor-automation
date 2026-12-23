@@ -1,5 +1,6 @@
 use crate::support::{
-    HDMI_1, connected, generation, monitor_id, not_in_use, registration, summary, usb_c,
+    HDMI_1, connected, generation, monitor_id, not_in_use, registration, set_read_back, summary,
+    usb_c,
 };
 use monitor_automation::{
     app::{AMBIGUOUS_HANDLE, DUPLICATED, DdcOperation, NO_DDC_RESPONSE, NOT_IN_USE, Problem},
@@ -10,7 +11,7 @@ use monitor_automation::{
             InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody, popup_content,
         },
         settings_controller::RegistrationState,
-        worker::WorkerEvent,
+        worker::{WorkerCommand, WorkerEvent},
     },
 };
 
@@ -145,19 +146,14 @@ fn a_shortcut_pressed_for_a_display_without_ddc_adds_no_second_explanation() {
     let mut state = connected(vec![mirrored, not_in_use("TV")]);
     for (serial, message) in [("COPY", DUPLICATED), ("TV", NOT_IN_USE)] {
         let command = state.request_set(monitor_id(serial), HDMI_1.name());
-        let monitor_automation::tray::worker::WorkerCommand::SetInput { operation, .. } = command
-        else {
+        let WorkerCommand::SetInput { operation, .. } = command else {
             panic!("expected a set, got {command:?}");
         };
-        state.apply(WorkerEvent::SetReadBack {
-            generation: 1,
-            operation,
-            monitor_id: monitor_id(serial),
-            result: Err(Problem {
-                message: message.to_owned(),
-                detail: None,
-            }),
-        });
+        let problem = Problem {
+            message: message.to_owned(),
+            detail: None,
+        };
+        state.apply(set_read_back(1, operation, serial, Err(problem)));
     }
 
     let sections = sections(&state);

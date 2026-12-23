@@ -1,4 +1,6 @@
-use crate::support::{DISPLAYPORT, HDMI_1, HDMI_2, binding, configured, registration, usb_c};
+use crate::support::{
+    DISPLAYPORT, HDMI_1, HDMI_2, binding, configured, registration, shortcut, usb_c,
+};
 use monitor_automation::{
     shortcut::Shortcut,
     tray::{
@@ -147,10 +149,6 @@ impl HotkeyApi for FakeApi {
     fn unregister(&mut self, id: i32) {
         self.state.borrow_mut().unregistrations.push(id);
     }
-}
-
-fn shortcut(text: &str) -> Shortcut {
-    text.parse().expect("a valid shortcut")
 }
 
 fn hotkeys() -> (

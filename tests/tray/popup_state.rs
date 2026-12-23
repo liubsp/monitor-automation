@@ -1,4 +1,6 @@
-use crate::support::{DISPLAYPORT, HDMI_1, connected, monitor_id, summary, usb_c};
+use crate::support::{
+    DISPLAYPORT, HDMI_1, connected, input_read, monitor_id, set_read_back, summary, usb_c,
+};
 use monitor_automation::{
     app::Problem,
     tray::{
@@ -23,12 +25,7 @@ fn opening_advances_generation_clears_markers_and_stops_loading_at_structure() {
         generation: 1,
         monitors: vec![summary("ONE")],
     });
-    state.apply(WorkerEvent::InputRead {
-        generation: 1,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(DISPLAYPORT),
-    });
+    state.apply(input_read(1, 1, "ONE", Ok(DISPLAYPORT)));
 
     assert!(!state.is_loading());
     assert_eq!(state.monitors()[0].current_input, Some(DISPLAYPORT));
@@ -50,20 +47,10 @@ fn opening_advances_generation_clears_markers_and_stops_loading_at_structure() {
 fn only_fresh_generation_and_operation_results_change_a_monitor() {
     let mut state = connected(vec![summary("ONE"), summary("TWO")]);
 
-    state.apply(WorkerEvent::InputRead {
-        generation: 0,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(usb_c()),
-    });
+    state.apply(input_read(0, 1, "ONE", Ok(usb_c())));
     assert_eq!(state.monitors()[0].current_input, None);
 
-    state.apply(WorkerEvent::InputRead {
-        generation: 1,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(DISPLAYPORT),
-    });
+    state.apply(input_read(1, 1, "ONE", Ok(DISPLAYPORT)));
     assert_eq!(state.monitors()[0].current_input, Some(DISPLAYPORT));
     assert_eq!(state.monitors()[1].current_input, None);
 
@@ -79,32 +66,17 @@ fn only_fresh_generation_and_operation_results_change_a_monitor() {
     ));
     assert_eq!(state.monitors()[0].current_input, None);
 
-    state.apply(WorkerEvent::SetReadBack {
-        generation: 1,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(usb_c()),
-    });
+    state.apply(set_read_back(1, 1, "ONE", Ok(usb_c())));
     assert_eq!(state.monitors()[0].current_input, None);
 
-    state.apply(WorkerEvent::SetReadBack {
-        generation: 1,
-        operation: 2,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(HDMI_1),
-    });
+    state.apply(set_read_back(1, 2, "ONE", Ok(HDMI_1)));
     assert_eq!(state.monitors()[0].current_input, Some(HDMI_1));
 }
 
 #[test]
 fn hotkey_uses_the_same_counter_and_supersedes_older_results() {
     let mut state = connected(vec![summary("ONE"), summary("TWO")]);
-    state.apply(WorkerEvent::InputRead {
-        generation: 1,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(DISPLAYPORT),
-    });
+    state.apply(input_read(1, 1, "ONE", Ok(DISPLAYPORT)));
 
     let click = state.request_set(monitor_id("ONE"), HDMI_1.name());
     let hotkey = state.request_set(monitor_id("ONE"), usb_c().name());
@@ -120,29 +92,14 @@ fn hotkey_uses_the_same_counter_and_supersedes_older_results() {
     assert_eq!(state.monitors()[0].current_input, None);
 
     for stale in [
-        WorkerEvent::InputRead {
-            generation: 1,
-            operation: 1,
-            monitor_id: monitor_id("ONE"),
-            result: Ok(DISPLAYPORT),
-        },
-        WorkerEvent::SetReadBack {
-            generation: 1,
-            operation: 2,
-            monitor_id: monitor_id("ONE"),
-            result: Ok(HDMI_1),
-        },
+        input_read(1, 1, "ONE", Ok(DISPLAYPORT)),
+        set_read_back(1, 2, "ONE", Ok(HDMI_1)),
     ] {
         state.apply(stale);
     }
     assert_eq!(state.monitors()[0].current_input, None);
 
-    state.apply(WorkerEvent::SetReadBack {
-        generation: 1,
-        operation: 3,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(usb_c()),
-    });
+    state.apply(set_read_back(1, 3, "ONE", Ok(usb_c())));
     assert_eq!(state.monitors()[0].current_input, Some(usb_c()));
 }
 
@@ -159,21 +116,11 @@ fn hotkey_before_structure_supersedes_the_opening_refresh_result() {
         monitors: vec![summary("ONE")],
     });
 
-    state.apply(WorkerEvent::InputRead {
-        generation: 1,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(DISPLAYPORT),
-    });
+    state.apply(input_read(1, 1, "ONE", Ok(DISPLAYPORT)));
 
     assert_eq!(state.monitors()[0].current_input, None);
 
-    state.apply(WorkerEvent::SetReadBack {
-        generation: 1,
-        operation: set_operation,
-        monitor_id: monitor_id("ONE"),
-        result: Ok(usb_c()),
-    });
+    state.apply(set_read_back(1, set_operation, "ONE", Ok(usb_c())));
     assert_eq!(state.monitors()[0].current_input, Some(usb_c()));
 }
 
@@ -181,20 +128,10 @@ fn hotkey_before_structure_supersedes_the_opening_refresh_result() {
 fn read_or_write_failure_unmarks_only_the_matching_monitor() {
     let mut state = connected(vec![summary("ONE"), summary("TWO")]);
     for serial in ["ONE", "TWO"] {
-        state.apply(WorkerEvent::InputRead {
-            generation: 1,
-            operation: 1,
-            monitor_id: monitor_id(serial),
-            result: Ok(DISPLAYPORT),
-        });
+        state.apply(input_read(1, 1, serial, Ok(DISPLAYPORT)));
     }
 
-    state.apply(WorkerEvent::InputRead {
-        generation: 1,
-        operation: 1,
-        monitor_id: monitor_id("ONE"),
-        result: Err(problem("read failed")),
-    });
+    state.apply(input_read(1, 1, "ONE", Err(problem("read failed"))));
 
     assert_eq!(state.monitors()[0].current_input, None);
     assert_eq!(state.monitors()[0].error, Some(problem("read failed")));
@@ -202,12 +139,7 @@ fn read_or_write_failure_unmarks_only_the_matching_monitor() {
     assert_eq!(state.monitors()[1].error, None);
 
     state.request_set(monitor_id("TWO"), HDMI_1.name());
-    state.apply(WorkerEvent::SetReadBack {
-        generation: 1,
-        operation: 2,
-        monitor_id: monitor_id("TWO"),
-        result: Err(problem("write failed")),
-    });
+    state.apply(set_read_back(1, 2, "TWO", Err(problem("write failed"))));
 
     assert_eq!(state.monitors()[1].current_input, None);
     assert_eq!(state.monitors()[1].error, Some(problem("write failed")));

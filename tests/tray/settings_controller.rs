@@ -1,13 +1,13 @@
 use crate::support::{
-    DISPLAYPORT, Event, HDMI_1, World, binding, configured, monitor_id, registration, shortcut,
-    usb_c,
+    DISPLAYPORT, Event, HDMI_1, World, binding, configured, monitor_config, monitor_id,
+    registration, shortcut, usb_c,
 };
 use monitor_automation::{
-    config::{Config, ConfigStore, MonitorConfig, ValidationError},
-    protection::Protection,
+    config::{Config, ConfigStore, ValidationError},
     tray::settings_controller::{RegistrationState, SettingsSaveError},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
 #[test]
 fn successful_load_exposes_saved_configuration_and_activates_its_shortcuts() {
     let saved = configured("ONE", Some("desk"), &[(usb_c(), "Ctrl+Alt+1")]);
@@ -68,27 +68,11 @@ fn save_validates_the_complete_candidate_before_any_side_effect() {
     let world = World::new(Ok(Config::default()));
     let mut controller = world.controller();
     world.log.borrow_mut().clear();
-    let duplicate = shortcut("Ctrl+Alt+1");
-    let candidate = Config {
-        protection: Protection::default(),
-        version: 2,
-        monitors: BTreeMap::from([
-            (
-                monitor_id("ONE"),
-                MonitorConfig {
-                    alias: Some("first".to_owned()),
-                    shortcuts: BTreeMap::from([(usb_c().name(), duplicate)]),
-                },
-            ),
-            (
-                monitor_id("TWO"),
-                MonitorConfig {
-                    alias: Some("second".to_owned()),
-                    shortcuts: BTreeMap::from([(HDMI_1.name(), duplicate)]),
-                },
-            ),
-        ]),
-    };
+    let mut candidate = configured("ONE", Some("first"), &[(usb_c(), "Ctrl+Alt+1")]);
+    candidate.monitors.insert(
+        monitor_id("TWO"),
+        monitor_config(Some("second"), &[(HDMI_1, "Ctrl+Alt+1")]),
+    );
 
     let error = controller
         .save(candidate, &[])
@@ -96,7 +80,7 @@ fn save_validates_the_complete_candidate_before_any_side_effect() {
 
     assert_eq!(
         error,
-        SettingsSaveError::Validation(ValidationError::DuplicateShortcut(duplicate))
+        SettingsSaveError::Validation(ValidationError::DuplicateShortcut(shortcut("Ctrl+Alt+1")))
     );
     assert_eq!(controller.active_config(), Some(&Config::default()));
     assert!(world.log.borrow().is_empty());
@@ -141,7 +125,11 @@ fn failed_atomic_save_leaves_active_worker_and_registrations_unchanged() {
 
 #[test]
 fn successful_save_persists_then_reloads_worker_then_replaces_hotkeys() {
-    let world = World::new(Ok(Config::default()));
+    let world = World::new(Ok(configured(
+        "ONE",
+        Some("desk"),
+        &[(DISPLAYPORT, "Ctrl+Alt+9")],
+    )));
     let mut controller = world.controller();
     world.log.borrow_mut().clear();
     let candidate = configured(
@@ -177,6 +165,14 @@ fn successful_save_persists_then_reloads_worker_then_replaces_hotkeys() {
             Event::Register(binding(HDMI_1, "Ctrl+Alt+2")),
             Event::Register(binding(usb_c(), "Ctrl+Alt+1")),
         ]
+    );
+    assert_eq!(
+        world.hotkeys.borrow().active,
+        BTreeSet::from([
+            binding(usb_c(), "Ctrl+Alt+1"),
+            binding(HDMI_1, "Ctrl+Alt+2")
+        ]),
+        "the earlier shortcut is gone"
     );
 }
 
@@ -224,41 +220,6 @@ fn registration_conflict_keeps_saved_shortcut_and_unrelated_registration_active(
             Event::ClearHotkeys,
             Event::Register(binding(HDMI_1, "Ctrl+Alt+2")),
             Event::Register(binding(usb_c(), "Ctrl+Alt+1")),
-        ]
-    );
-}
-
-#[test]
-fn alias_and_shortcut_clearing_are_persisted_as_removals() {
-    let original = configured(
-        "ONE",
-        Some("desk"),
-        &[(usb_c(), "Ctrl+Alt+1"), (HDMI_1, "Ctrl+Alt+2")],
-    );
-    let world = World::new(Ok(original));
-    let mut controller = world.controller();
-    world.log.borrow_mut().clear();
-    let cleared = Config {
-        protection: Protection::default(),
-        version: 2,
-        monitors: BTreeMap::from([(monitor_id("ONE"), MonitorConfig::default())]),
-    };
-
-    let outcome = controller
-        .save(cleared.clone(), &[])
-        .expect("clear settings");
-
-    assert_eq!(world.storage.borrow().saved, vec![cleared.clone()]);
-    assert_eq!(controller.active_config(), Some(&cleared));
-    assert!(outcome.registrations.is_empty());
-    assert!(world.hotkeys.borrow().active.is_empty());
-    assert_eq!(
-        world.log.borrow().as_slice(),
-        &[
-            Event::Load,
-            Event::Save(cleared.clone()),
-            Event::Reload(cleared),
-            Event::ClearHotkeys,
         ]
     );
 }
@@ -401,13 +362,9 @@ fn a_save_over_a_file_changed_since_settings_opened_is_refused_and_keeps_both_si
     let world = World::new(Ok(Config::default()));
     let mut controller = world.controller_over(ConfigStore::at(store.path().to_owned()));
     let mut external = original.clone();
-    external.monitors.insert(
-        monitor_id("TWO"),
-        MonitorConfig {
-            alias: Some("office".to_owned()),
-            shortcuts: BTreeMap::new(),
-        },
-    );
+    external
+        .monitors
+        .insert(monitor_id("TWO"), monitor_config(Some("office"), &[]));
     store
         .save(&external)
         .expect("another program edits the file");
