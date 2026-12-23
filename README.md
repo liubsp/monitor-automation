@@ -32,9 +32,9 @@ then **Run anyway**.
 
 ### macOS
 
-Download `monitor-automation-<version>-macos-arm64.zip` from the
+Download `monitor-automation-<version>-macos-arm64.dmg` from the
 [latest release](https://github.com/liubsp/monitor-automation/releases/latest),
-open it, and move **Monitor Automation** to your Applications folder. The app
+open it, and drag **Monitor Automation** onto the Applications folder. The app
 isn't notarized by Apple, so macOS blocks it the first time you open it. Allow
 it under **System Settings > Privacy & Security** with **Open Anyway**.
 

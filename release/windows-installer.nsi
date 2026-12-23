@@ -83,7 +83,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 ; Refuses a folder where an install would replace a file that isn't the app's, and
 ; an uninstall delete it. The programs' names are the app's own. The other files
 ; are the app's where the tray app and the notices are together, as after an
-; install or in an extracted archive.
+; install.
 !macro REFUSE_FILE_OF_OTHERS FILE
     ${If} ${FileExists} "$INSTDIR\${FILE}"
         MessageBox MB_OK|MB_ICONEXCLAMATION "This folder already holds another ${FILE}. Choose another folder for ${APP}." /SD IDOK

@@ -7,7 +7,7 @@ and move it to your Applications folder. You can also build either from source.
 
 - 64-bit Windows, or a Mac with Apple Silicon and macOS 13 or later.
 - On Windows, Microsoft's Visual C++ runtime, which most PCs have. The installer
-  offers to download it if it is missing; without the installer, get it from
+  offers to download it if it is missing; if you build from source, get it from
   [Microsoft](https://aka.ms/vc14/vc_redist.x64.exe).
 - A monitor and connection that support DDC/CI. Some monitors ship with
   DDC/CI turned off in their on-screen menu, and some docks and adapters
@@ -34,12 +34,8 @@ The folder then holds `monitor-automation-tray.exe`, the tray app, and
 menu as **Monitor Automation**. To use the command line,
 [add the folder to your `Path`](#add-the-folder-to-your-path).
 
-To do without the installer, download `monitor-automation-<version>-windows-x64.zip`
-instead and extract it into a folder where the programs can stay. It holds the
-same files.
-
-To check that a download is intact, compare its SHA-256 hash with the one in the
-release's `SHA256SUMS`.
+To check that a download is intact, compare its SHA-256 hash with the one the
+release page shows beside it.
 
 ### Build from source
 
@@ -148,8 +144,6 @@ other command, Settings says so, and only turning the switch on replaces it.
 1. Choose **Exit** in the popup.
 2. Replace the programs:
    - With the installer: run the one of the new release.
-   - From an archive: extract the new one into the install folder, replacing
-     the files that are there.
    - From source: in the source folder, run `git pull` and
      `cargo build --release --locked`, then copy both executables from
      `target\release\` over the ones in your install folder. If you installed
@@ -193,13 +187,13 @@ Settings.
 
 1. Open the
    [latest release](https://github.com/liubsp/monitor-automation/releases/latest)
-   and download `monitor-automation-<version>-macos-arm64.zip`.
-2. Open the archive, if your browser hasn't, and move **Monitor Automation** to
-   your Applications folder in Finder. Don't skip this: macOS runs a downloaded
-   app that wasn't moved from a temporary place, which **Start at login** can't
-   rely on.
-3. Open the app. The project has no Apple Developer ID to notarize it with, so
-   macOS says it can't check the app, and doesn't open it. Choose **Done**.
+   and download `monitor-automation-<version>-macos-arm64.dmg`.
+2. Open the disk image and drag **Monitor Automation** onto the **Applications**
+   folder beside it. Then eject the image. Don't skip this: started from the
+   image, the app is gone once you eject it, and **Start at login** can't find it.
+3. Open the app from your Applications folder. The project has no Apple Developer
+   ID to notarize it with, so macOS says it can't check the app, and doesn't open
+   it. Choose **Done**.
 4. Within an hour, open **System Settings > Privacy & Security**, scroll down to
    the line about Monitor Automation, choose **Open Anyway**, and confirm with
    your password. macOS asks this once for each download.

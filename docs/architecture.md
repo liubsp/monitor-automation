@@ -132,15 +132,13 @@ To release a version, raise `version` in `Cargo.toml`, wait for CI to pass on
 the release. `.github/workflows/release.yml` then builds the programs for both
 systems and publishes a GitHub release with:
 
-- the Windows installer, which `release/windows-installer.nsi` describes, and an
-  archive with the same files. NSIS makes the installer, since its licence is
-  among those the project accepts;
-- the macOS app in an archive. `release/macos-app.sh` builds the bundle, with an
-  icon that `examples/macos_icon.rs` draws. It isn't notarized, which would need
-  an Apple Developer ID;
-- the hashes of these files in `SHA256SUMS`.
+- the Windows installer, which `release/windows-installer.nsi` describes. NSIS
+  makes it, since its licence is among those the project accepts;
+- a disk image with the macOS app. `release/macos-app.sh` builds the bundle, with
+  an icon that `examples/macos_icon.rs` draws. It isn't notarized, which would
+  need an Apple Developer ID.
 
-Each download holds the licences of the packages the programs use, collected by
+Both hold the licences of the packages the programs use, collected by
 `release/third-party-notices.sh`. The workflow installs, updates and uninstalls
 with the installer before it publishes, but runs no other tests. A change to the
 workflow, `about.toml` or the files in `release/`, or starting the workflow by
