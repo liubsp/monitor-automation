@@ -1,6 +1,6 @@
 //! Renders the tray popup and Settings offscreen, in the light and dark
-//! themes, from fictional monitors, and writes them as PNG files to the
-//! directory given on the command line:
+//! themes and the look of the system it runs on, from fictional monitors, and
+//! writes them as PNG files to the directory given on the command line:
 //!
 //! ```text
 //! cargo run --example screenshots -- docs/images
@@ -10,7 +10,6 @@
 //! is the app's own code: the monitor service and profiles, the popup state
 //! and its worker events, the settings controller, and the Settings window.
 
-#[cfg(windows)]
 fn main() -> std::process::ExitCode {
     let Some(directory) = std::env::args_os().nth(1) else {
         eprintln!("usage: screenshots <output directory>");
@@ -25,13 +24,6 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(windows))]
-fn main() -> std::process::ExitCode {
-    eprintln!("the screenshots use the Windows look and render only on Windows");
-    std::process::ExitCode::FAILURE
-}
-
-#[cfg(windows)]
 mod render {
     use cpui::{App, Bitmap, ClipboardImage, Theme, Ui};
     use cpui_test::{Harness, Setup};
@@ -228,6 +220,8 @@ mod render {
         let monitors = MONITORS
             .iter()
             .enumerate()
+            // macOS uses every display it knows of.
+            .filter(|(_, fake)| fake.in_use || cfg!(windows))
             .map(|(index, fake)| detected(fake, index))
             .collect();
         let mut service = MonitorService::new(monitors, config(), profiles);
@@ -405,7 +399,11 @@ mod render {
     }
 
     fn look() -> Look {
-        Look::windows_11(Accent::WINDOWS_DEFAULT)
+        if cfg!(target_os = "macos") {
+            Look::macos(Accent::MACOS_DEFAULT)
+        } else {
+            Look::windows_11(Accent::WINDOWS_DEFAULT)
+        }
     }
 
     struct Popup {

@@ -1,15 +1,20 @@
 # monitor-automation
 
-Switch monitor inputs on Windows over DDC/CI, from a tray icon, a global
-keyboard shortcut, or the command line. It works with any monitor that
-reports its inputs through DDC/CI, with no other monitor software installed.
+Switch monitor inputs on Windows and on Apple Silicon Macs over DDC/CI, from
+a tray or menu-bar icon, a global keyboard shortcut, or the command line. It
+works with any monitor that reports its inputs through DDC/CI, with no other
+monitor software installed.
 
 | | Light | Dark |
 | --- | --- | --- |
-| Tray popup | ![Tray popup, light theme](docs/images/popup-light.png) | ![Tray popup, dark theme](docs/images/popup-dark.png) |
-| Settings | ![Settings, light theme](docs/images/settings-light.png) | ![Settings, dark theme](docs/images/settings-dark.png) |
+| Popup on Windows | ![Popup on Windows, light theme](docs/images/popup-light.png) | ![Popup on Windows, dark theme](docs/images/popup-dark.png) |
+| Popup on macOS | ![Popup on macOS, light theme](docs/images/macos/popup-light.png) | ![Popup on macOS, dark theme](docs/images/macos/popup-dark.png) |
+| Settings on Windows | ![Settings on Windows, light theme](docs/images/settings-light.png) | ![Settings on Windows, dark theme](docs/images/settings-dark.png) |
+| Settings on macOS | ![Settings on macOS, light theme](docs/images/macos/settings-light.png) | ![Settings on macOS, dark theme](docs/images/macos/settings-dark.png) |
 
 ## Quick start
+
+### Windows
 
 Download `monitor-automation-<version>-windows-x64.zip` from the
 [latest release](https://github.com/liubsp/monitor-automation/releases/latest)
@@ -19,12 +24,25 @@ and extract it into a folder of its own, such as
 SmartScreen may warn about an unknown publisher the first time; choose
 **More info**, then **Run anyway**.
 
-[Installation](docs/installation.md) has the full steps, how to build from
-source instead, and how to update and uninstall.
+Then start `monitor-automation-tray.exe`.
 
-Start `monitor-automation-tray.exe`. Click its tray icon to see each
+### macOS
+
+There is no download for macOS yet. With Rust and Xcode's command-line tools
+installed, build the app from the source folder and open it:
+
+```text
+sh release/macos-app.sh ~/Applications
+open ~/Applications/"Monitor Automation.app"
+```
+
+### Use
+
+Click the icon in the taskbar's notification area or the menu bar to see each
 monitor's inputs, and click an input to switch to it. Use Settings in the
-popup to name monitors, assign shortcuts, and start the tray with Windows.
+popup to name monitors, assign shortcuts, and start the app when you sign in.
+[Installation](docs/installation.md) has the full steps for both systems, and
+how to update and uninstall.
 
 The command line does the same from a new terminal:
 
@@ -45,7 +63,6 @@ Desk: switched to hdmi-1
 - [Configuration](docs/configuration.md)
 - [Monitor support and profiles](docs/monitor-support.md)
 - [Architecture](docs/architecture.md)
-- [macOS plan](docs/macos.md)
 
 ## License
 

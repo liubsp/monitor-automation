@@ -2,7 +2,7 @@
 
 One Rust package builds both programs from a shared library. Portable code
 holds the monitor rules; operating-system code sits behind platform modules,
-so a second platform replaces those modules and keeps the rest.
+one set for Windows and one for macOS on Apple Silicon.
 
 ## Shared core
 
@@ -33,6 +33,16 @@ display, so they are listed without a DDC/CI handle rather than paired by
 guess. The same goes for a display whose GDI monitor has several physical
 monitors.
 
+`backend::macos` finds the display service each external display has in the
+I/O registry, reads the EDID from it, and matches it to macOS's own display
+list. macOS has no DDC/CI calls and no public way to a display's I2C bus on
+Apple Silicon, so the module calls private IOKit functions for it; those are
+declared in `backend::macos::ffi` alone, and a macOS update could break them.
+`backend::ddcci` implements the protocol over that bus (framing, checksums, and
+retries) without platform code, so tests run it against a simulated display.
+Displays without a display service, such as a built-in screen, are listed as
+not responding.
+
 ## Tray app
 
 The tray app has three layers.
@@ -56,12 +66,18 @@ numbers still match, so a late read never overwrites a newer click.
 **Presentation and platform.** `tray::ui` draws the popup and Settings with
 [CPUI](https://crates.io/crates/cpui), a Rust UI library that renders on the
 CPU. CPUI owns the event loop and the windows. `tray::ui::theme` holds the
-Windows 11 look: the system font, colors that follow the system accent, and
-light and dark palettes. `tray::windows` holds the native parts: the
-notification-area icon, global hotkeys, shortcut capture, the startup entry,
-the single-instance guard, and popup placement beside the icon. Its hidden
-window queues events and wakes CPUI, and no panic or error leaves its window
-procedure.
+Windows 11 and the macOS look: how the views arrange their parts, the system
+font, colors that follow the system accent, and light and dark palettes. `tray::wording` holds the words that name
+the system or its keys. `tray::runtime` ties the native parts to the
+coordinator: it takes plain events from a queue that wakes CPUI, and knows the
+icon, the hotkeys, and the startup entry only as traits.
+
+`tray::windows` and `tray::macos` hold those native parts: the icon, global
+hotkeys, shortcut capture, the startup entry, the single-instance guard, and
+the popup window's placement beside the icon. On Windows a hidden window's
+procedure queues the events; on macOS an Objective-C observer does, and a Carbon
+event handler for the hotkeys. No panic or error leaves any of them. On macOS the app is an accessory without a Dock icon, and
+gives the focus back to the app used before once none of its windows has it.
 
 CPUI calls stay inside `tray::ui`. CPUI is young and allows breaking changes
 in minor releases, so the version is pinned exactly and an upgrade touches
@@ -70,16 +86,22 @@ only that module.
 ## Screenshots
 
 The images in `docs/images/` come from an example that renders the popup and
-Settings offscreen with CPUI's test harness, from fictional monitors. After a
-UI change, regenerate them on Windows:
+Settings offscreen with CPUI's test harness, from fictional monitors, in the
+look of the system it runs on. After a UI change, regenerate them on Windows:
 
 ```text
 cargo run --example screenshots -- docs/images
 ```
 
+and on macOS:
+
+```text
+cargo run --example screenshots -- docs/images/macos
+```
+
 ## Checks
 
-CI runs on Windows: formatting, all tests, Clippy with warnings denied, a
-release build, and `cargo deny check licenses bans sources` against the
-license policy in `deny.toml`. Tests use synthetic monitor data only and do
+CI runs on Windows and macOS: formatting, all tests, Clippy with warnings
+denied, a release build, and `cargo deny check` against the license policy in
+`deny.toml`; on macOS it also builds the app bundle. Tests use synthetic monitor data only and do
 not launch the tray app.

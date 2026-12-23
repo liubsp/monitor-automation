@@ -6,8 +6,9 @@ commands write it; you rarely need to edit it by hand.
 
 ## Location
 
-By default the file is `%APPDATA%\monitor-automation\config\config.ron`. The
-same folder holds `config.ron.bak`, when the tray app has made a backup, and
+By default the file is `%APPDATA%\monitor-automation\config\config.ron` on
+Windows and `~/Library/Application Support/monitor-automation/config.ron` on
+macOS. The same folder holds `config.ron.bak`, when the tray app has made a backup, and
 your own `profiles.ron`, if you write one (see
 [Monitor support](monitor-support.md#your-own-profiles)).
 
@@ -15,7 +16,16 @@ To use another file, set `MONITOR_AUTOMATION_CONFIG` to its path. The backup
 and `profiles.ron` move with it, since both sit beside the configuration
 file. The backup is always the configuration file's name with `.bak`
 added. An empty value counts as unset. This is useful to try the tools
-without touching your real settings.
+without touching your real settings. On macOS, `open --env` passes it to the
+app: `open --env MONITOR_AUTOMATION_CONFIG=<path> <app>`.
+
+Quit the app first: one that already runs keeps its file. Beside the
+configuration, the macOS app keeps an empty `tray.lock` that stops a second
+copy from starting.
+
+The format is the same on both systems, so you can copy the file between them.
+The aliases and shortcuts of a monitor that reports no serial number don't carry
+over, since its stable ID then differs between the systems.
 
 A missing file counts as an empty configuration.
 

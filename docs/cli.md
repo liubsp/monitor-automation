@@ -1,7 +1,7 @@
 # Command line
 
-`monitor-automation.exe` reads and switches monitor inputs from a terminal or
-a script. It shares its configuration and monitor profiles with the tray app.
+`monitor-automation` reads and switches monitor inputs from a terminal or a
+script, on Windows and macOS. It shares its configuration and monitor profiles with the tray app.
 
 Every command that touches a monitor names it by its stable ID or its alias.
 The tool never picks a monitor by screen position or by its current input.
@@ -47,7 +47,10 @@ mark is left out. A monitor whose input can't be switched shows why instead:
 - `no input list`: the monitor doesn't report its inputs and no profile
   names them.
 - A plain sentence for any other failure. `probe` and `list --porcelain`
-  give the error Windows reported.
+  give the error the system reported.
+
+The two notes about Windows never appear on macOS, nor does the one about
+several connections.
 
 ### get
 
@@ -58,7 +61,7 @@ Desk: displayport-1
 ```
 
 When `get` or `set` fails, stderr says why in a plain sentence, then gives
-the error Windows reported after `Details:`. On a display that Windows isn't
+the error the system reported after `Details:`. On a display that Windows isn't
 using, or one it duplicates, both fail and say so.
 
 ### set
@@ -104,7 +107,7 @@ the current input value, and `input-source` and `maximum` are the raw VCP
 printed. When the capabilities can't be read, `capabilities` gives the
 reason in place of `reported`, `inputs` and the string; when the current
 input can't be read, `current` gives the reason in place of `current`,
-`input-source` and `maximum`. The errors Windows reported go to stderr, and
+`input-source` and `maximum`. The errors the system reported go to stderr, and
 the exit status is `1`.
 
 Stable IDs and `probe` output can contain serial numbers. Check them before
@@ -145,14 +148,15 @@ monitor-automation get desk --porcelain
     it offers none; or `error:<message>` when its capabilities could not be
     read. The message is a plain sentence, such as the one for a display that
     doesn't respond to DDC/CI; `list` also prints it on stderr, followed by
-    the error Windows reported.
+    the error the system reported.
   - `ddc`: `available`; `not-in-use` for a display that is plugged in but
     that Windows isn't using; `duplicated` for a display that shows the same
     picture as another; `ambiguous` for a display that Windows gives several
     DDC/CI connections for without saying which is its own; or
     `error:<message>` when DDC/CI does not work for the monitor. Not-in-use,
     duplicated, and ambiguous displays have `inputs=-`.
-  - `connection`: the Windows display name.
+  - `connection`: how the display is connected, such as `DisplayPort`, or
+    else the system's name for the display.
 - `get`: the stable ID, the input name, and the raw value.
 - `set`: the monitor as given on the command line, and `input=<input>`.
 - `probe`: the stable ID, then `manufacturer`, `product`, `model`,

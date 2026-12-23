@@ -1,13 +1,13 @@
 # Installation and startup
 
-Download the prebuilt programs from GitHub Releases, or build them from
-source. Either way, you put both programs in one folder and start the tray
-app from there.
+On Windows, download the prebuilt programs from GitHub Releases, or build
+them from source. Either way, you put both programs in one folder and start
+the tray app from there. On a Mac, build the app from source; see
+[macOS](#macos), which covers everything that differs there.
 
 ## Requirements
 
-- 64-bit Windows. The tray app and the monitor commands run only on
-  Windows; macOS is [planned](macos.md).
+- 64-bit Windows, or a Mac with Apple Silicon and macOS 13 or later.
 - A monitor and connection that support DDC/CI. Some monitors ship with
   DDC/CI turned off in their on-screen menu, and some docks and adapters
   don't pass it through.
@@ -176,6 +176,58 @@ If you deleted the executable before turning off Start with Windows, the
 to start a program that no longer exists at each sign-in. Remove the value in
 Registry Editor, or turn the app off under **Startup apps** in Windows
 Settings.
+
+## macOS
+
+There is no prebuilt download for macOS: the project has no Apple Developer
+ID to sign and notarize one with. The app you build is signed for your own
+Mac only.
+
+### Build and install
+
+You need Rust 1.89 or later from [rustup.rs](https://rustup.rs/) and Xcode's
+command-line tools, which `xcode-select --install` installs. Get the source as
+[above](#build-from-source), then run this in its folder:
+
+```text
+sh release/macos-app.sh ~/Applications
+```
+
+It builds `Monitor Automation.app` into the folder you name. Open the app from
+there. Its icon appears in the menu bar; the app has no Dock icon. If the menu
+bar is full, macOS hides icons that don't fit, on Macs with a notch behind it:
+quit another menu-bar app to make room. Opening the app again while it runs
+opens its popup.
+
+The app needs no permission in System Settings.
+
+### Command line
+
+The bundle also holds the command-line tool. Link it into a folder on your
+`PATH`, for example:
+
+```text
+sudo mkdir -p /usr/local/bin
+sudo ln -s ~/Applications/"Monitor Automation.app"/Contents/MacOS/monitor-automation /usr/local/bin/
+```
+
+### Start at login
+
+Turn on **Start at login** in Settings. macOS then lists the app under
+**System Settings > General > Login Items**. If you turn it off there, Settings
+in the app says that macOS keeps it from starting, and only System Settings can
+allow it again. The switch needs the app bundle: a program started from
+`target/release` can't be a login item.
+
+### Update and uninstall
+
+To update, choose **Quit Monitor Automation** in the popup, run `git pull` and
+the build command again, and open the app.
+
+To uninstall, turn off **Start at login**, choose **Quit Monitor Automation**,
+and delete the app and the link to the command-line tool. Your aliases,
+shortcuts, and profiles are in `~/Library/Application Support/monitor-automation`; delete that folder
+to remove them as well.
 
 ## Older configuration files
 

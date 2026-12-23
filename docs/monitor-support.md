@@ -18,7 +18,7 @@ missing.
 
 ### Troubleshooting
 
-- "This display doesn't respond to DDC/CI" means Windows sent the display a
+- "This display doesn't respond to DDC/CI" means the system sent the display a
   DDC/CI request and nothing answered. Look for a DDC/CI setting in the
   display's menu and turn it on. Many TVs don't support DDC/CI at all.
 - A display can only be controlled while Windows uses it as part of the
@@ -37,6 +37,17 @@ missing.
   so it leaves the display's input alone. Other displays keep working.
 - `probe` prints the identity even when DDC/CI fails, so you can see which
   display is which.
+
+- On a Mac, DDC/CI needs Apple Silicon. Adapters and docks that turn the
+  signal into HDMI, and some Macs' own HDMI port, may not pass DDC/CI through.
+  Connect the monitor by USB-C or Thunderbolt to DisplayPort if it doesn't
+  respond.
+- On a Mac, two monitors of one model that report no serial number share a
+  stable ID, because macOS has no lasting way to tell them apart. The app
+  refuses to switch either rather than guess.
+- Another program that uses DDC/CI at the same time, such as a brightness
+  utility, can disturb a request. On a Mac, the app repeats one that got no
+  valid answer. If errors stay, quit the other program and try again.
 
 The app does not detect which ports carry a signal. It offers every input
 the monitor lists.
