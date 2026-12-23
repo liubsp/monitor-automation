@@ -1,4 +1,4 @@
-# The release scripts and templates run in sh, which rejects CRLF line endings.
-/release/** text eol=lf
+# These run in sh, which rejects CRLF line endings.
+/scripts/** text eol=lf
 # Written by Cargo.
 /Cargo.lock -size-limit

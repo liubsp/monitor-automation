@@ -1,14 +1,12 @@
 # shortcut: one package builds both programs, so the command-line tool also
 # needs the tray's Rust version and compiles CPUI. A workspace split would
-# avoid both; it matters once the command-line tool ships on its own.
+# avoid both; it matters once the command-line tool is wanted without the tray app.
 [package]
 name = "monitor-automation"
-version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 description = "Switch monitor inputs over DDC/CI and protect OLED monitors, from a tray app or the command line"
-publish = false
 repository = "https://github.com/liubsp/monitor-automation"
 readme = "README.md"
 

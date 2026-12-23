@@ -12,8 +12,6 @@ cd "$(dirname "$0")/.."
 
 built=$(cargo build --release --locked --message-format=json-render-diagnostics |
     sed -n 's/.*"executable":"\([^"]*\)".*/\1/p')
-version=$(cargo pkgid)
-version=${version##*[#@]}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -45,10 +43,6 @@ cat >"$app/Contents/Info.plist" <<EOF
     <string>Monitor Automation</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>$version</string>
-    <key>CFBundleVersion</key>
-    <string>$version</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>

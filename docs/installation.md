@@ -1,7 +1,8 @@
 # Installation and startup
 
-On [Windows](#windows), download the prebuilt programs or build them from
-source. On a Mac, build the app from source; see [macOS](#macos).
+You build the programs from source, on [Windows](#windows) or on a Mac; see
+[macOS](#macos). There are no prebuilt downloads and no version numbers: the
+`main` branch is always the current state.
 
 ## Requirements
 
@@ -11,32 +12,6 @@ source. On a Mac, build the app from source; see [macOS](#macos).
   don't pass it through.
 
 ## Windows
-
-Either way, both programs go in one folder, and the tray app starts from there.
-
-### Download
-
-1. Open the
-   [latest release](https://github.com/liubsp/monitor-automation/releases/latest)
-   and download `monitor-automation-<version>-windows-x64.zip`.
-2. Create a folder where the programs can stay, such as
-   `%LOCALAPPDATA%\Programs\Monitor Automation\`.
-3. Extract the archive into that folder. In File Explorer, right-click the
-   archive, choose **Extract All**, and enter the folder's path. The folder
-   then holds `monitor-automation-tray.exe`, the tray app,
-   `monitor-automation.exe`, the command-line tool, `LICENSE`, and
-   `THIRD-PARTY-NOTICES.txt`, the licences of the open-source packages the
-   programs include.
-4. [Add the folder to your `Path`](#add-the-folder-to-your-path).
-
-To check that the download is intact, also download the `.sha256` file from
-the release. It holds the archive's SHA-256 hash; compare it with the hash
-any checksum tool computes for the archive you downloaded.
-
-The programs aren't signed, so the first time you start the tray app,
-Windows SmartScreen may say "Windows protected your PC" and name an unknown
-publisher. Choose **More info**, then **Run anyway**. Windows asks once per
-downloaded file.
 
 ### Build from source
 
@@ -142,13 +117,9 @@ other command, Settings says so, and only turning the switch on replaces it.
 ### Update
 
 1. Choose **Exit** in the popup.
-2. Replace the programs in your install folder:
-   - From a download: download the new archive and extract it into the
-     install folder, replacing the files that are there.
-   - From source: in the source folder, run `git pull` and
-     `cargo build --release --locked`, then copy both executables from
-     `target\release\` over the ones in your install folder. If you installed
-     with `cargo install`, run it again instead.
+2. In the source folder, run `git pull` and `cargo build --release --locked`,
+   then copy both executables from `target\release\` over the ones in your
+   install folder. If you installed with `cargo install`, run it again instead.
 3. Start `monitor-automation-tray.exe` again.
 
 The startup entry still points at the same path, and your settings and
@@ -180,9 +151,8 @@ Settings.
 
 ## macOS
 
-There is no prebuilt download for macOS: the project has no Apple Developer
-ID to sign and notarize one with. The app you build is meant for your own Mac;
-macOS may refuse to open it on another one.
+The app you build is meant for your own Mac; macOS may refuse to open it on
+another one, since it isn't signed with an Apple Developer ID.
 
 ### Build and install
 
@@ -191,7 +161,7 @@ command-line tools, which `xcode-select --install` installs. Get the source as
 [above](#build-from-source), then run this in its folder:
 
 ```text
-sh release/macos-app.sh ~/Applications
+sh scripts/macos-app.sh ~/Applications
 ```
 
 It builds `Monitor Automation.app` into the folder you name. Open the app from

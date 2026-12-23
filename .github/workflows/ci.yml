@@ -51,4 +51,4 @@ jobs:
 
       - name: Build the app bundle
         if: runner.os == 'macOS'
-        run: sh release/macos-app.sh target/bundle
+        run: sh scripts/macos-app.sh target/bundle

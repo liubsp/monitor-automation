@@ -123,19 +123,12 @@ and on macOS:
 cargo run --example screenshots -- docs/images/macos
 ```
 
-## Releases
+## Builds
 
-To release a version, raise `version` in `Cargo.toml`, wait for CI to pass on
-`main`, and push the tag `v<version>`. `.github/workflows/release.yml` then
-builds the Windows programs, collects the licences of their packages with
-`release/third-party-notices.sh`, and publishes the archive and its SHA-256 hash
-as a GitHub release. The workflow runs no tests. Started by hand, it builds the
-same archive as a workflow artifact and publishes nothing, which shows a licence
-problem before the tag does.
-
-There is no macOS release: an app for other Macs needs a Developer ID signature
-and notarization. `release/macos-app.sh` builds the bundle for the Mac it runs
-on, with an icon that `examples/macos_icon.rs` draws.
+The project has no releases and no version numbers: everyone builds the programs
+from `main`. The versions in the configuration and profiles files are of their
+formats. `scripts/macos-app.sh` builds the macOS bundle for the Mac it runs on,
+with an icon that `examples/macos_icon.rs` draws.
 
 ## Checks
 
