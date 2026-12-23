@@ -1,3 +1,4 @@
+use crate::support::config_store;
 use monitor_automation::{
     config::{AliasProblem, Config, ConfigError, ConfigStore, ValidationError},
     identity::{MonitorId, MonitorIdentity},
@@ -56,9 +57,7 @@ fn a_monitor_owns_one_unique_alias_that_can_be_renamed_and_cleared() {
 
 #[test]
 fn ordinary_names_are_aliases_and_round_trip_through_the_file() {
-    let temp = TempDir::new().expect("temporary directory");
-    let path = temp.path().join("config.ron");
-    let store = ConfigStore::at(path.clone());
+    let (_folder, store) = config_store();
     let (asus, living_room, screen) = (monitor_id("ONE"), monitor_id("TWO"), monitor_id("THREE"));
     let mut config = Config::default();
     config
@@ -151,9 +150,7 @@ fn an_alias_is_a_short_single_line_name_unique_ignoring_case_and_never_a_monitor
 
 #[test]
 fn version_two_round_trips_monitor_settings_with_command_input_names() {
-    let temp = TempDir::new().expect("temporary directory");
-    let path = temp.path().join("config.ron");
-    let store = ConfigStore::at(path.clone());
+    let (_folder, store) = config_store();
     let target = monitor_id("DISCONNECTED");
     let shortcut = "Ctrl+Alt+2".parse::<Shortcut>().expect("shortcut");
     let mut config = Config::default();
@@ -168,7 +165,7 @@ fn version_two_round_trips_monitor_settings_with_command_input_names() {
         .insert(input("input-0x1b"), shortcut);
 
     store.save(&config).expect("save config");
-    let persisted = fs::read_to_string(path).expect("read config");
+    let persisted = fs::read_to_string(store.path()).expect("read config");
     let loaded = store.load().expect("load config");
 
     assert_eq!(loaded.version, 2);
@@ -183,11 +180,13 @@ fn version_two_round_trips_monitor_settings_with_command_input_names() {
 
 #[test]
 fn oled_protection_is_in_the_file_once_it_is_set_and_refuses_a_delay_too_short_to_read_in() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("config.ron");
-    let store = ConfigStore::at(path.clone());
+    let (_folder, store) = config_store();
     store.save(&Config::default()).unwrap();
-    assert!(!fs::read_to_string(&path).unwrap().contains("protection"));
+    assert!(
+        !fs::read_to_string(store.path())
+            .unwrap()
+            .contains("protection")
+    );
 
     let rule = AppRule {
         name: "Player".to_owned(),
@@ -235,13 +234,10 @@ fn shortcut_input_names_that_are_not_valid_config_names_are_rejected() {
     let contents = format!(
         "(version: 2, monitors: {{\"{target}\": (alias: None, shortcuts: {{\"HDMI 1\": \"Ctrl+Alt+1\"}})}})"
     );
-    let temp = TempDir::new().expect("temporary directory");
-    let path = temp.path().join("config.ron");
-    fs::write(&path, &contents).expect("write config");
+    let (_folder, store) = config_store();
+    fs::write(store.path(), &contents).expect("write config");
 
-    let error = ConfigStore::at(path)
-        .load()
-        .expect_err("invalid input name");
+    let error = store.load().expect_err("invalid input name");
 
     assert!(error.to_string().contains("invalid input name"), "{error}");
 }
@@ -288,10 +284,8 @@ fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
     ];
 
     for contents in cases {
-        let temp = TempDir::new().expect("temporary directory");
-        let path = temp.path().join("config.ron");
-        fs::write(&path, &contents).expect("write unsupported config");
-        let store = ConfigStore::at(path.clone());
+        let (_folder, store) = config_store();
+        fs::write(store.path(), &contents).expect("write unsupported config");
 
         let error = store.load().expect_err("unsupported config is rejected");
         let message = error.to_string();
@@ -300,11 +294,11 @@ fn missing_old_and_unknown_versions_are_rejected_without_replacing_the_file() {
             "{contents}: {error}"
         );
         assert!(
-            message.contains(&path.display().to_string()),
+            message.contains(&store.path().display().to_string()),
             "the error names the file: {contents}: {error}"
         );
         assert_eq!(
-            fs::read_to_string(path).expect("read original file"),
+            fs::read_to_string(store.path()).expect("read original file"),
             contents
         );
     }
@@ -342,10 +336,8 @@ fn duplicate_shortcuts_fail_validation_and_alias_renames_keep_targets_stable() {
         .or_default()
         .shortcuts
         .insert(input("hdmi-1"), shortcut);
-    let temp = TempDir::new().expect("temporary directory");
-    let error = ConfigStore::at(temp.path().join("config.ron"))
-        .save(&config)
-        .expect_err("duplicate shortcut");
+    let (_folder, store) = config_store();
+    let error = store.save(&config).expect_err("duplicate shortcut");
     assert!(matches!(
         error,
         ConfigError::Invalid(ValidationError::DuplicateShortcut(value)) if value == shortcut
@@ -359,16 +351,14 @@ fn malformed_and_invalid_version_two_configs_are_reported_without_replacement() 
         "(version: 2, monitors: {\"ACM-DESK-DISPLAY-ONE\": (alias: Some(\"Desk\\n\"), shortcuts: {})})",
         "(version: 2, monitors: {\"not-a-stable-id\": (alias: None, shortcuts: {})})",
     ] {
-        let temp = TempDir::new().expect("temporary directory");
-        let path = temp.path().join("config.ron");
-        fs::write(&path, contents).expect("write invalid config");
-        let store = ConfigStore::at(path.clone());
+        let (_folder, store) = config_store();
+        fs::write(store.path(), contents).expect("write invalid config");
 
         let error = store.load().expect_err("invalid config should fail");
 
         assert!(matches!(error, ConfigError::Parse { .. }));
         assert_eq!(
-            fs::read_to_string(path).expect("read original file"),
+            fs::read_to_string(store.path()).expect("read original file"),
             contents
         );
     }
