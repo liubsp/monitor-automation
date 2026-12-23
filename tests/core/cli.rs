@@ -380,6 +380,35 @@ fn an_input_the_monitor_does_not_report_is_a_usage_error_naming_its_inputs() {
 }
 
 #[test]
+fn help_is_no_failure_and_describes_every_command() {
+    let help = Cli::new().run_offline(&["--help"]).success();
+
+    for command in ["list", "get", "set", "probe", "alias"] {
+        let line = help
+            .lines()
+            .find(|line| line.trim_start().starts_with(command))
+            .unwrap_or_else(|| panic!("{command} is listed: {help}"));
+        assert!(line.split_whitespace().count() > 2, "{line:?}");
+    }
+}
+
+#[test]
+fn list_for_scripts_keeps_a_monitor_on_one_line_whatever_its_name_and_error_hold() {
+    let mut named = Panel::new("ONE");
+    named.identity.model_name = Some("Two\nlines\tand a tab".to_owned());
+    let failed = Panel::new("TWO").without_handle(NoHandle::Unavailable(DdcError::new("a\nb")));
+
+    let list = Cli::new()
+        .run(&[&named, &failed], &["--porcelain", "list"])
+        .success();
+
+    assert_eq!(list.lines().count(), 2, "{list:?}");
+    for line in list.lines() {
+        assert_eq!(line.split('\t').count(), 5, "{line:?}");
+    }
+}
+
+#[test]
 fn malformed_input_name_is_a_usage_error_without_enumeration() {
     let error = Cli::new()
         .run_offline(&["set", "SYN-PANEL-ONE", "HDMI 1"])

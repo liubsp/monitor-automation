@@ -12,10 +12,11 @@ use clap::{Parser, Subcommand};
 use std::{ffi::OsString, fmt::Display, io::Write, str::FromStr};
 use unicode_width::UnicodeWidthStr;
 
+/// Reads and switches monitor inputs over DDC/CI.
 #[derive(Debug, Parser)]
 #[command(name = "monitor-automation", color = clap::ColorChoice::Never)]
 pub struct Cli {
-    /// Print the stable tab-separated format meant for scripts.
+    /// Print the stable tab-separated format meant for scripts
     #[arg(long, global = true)]
     pub porcelain: bool,
     #[command(subcommand)]
@@ -24,17 +25,26 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// List the monitors with their inputs, the current one marked
     List,
+    /// Print a monitor's current input
     Get {
+        /// The monitor's alias or stable ID
         monitor: String,
     },
+    /// Switch a monitor to an input
     Set {
+        /// The monitor's alias or stable ID
         monitor: String,
+        /// One of the inputs that `list` shows for the monitor
         input: InputName,
     },
+    /// Print what a monitor reports, to write a profile from
     Probe {
+        /// The monitor's alias or stable ID
         monitor: String,
     },
+    /// List, set and remove the monitors' aliases
     Alias {
         #[command(subcommand)]
         command: AliasCommand,
@@ -43,8 +53,15 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum AliasCommand {
+    /// List the aliases with the stable IDs they stand for
     List,
-    Set { monitor_id: String, alias: String },
+    /// Give a monitor an alias, in place of any it has
+    Set {
+        /// The monitor's stable ID
+        monitor_id: String,
+        alias: String,
+    },
+    /// Remove an alias
     Remove { alias: String },
 }
 
@@ -65,8 +82,15 @@ where
 {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
+        // Help arrives as an error too, but isn't one.
+        Err(help) if !help.use_stderr() => {
+            return match write!(stdout, "{help}") {
+                Ok(()) => 0,
+                Err(error) => output_error(stderr, &error),
+            };
+        }
         Err(error) => {
-            let _ = writeln!(stderr, "{error}");
+            let _ = write!(stderr, "{error}");
             return 2;
         }
     };
@@ -240,12 +264,12 @@ fn print_porcelain_list<Out: Write, ErrOut: Write>(
             Some(NoHandle::NotInUse) => "not-in-use".to_owned(),
             Some(NoHandle::Mirrored) => "duplicated".to_owned(),
             Some(NoHandle::Ambiguous) => "ambiguous".to_owned(),
-            Some(NoHandle::Unavailable(error)) => format!("error:{error}"),
+            Some(NoHandle::Unavailable(error)) => one_line(&format!("error:{error}")),
         };
         writeln!(
             stdout,
             "{label}\tmodel={}\tinputs={inputs}\tddc={ddc}\tconnection={}",
-            monitor.model(),
+            one_line(monitor.model()),
             connection_name(
                 monitor.target_name.as_deref(),
                 monitor.source_name.as_deref(),
