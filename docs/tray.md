@@ -129,10 +129,13 @@ does, as when you control the Mac from another computer. Two things then happen,
   they take seconds to wake. For the display to turn off without a black
   screen before it, set the black screen to **Never**.
 
-Half a minute before the first of the two, the screen dims a little. If you are
-still reading, move the mouse or press a key: the screen brightens again, the
-time starts anew, and the key or click works as usual. A time under a minute
-dims halfway through.
+Before the first of the two, the screen dims as a warning. If you are still
+reading, move the mouse or press a key: the screen brightens again, the time
+starts anew, and the key or click works as usual. **Dim the screen first** sets
+how long before that is, half a minute unless you change it, or turns it off.
+If the screen goes dark in less than twice that time, it dims halfway through.
+**How dark it dims** sets how much, 35% unless you change it; your choice shows
+on the screen for two seconds.
 
 Both apply to every connected display, unless you set one apart. A locked
 computer's screen can't be covered, so it turns off at the time for the black

@@ -66,6 +66,7 @@ Once OLED protection is changed in Settings, the file also has a section for it:
         enabled: true,
         black_after_seconds: Some(300),
         off_after_seconds: Some(1800),
+        dimming: (seconds_before: Some(60), percent: 50),
         other_apps: WhenWatching,
         apps: {
             "com.example.meeting": (name: "Example Meeting", access: Allow),
@@ -79,6 +80,9 @@ Once OLED protection is changed in Settings, the file also has a section for it:
 - `black_after_seconds` and `off_after_seconds` are how long nobody uses the
   computer before the screen goes black and before the displays turn off:
   `Some` with at least 10 seconds, or `None` for never.
+- `dimming` is how long before either the screen dims, or `None` for never, and
+  by how much, from 5 to 90 percent. It is left out while it is as it comes:
+  30 seconds and 35 percent.
 - `other_apps` is `WhenWatching`, `Never` or `Always`: when an app without a
   rule may keep the screen on. See
   [OLED protection](tray.md#oled-protection).
