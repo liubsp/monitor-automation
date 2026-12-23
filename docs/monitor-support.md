@@ -22,22 +22,22 @@ missing.
   DDC/CI request and nothing answered. Look for a DDC/CI setting in the
   display's menu and turn it on. Many TVs don't support DDC/CI at all.
 - A display can only be controlled while Windows uses it as part of the
-  desktop. A display that is plugged in but turned off in Windows, for
-  example the second screen in "PC screen only" mode, shows as not in use
-  (`ddc=not-in-use` in `list`) and can't be reached until you turn it on in
-  Display settings. Its alias and stable ID stay the same either way.
+  desktop. A display that is plugged in but turned off in Windows, for example
+  the second screen in "PC screen only" mode, shows as not in use ("not in use
+  by Windows" in `list`) and can't be reached until you turn it on in Display
+  settings. Its alias and stable ID stay the same either way.
 - While Windows duplicates displays ("Duplicate these displays"), the
   duplicated displays are listed but their inputs can't be switched
-  (`ddc=duplicated` in `list`). Windows gives a DDC/CI handle for each of
+  ("duplicated by Windows" in `list`). Windows gives a DDC/CI handle for each of
   them but doesn't say which handle belongs to which display, and the app
   doesn't guess. Other displays keep working. Switch to "Extend these
   displays" to control them.
-- If Windows reports more than one DDC/CI connection for one display
-  (`ddc=ambiguous` in `list`), the app can't tell which is that display's,
-  so it leaves the display's input alone. Other displays keep working.
+- If Windows reports more than one DDC/CI connection for one display ("Windows
+  can't tell which connection is its own" in `list`), the app can't tell which
+  is that display's, so it leaves the display's input alone. Other displays
+  keep working.
 - `probe` prints the identity even when DDC/CI fails, so you can see which
   display is which.
-
 - On a Mac, DDC/CI needs Apple Silicon. Adapters and docks that turn the
   signal into HDMI, and some Macs' own HDMI port, may not pass DDC/CI through.
   Connect the monitor by USB-C or Thunderbolt to DisplayPort if it doesn't
@@ -96,11 +96,10 @@ The command line reads the file on every run. The tray app reads it only
 when it starts, so choose **Exit** and start the tray app again after you
 create or change the file.
 
-The file must contain `version: 1`. A file with another version or none
-is refused, and so is a file with two entries for the same model. If the
-file has any error, the whole file is ignored and the built-in profiles
-apply. The command line prints a warning, and the tray app shows
-the error in Settings.
+The file must contain `version: 1`. A file with another version or none is
+refused, and so is a file with two entries for the same model. If the file has
+any error, the whole file is ignored and the built-in profiles apply. The
+command line prints a warning, and the tray app shows the error in Settings.
 
 ### Write a profile entry
 
@@ -111,21 +110,20 @@ the error in Settings.
    monitor-automation probe <monitor>
    ```
 
-   The output is one tab-separated line. Shown one field per line, with the
-   capabilities string shortened, it looks like this:
+   It prints this, with the capabilities string shortened here:
 
    ```text
-   XEX-EXAMPLE-27Q-0001
-   manufacturer=XEX
-   product=0x0001
-   model=Example 27Q
-   connection=DisplayPort
-   reported=0x0F,0x11
-   current=0x1B
-   input-source=0x001b
-   maximum=0x0003
-   inputs=displayport-1,hdmi-1
-   capabilities=(prot(monitor)type(lcd)model(Example 27Q)...vcp(... 60(0F 11) ...)...)
+   monitor:      XEX-EXAMPLE-27Q-0001
+   manufacturer: XEX
+   product:      0x0001
+   model:        Example 27Q
+   connection:   DisplayPort
+   reported:     0x0F, 0x11
+   current:      0x1B
+   input-source: 0x001b
+   maximum:      0x0003
+   inputs:       displayport-1, hdmi-1
+   capabilities: (prot(monitor)type(lcd)model(Example 27Q)...vcp(... 60(0F 11) ...)...)
    ```
 
    Here the monitor lists DisplayPort 1 and HDMI 1 but not its USB-C port,

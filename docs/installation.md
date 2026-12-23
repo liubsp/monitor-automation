@@ -1,9 +1,7 @@
 # Installation and startup
 
-On Windows, download the prebuilt programs from GitHub Releases, or build
-them from source. Either way, you put both programs in one folder and start
-the tray app from there. On a Mac, build the app from source; see
-[macOS](#macos), which covers everything that differs there.
+On [Windows](#windows), download the prebuilt programs or build them from
+source. On a Mac, build the app from source; see [macOS](#macos).
 
 ## Requirements
 
@@ -12,9 +10,14 @@ the tray app from there. On a Mac, build the app from source; see
   DDC/CI turned off in their on-screen menu, and some docks and adapters
   don't pass it through.
 
-## Download
+## Windows
 
-1. Open the [latest release](https://github.com/liubsp/monitor-automation/releases/latest)
+Either way, both programs go in one folder, and the tray app starts from there.
+
+### Download
+
+1. Open the
+   [latest release](https://github.com/liubsp/monitor-automation/releases/latest)
    and download `monitor-automation-<version>-windows-x64.zip`.
 2. Create a folder where the programs can stay, such as
    `%LOCALAPPDATA%\Programs\Monitor Automation\`.
@@ -35,7 +38,7 @@ Windows SmartScreen may say "Windows protected your PC" and name an unknown
 publisher. Choose **More info**, then **Run anyway**. Windows asks once per
 downloaded file.
 
-## Build from source
+### Build from source
 
 You need:
 
@@ -59,10 +62,7 @@ cargo build --release --locked
 ```
 
 This builds `monitor-automation-tray.exe` and `monitor-automation.exe` in
-`target\release\`. Both programs are in one package, so the command-line tool
-also needs Rust 1.89 and compiles the CPUI user-interface library, even
-though it never uses it. Splitting the package into a workspace would remove
-both costs.
+`target\release\`.
 
 Each program is a single executable with no other files. Create a folder
 such as `%LOCALAPPDATA%\Programs\Monitor Automation\`, copy both executables
@@ -78,7 +78,7 @@ It builds both programs and copies them into Cargo's binary directory. The
 rustup installer already added that directory to your `Path`, so no `Path`
 change is needed.
 
-## Add the folder to your Path
+### Add the folder to your Path
 
 Adding the folder to your `Path` lets `monitor-automation` work in any
 terminal. Open Start, search for "Edit environment variables for your
@@ -89,20 +89,21 @@ both windows.
 Terminals that were already open keep the old `Path`. Open a new one to use
 `monitor-automation`.
 
-The tray app's startup entry points at the tray executable wherever it is,
-so decide on the folder before you turn on
+The tray app's startup entry points at the tray executable wherever it is, so
+decide on the folder before you turn on
 [Start with Windows](#start-with-windows).
-## First start
+
+### First start
 
 Start `monitor-automation-tray.exe` from its folder, for example by
 double-clicking it in File Explorer. Its icon appears in the notification
 area of the taskbar.
 
 Windows may put a new icon in the overflow menu, behind the up arrow. To keep
-it visible, open Windows Settings, go to **Personalization**, then
-**Taskbar**, expand **Other system tray icons**, and turn on the entry for the
-app, listed as **Monitor Automation**. You can
-also drag the icon from the overflow menu onto the taskbar.
+it visible, open Windows Settings, go to **Personalization**, then **Taskbar**,
+expand **Other system tray icons**, and turn on the entry for the app, listed
+as **Monitor Automation**. You can also drag the icon from the overflow menu
+onto the taskbar.
 
 Click the icon to open the popup. It lists each monitor with its inputs; see
 [Tray app](tray.md).
@@ -113,8 +114,8 @@ Check the command-line tool in a new terminal:
 monitor-automation list
 ```
 
-It prints a table of the connected monitors, with the inputs you can switch
-to and the current one marked `(current)`. When a monitor's input can't be
+It prints a table of the connected monitors, with the inputs you can switch to
+and the current one marked `(current)`. When a monitor's input can't be
 switched, the table says why in place of its inputs; see
 [Command line](cli.md#list) and
 [Monitor support](monitor-support.md#which-monitors-work).
@@ -124,7 +125,7 @@ while it runs opens the running copy's popup, and shows its tray icon again
 if the icon is missing, as can happen when Windows was not ready for it at
 sign-in.
 
-## Start with Windows
+### Start with Windows
 
 Turn on **Start with Windows** in Settings. The tray app then adds a
 `Monitor Automation` value under
@@ -138,7 +139,7 @@ the switch on, which replaces the old command. Turning the switch off
 removes the value only when it starts this app. If the value holds some
 other command, Settings says so, and only turning the switch on replaces it.
 
-## Update
+### Update
 
 1. Choose **Exit** in the popup.
 2. Replace the programs in your install folder:
@@ -146,14 +147,14 @@ other command, Settings says so, and only turning the switch on replaces it.
      install folder, replacing the files that are there.
    - From source: in the source folder, run `git pull` and
      `cargo build --release --locked`, then copy both executables from
-     `target\release\` over the ones in your install folder. If you
-     installed with `cargo install`, run it again instead.
+     `target\release\` over the ones in your install folder. If you installed
+     with `cargo install`, run it again instead.
 3. Start `monitor-automation-tray.exe` again.
 
-The startup entry still points at the same path, and your aliases, shortcuts,
-and profiles stay as they are.
+The startup entry still points at the same path, and your settings and
+profiles stay as they are.
 
-## Uninstall
+### Uninstall
 
 1. Open Settings from the popup and turn off **Start with Windows**, so that
    the app removes its startup value. If the switch is already off but
@@ -165,7 +166,7 @@ and profiles stay as they are.
    `cargo uninstall monitor-automation` instead.
 4. Remove the folder from your `Path` in "Edit environment variables for
    your account".
-5. To remove your aliases, shortcuts, and profiles as well, delete
+5. To remove your settings and profiles as well, delete
    `%APPDATA%\monitor-automation`. Its `config` folder holds `config.ron`,
    any `config.ron.bak` backup, and your own `profiles.ron`. If you set
    `MONITOR_AUTOMATION_CONFIG`, these files are beside the file it names
@@ -180,8 +181,8 @@ Settings.
 ## macOS
 
 There is no prebuilt download for macOS: the project has no Apple Developer
-ID to sign and notarize one with. The app you build is signed for your own
-Mac only.
+ID to sign and notarize one with. The app you build is meant for your own Mac;
+macOS may refuse to open it on another one.
 
 ### Build and install
 
@@ -224,14 +225,12 @@ allow it again. The switch needs the app bundle: a program started from
 To update, choose **Quit Monitor Automation** in the popup, run `git pull` and
 the build command again, and open the app.
 
-To uninstall, turn off **Start at login**, choose **Quit Monitor Automation**,
-and delete the app and the link to the command-line tool. Your aliases,
-shortcuts, and profiles are in `~/Library/Application Support/monitor-automation`; delete that folder
-to remove them as well.
+To uninstall:
 
-## Older configuration files
-
-The current configuration format is version 2. The programs refuse the
-older alias-only file; see
-[Configuration](configuration.md#version-2-and-older-files) for how to move
-from it.
+1. Turn off **Start at login** in Settings. If the app is already gone, remove
+   it under **System Settings > General > Login Items** instead.
+2. Choose **Quit Monitor Automation** in the popup.
+3. Delete the app, and the link to the command-line tool if you made one:
+   `sudo rm /usr/local/bin/monitor-automation`.
+4. To remove your settings and profiles as well, delete
+   `~/Library/Application Support/monitor-automation`.

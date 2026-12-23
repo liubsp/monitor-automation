@@ -30,6 +30,9 @@ SmartScreen may warn about an unknown publisher the first time; choose
 
 Then start `monitor-automation-tray.exe`.
 
+Release 0.1.0 has no OLED protection yet;
+[build from source](docs/installation.md#build-from-source) to use it.
+
 ### macOS
 
 There is no download for macOS yet. With Rust and Xcode's command-line tools

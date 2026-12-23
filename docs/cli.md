@@ -1,7 +1,8 @@
 # Command line
 
 `monitor-automation` reads and switches monitor inputs from a terminal or a
-script, on Windows and macOS. It shares its configuration and monitor profiles with the tray app.
+script, on Windows and macOS. It shares its configuration and monitor profiles
+with the tray app. OLED protection runs in the tray app alone.
 
 Every command that touches a monitor names it by its stable ID or its alias.
 The tool never picks a monitor by screen position or by its current input.
@@ -17,6 +18,8 @@ monitor-automation alias list
 monitor-automation alias set <monitor-id> <alias>
 monitor-automation alias remove <alias>
 ```
+
+`--help` describes the commands, and after a command that one.
 
 Output is made for reading in a terminal. For scripts, add `--porcelain`
 before or after the command; see [Script output](#script-output).
@@ -117,8 +120,9 @@ you share logs or bug reports.
 
 `alias set` gives the monitor with that stable ID an alias, replacing its
 earlier one. `alias remove` removes an alias, and `alias list` prints a
-table of the aliases and their stable IDs. See [Configuration](configuration.md) for what an
-alias may be.
+table of the aliases and their stable IDs. `list` shows the stable ID of a
+monitor that has no alias yet. See [Configuration](configuration.md#format) for
+what an alias may be.
 
 Commands match an alias ignoring case, so `desk` selects the monitor named
 `Desk`. Quote an alias that contains spaces.
@@ -165,6 +169,7 @@ monitor-automation get desk --porcelain
   without spaces. A failed read shows as `capabilities=error:<message>` or
   `current=error:<message>`, in place of the fields it replaces.
 - `alias list`: one line per alias, with its stable ID.
+- `alias set` and `alias remove` print nothing.
 
 ## Exit status
 

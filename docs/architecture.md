@@ -10,6 +10,8 @@ These modules contain no platform code and serve both programs:
 
 - `identity`: stable monitor IDs, built from the EDID manufacturer ID,
   model name or product code, and serial number.
+- `monitor`: a connected monitor and the DDC/CI calls to it. Backends provide
+  it, and tests put a simulated one in its place.
 - `capabilities`: reads the input list from an MCCS capabilities string.
 - `input`: input values with their names and labels.
 - `profile`: monitor profiles, built in and from the user's file.
@@ -21,11 +23,12 @@ These modules contain no platform code and serve both programs:
   them is slow.
 - `cli`: the command-line tool, on top of `MonitorService`.
 - `protection`: OLED protection. `policy` decides which apps may keep the
-  screen on, `guard` when the screen goes black, turns off and wakes, and
-  `protector` runs the guard on a timer. They see the computer only through the
-  `System` trait, so tests run them on a simulated one with its own clock.
-  Displays go by their source name there; the coordinator tells the guard
-  which monitor each one shows, from the worker's last listing.
+  screen on, `displays` which settings each display follows, `guard` when the
+  screen goes black, turns off and wakes, and `protector` runs the guard on a
+  timer. They see the computer only through the `System` trait, so tests run
+  them on a simulated one with its own clock. Displays go by their source name
+  there; the coordinator tells the guard which monitor each one shows, from the
+  worker's last listing.
 
 `backend::windows` finds monitors through the Windows display topology and
 the physical-monitor API, and talks DDC/CI through Windows calls. No other
@@ -54,46 +57,51 @@ not responding.
 The tray app has three layers.
 
 **Worker.** One long-lived thread owns monitor enumeration and the DDC/CI
-handles, which never leave it. It takes plain commands (refresh, set an
-input, reload the configuration, stop) over a channel and sends back plain
-results, then wakes the UI. Commands run in the order they were sent; only
-refreshes made stale by a newer one are dropped. A command that panics is
-reported as an error result, and the worker carries on. It reads
+handles, which never leave it. It takes plain commands (refresh, set an input,
+reload the configuration, stop) over a channel and sends back plain results,
+then wakes the UI. Commands run in the order they were sent; only refreshes
+made stale by a newer one are dropped. After a switch it reads the input until
+the monitor reports the new one or three seconds passed. A command that panics
+is reported as an error result, and the worker carries on. It reads
 capabilities once per monitor per run, retries a failed read on the next
 refresh, and checks for stop between monitors. It never polls.
 
-**Coordinator.** `tray::coordinator` and the modules beside it hold the
-state, with no UI toolkit or platform code: the popup state, the Settings
-model and its save transaction, shortcut registration, and startup. Every
-popup opening has a generation number, and every monitor has an operation
-number that each refresh and click increases. A result counts only when both
-numbers still match, so a late read never overwrites a newer click.
+**Coordinator.** `tray::coordinator` and the modules beside it hold the state,
+with no UI toolkit or platform code: the popup state, the Settings model and
+its save transaction, shortcut registration, startup, and what OLED protection
+is set to. Every listing of the monitors has a generation number, and every
+monitor has an operation number that each refresh and click increases. A result
+counts only when both numbers still match, so a late read never overwrites a
+newer click.
 
 **Presentation and platform.** `tray::ui` draws the popup and Settings with
 [CPUI](https://crates.io/crates/cpui), a Rust UI library that renders on the
 CPU. CPUI owns the event loop and the windows. `tray::ui::theme` holds the
 Windows 11 and the macOS look: how the views arrange their parts, the system
-font, colors that follow the system accent, and light and dark palettes. `tray::wording` holds the words that name
-the system or its keys. `tray::runtime` ties the native parts to the
-coordinator: it takes plain events from a queue that wakes CPUI, and knows the
-icon, the hotkeys, and the startup entry only as traits.
+font, colors that follow the system accent, and light and dark palettes.
+`tray::wording` holds the words that name the system or its keys.
+`tray::runtime` ties the native parts to the coordinator: it takes plain events
+from a queue that wakes CPUI, and knows the icon, the hotkeys, and the startup
+entry only as traits.
 
 `tray::windows` and `tray::macos` hold those native parts: the icon, global
 hotkeys, shortcut capture, the startup entry, the single-instance guard, and
 the popup window's placement beside the icon. On Windows a hidden window's
-procedure queues the events; on macOS an Objective-C observer does, and a Carbon
-event handler for the hotkeys. No panic or error leaves any of them. On macOS the app is an accessory without a Dock icon, and
-gives the focus back to the app used before once none of its windows has it.
+procedure queues the events; on macOS an Objective-C observer does, and a
+Carbon event handler for the hotkeys. No panic or error leaves any of them. On
+macOS the app is an accessory without a Dock icon, and gives the focus back to
+the app used before once none of its windows has it.
 
 `tray::macos::protection` and `tray::windows::protection` implement `System`:
 the idle time, the apps that keep the screen on, a black window over each
-display to darken, and turning the displays off. macOS lists the power assertions of every
-process, which name the app and tell who plays sound. Windows says only that
-some app asked, so `protection::policy` infers which from what is full screen,
-sounds and runs. macOS has no public call to turn displays off or to hide the
-cursor over another app, so the module runs `pmset` and calls a private function
-that it can do without. The guard ticks every 5 seconds while the screen is on,
-and every 100 ms while it is black, to wake at once.
+display to darken, and turning the displays off. macOS lists the power
+assertions of every process, which name the app and tell who plays sound.
+Windows says only that some app asked, so `protection::policy` infers which
+from what is full screen, sounds and runs. macOS has no public call to turn
+displays off or to hide the cursor over another app, so the module runs `pmset`
+and calls private functions that it can do without. The guard ticks every 5
+seconds while the screen is on, and every 100 ms while it is dimmed or black,
+to wake at once.
 
 CPUI calls stay inside `tray::ui`. CPUI is young and allows breaking changes
 in minor releases, so the version is pinned exactly and an upgrade touches
@@ -115,9 +123,23 @@ and on macOS:
 cargo run --example screenshots -- docs/images/macos
 ```
 
+## Releases
+
+To release a version, raise `version` in `Cargo.toml`, wait for CI to pass on
+`main`, and push the tag `v<version>`. `.github/workflows/release.yml` then
+builds the Windows programs, collects the licences of their packages with
+`release/third-party-notices.sh`, and publishes the archive and its SHA-256 hash
+as a GitHub release. The workflow runs no tests. Started by hand, it builds the
+same archive as a workflow artifact and publishes nothing, which shows a licence
+problem before the tag does.
+
+There is no macOS release: an app for other Macs needs a Developer ID signature
+and notarization. `release/macos-app.sh` builds the bundle for the Mac it runs
+on, with an icon that `examples/macos_icon.rs` draws.
+
 ## Checks
 
 CI runs on Windows and macOS: formatting, all tests, Clippy with warnings
 denied, a release build, and `cargo deny check` against the license policy in
-`deny.toml`; on macOS it also builds the app bundle. Tests use synthetic monitor data only and do
-not launch the tray app.
+`deny.toml`; on macOS it also builds the app bundle. Tests use synthetic
+monitor data only and do not launch the tray app.

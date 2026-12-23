@@ -1,15 +1,16 @@
 # Configuration
 
 The tray app and the command line share one configuration file, `config.ron`.
-It holds each monitor's alias and shortcuts, and OLED protection. Settings and the `alias`
-commands write it; you rarely need to edit it by hand.
+It holds each monitor's alias and shortcuts, and the settings of OLED
+protection. Settings and the `alias` commands write it; you rarely need to edit
+it by hand.
 
 ## Location
 
 By default the file is `%APPDATA%\monitor-automation\config\config.ron` on
 Windows and `~/Library/Application Support/monitor-automation/config.ron` on
-macOS. The same folder holds `config.ron.bak`, when the tray app has made a backup, and
-your own `profiles.ron`, if you write one (see
+macOS. The same folder holds `config.ron.bak`, when the tray app has made a
+backup, and your own `profiles.ron`, if you write one (see
 [Monitor support](monitor-support.md#your-own-profiles)).
 
 To use another file, set `MONITOR_AUTOMATION_CONFIG` to its path. The backup
@@ -25,8 +26,8 @@ copy from starting.
 
 The format is the same on both systems, so you can copy the file between them.
 The rules for apps don't carry over, since each system names apps in its own
-way. The aliases and shortcuts of a monitor that reports no serial number don't carry
-over, since its stable ID then differs between the systems.
+way. The aliases and shortcuts of a monitor that reports no serial number don't
+carry over, since its stable ID then differs between the systems.
 
 A missing file counts as an empty configuration.
 
@@ -49,7 +50,11 @@ The file is [RON](https://github.com/ron-rs/ron). For example:
 )
 ```
 
-- `monitors` is keyed by stable monitor ID.
+- `version` is `2`. The tools refuse a file with another version or none.
+- `monitors` is keyed by stable monitor ID: the monitor's maker, model and
+  serial number, as `list` or `alias list` shows it. On Windows, a monitor
+  without a serial number gets an ID from the system instead, which can change
+  when you connect it elsewhere; what is set for it then no longer applies.
 - `alias` is `Some("name")` or `None`: any name of up to 64 characters,
   such as `"Desk"` or `"Living room"`, without tabs, line breaks or leading
   or trailing spaces. Each monitor has at most one alias. No two aliases may
@@ -84,8 +89,7 @@ Once OLED protection is changed in Settings, the file also has a section for it:
   by how much, from 5 to 90 percent. It is left out while it is as it comes:
   30 seconds and 35 percent.
 - `other_apps` is `WhenWatching`, `Never` or `Always`: when an app without a
-  rule may keep the screen on. See
-  [OLED protection](tray.md#oled-protection).
+  rule may keep the screen on. See [OLED protection](tray.md#oled-protection).
 - `apps` maps an app to `Allow` or `Block`. On macOS its key is the bundle
   identifier, or the name of a command-line tool; on Windows it is the
   program's file name in lower case, such as `player.exe`. `name` is only
@@ -106,16 +110,3 @@ again.
 
 If a shortcut names an input the monitor no longer offers, for example after
 a profile renames it, Settings still lists it so that you can clear it.
-
-## Version 2 and older files
-
-Version 2 replaced the earlier file, which held only aliases and had no
-`version` field. The tools do not read the old file. They report that it has
-no version:
-
-- The command line exits with that error for every command, including
-  `alias`. Move the old file away, then set the aliases again with
-  `alias set`.
-- The tray app opens Settings with the error, and no shortcuts are active.
-  Saving in Settings first copies the old file to its backup, by default
-  `config.ron.bak`, and then writes a version 2 file.

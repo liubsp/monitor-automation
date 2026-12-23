@@ -38,23 +38,25 @@ The popup has one section per connected monitor:
 ### Current input
 
 Every time the popup opens, and whenever the system reports a display change
-while it is shown, the app looks for added or removed monitors and reads each
-monitor's current input again. Until that read returns, no row is
-marked. When it returns, the current input gets a marker: a bar beside it on
-Windows, a filled circle around its icon on macOS. If a read fails, the
-section shows the error and no marker.
+while the popup or Settings is open, the app looks for added or removed
+monitors and reads each monitor's current input again. Until that read returns,
+no row is marked. When it returns, the current input gets a marker: a bar
+beside it on Windows, a filled circle around its icon on macOS. If a read
+fails, the section shows the error and no marker.
 
-Clicking an input clears the marker, switches the monitor, and reads the
-input back at once. The marker goes to the input the monitor reports at that
-moment. A monitor that finds no signal on the new input may later switch
-itself elsewhere; the popup shows that the next time it opens. The popup
-stays open, so you can switch several monitors in one go.
+Clicking an input clears the marker, switches the monitor, and reads the input
+until the monitor reports the new one, for up to three seconds. The marker then
+goes to the input it reported last. A monitor that finds no signal on the new
+input may later switch itself elsewhere; the popup shows that the next time it
+opens. The popup stays open, so you can switch several monitors in one go.
 
 Every input the monitor reports can be clicked, whether or not a signal is
 present; see [Monitor support](monitor-support.md#which-monitors-work).
 
 The app talks to monitors only when it starts, when the popup or Settings
-opens, and when it switches an input. It does not poll in the background.
+opens, when it switches an input, and when the displays change while one of
+those windows is open or a monitor has an OLED protection setting of its own.
+It does not poll in the background.
 
 ## Settings
 
@@ -76,12 +78,15 @@ A display that Windows isn't using has an alias field but no shortcut rows,
 since its inputs can't be read. Shortcuts saved for it earlier are kept.
 
 **Save** checks every alias and shortcut, writes the configuration file, and
-then registers the shortcuts. **Cancel** closes the window and drops unsaved
-changes. If a save fails, the earlier configuration and shortcuts stay in
+then registers the shortcuts. OLED protection, too, follows its settings only
+once they are saved. **Cancel**, like closing the window, drops unsaved changes.
+If a save fails, the earlier configuration and shortcuts stay in
 effect.
 
-**Start with Windows** takes effect as soon as you switch it; see
-[Installation and startup](installation.md#start-with-windows).
+**Start with Windows**, or **Start at login** on macOS, takes effect as soon as
+you switch it, without **Save**; see the installation page for
+[Windows](installation.md#start-with-windows) and
+[macOS](installation.md#start-at-login).
 
 ### Shortcuts
 
@@ -93,7 +98,8 @@ While a shortcut row is recording:
 
 - pressing modifiers alone does nothing;
 - Escape stops recording and keeps the old shortcut;
-- Backspace or Delete clears the shortcut.
+- Backspace or Delete clears the shortcut;
+- switching to another app stops recording as well.
 
 Two inputs cannot share a shortcut. If another program already holds a
 shortcut, the row shows the conflict and the other shortcuts still work.
@@ -109,21 +115,25 @@ lasts; its section in the popup says why.
 An OLED panel wears where the same picture stays for long. The system turns
 the display off when nobody uses the computer, but any app can ask it not to,
 and tools exist that do nothing else. OLED protection darkens the screen
-anyway, except while you watch something. It is off until you turn it on in
-Settings.
+anyway, except while you watch something.
 
-Time counts as the system counts it: from the last key press, mouse movement
-or click. Using a game controller counts too, which the system leaves out; on
+To turn it on, open **Settings** from the popup, switch on **OLED protection**,
+and choose **Save**. It works only while the app runs, so turn on **Start with
+Windows** or **Start at login** as well.
+
+Time counts as the system counts it: from the last key press, mouse movement or
+click. Using a game controller counts too, which the system leaves out; on
 Windows, only one that works like an Xbox controller. On macOS, a program that
 moves the mouse to look like use doesn't count, but one that types or clicks
-does, as when you control the Mac from another computer. Two things then happen, each after a time of its own or never:
+does, as when you control the Mac from another computer. Two things then
+happen, each after a time of its own or never:
 
 - **Show a black screen**, after 5 minutes unless you change it. Black pixels
   of an OLED are off, so the panel rests, but the display stays on and comes
-  back at once. Any key, click or mouse movement brings it back, and the key press
-  or click goes to no app. On Windows, the key also goes to the app in front
-  when the black screen comes less than about 3 minutes after the last input,
-  since Windows doesn't let another window take the keyboard before.
+  back at once. Any key, click or mouse movement brings it back, and the key
+  press or click goes to no app. On Windows, the key also goes to the app in
+  front when the black screen comes less than about 3 minutes after the last
+  input, since Windows doesn't let another window take the keyboard before.
 - **Turn the display off**, after 30 minutes unless you change it. This saves
   more power, and many OLED monitors only refresh their panel while off, but
   they take seconds to wake. For the display to turn off without a black
@@ -136,6 +146,9 @@ how long before that is, half a minute unless you change it, or turns it off.
 If the screen goes dark in less than twice that time, it dims halfway through.
 **How dark it dims** sets how much, 35% unless you change it; your choice shows
 on the screen for two seconds.
+
+The [configuration file](configuration.md#format) takes other times and other
+shades than Settings offers. Settings then lists the ones set there, too.
 
 Both apply to every connected display, unless you set one apart. A locked
 computer's screen can't be covered, so it turns off at the time for the black
@@ -177,12 +190,15 @@ use, as only a click on the black screen is held back.
 - **All but apps blocked below**: any app that asks, as without OLED
   protection, but for a list of those that may not.
 
-Below it, set an app to **Allow** or **Block**, whatever the rest does. The list
-has the apps that asked to keep the screen on since the app started; **Add an
-app** has the others that run. An allowed app keeps the screen on while it
-asks to, or while it fills the screen in front, not for as long as it runs.
-Once an app stops, the time starts again from there. What starts while the
-screen is black doesn't bring it back; your next input does.
+Below it, set an app to **Allow** or **Block**, whatever the rest does. The
+list has the apps that asked to keep the screen on since the app started. **Add
+an app** has the others that ran when Settings opened: on Windows those with a
+window that isn't minimized, on macOS those in the Dock. The one you choose
+there is allowed at first, or blocked with **All but apps blocked below**. An
+allowed app keeps the screen on while it asks to, or while it fills the screen
+in front, not for as long as it runs. Once an app stops, the time starts again
+from there. What starts while the screen is black doesn't bring it back; your
+next input does.
 
 Windows tells only administrators which app asks. There, once some app asks, the
 ones that fill the screen, or play sound in a window that isn't minimized,
@@ -194,12 +210,42 @@ in an open window then keeps the screen on, block the music player.
 The popup says when the screen will go dark, or which app keeps it on, and
 which it ignores. **Black screen now** darkens the screen until you next use
 the computer, whatever keeps it on, but leaves alone the monitors set to only
-turn off or not to be protected, unless there is no other. **Pause for an hour** stops the protection
-for that long, or until the app restarts.
+turn off or not to be protected, unless there is no other. **Pause for an
+hour** stops the protection for that long, or until the app restarts or you
+choose **Resume protection**, which takes its place.
 
 The computer itself sleeps when it would have before. Downloads, music and
 long tasks go on behind the black screen, and while an app asks to keep the
-screen on, the computer stays awake behind a display that is off, too.
+screen on, the computer stays awake behind a display that is off, too. If
+something turns the displays on again while nobody uses the computer, the app
+turns them off again, at most once a minute.
+
+### If the screen goes dark at the wrong time, or never
+
+The section in the popup says what the app waits for:
+
+- **There is no such section**: the protection is off, or both times are
+  **Never**. A change in Settings counts only after **Save**.
+- **Kept on by** an app: if it shouldn't, set the app to **Block** in Settings.
+- **An app keeps the screen on**, on Windows: some app asks, and Windows doesn't
+  say which. Set **What keeps the screen on** to **Video, calls and games**.
+- **Paused**: choose **Resume protection**.
+- **No monitor in use is protected**: each one is set to **Not protected**, or
+  its settings leave it nothing to do. A monitor that only turns off, for
+  example, stays on while another in use is **Not protected**.
+- **It gives a time, but the screen stays on past it**: something counts as use,
+  such as a program that types or clicks, a held game controller, or, on
+  Windows, a tool that moves the mouse.
+
+If the screen goes black but the displays never turn off, **Turn the display
+off** is **Never**, or a monitor in use is set to **Not protected**.
+
+If the screen goes dark during a video, a call or a game, set that app to
+**Allow**. On Windows, a game in a borderless window counts by itself only while
+it plays sound.
+
+The [log](#problems) names the apps the protection knew of each time the screen
+went black.
 
 ## On macOS
 
@@ -223,9 +269,9 @@ screen on, the computer stays awake behind a display that is off, too.
 ## Problems
 
 - If the configuration file cannot be read, Settings opens with the error, no
-  shortcuts are active, and the popup shows no aliases. Saving from Settings
-  first copies the old file to a backup, `config.ron.bak` by default. See
-  [Configuration](configuration.md).
+  shortcuts are active, OLED protection is off, and the popup shows no aliases.
+  Saving from Settings first copies the old file to a backup, `config.ron.bak`
+  by default. See [Configuration](configuration.md).
 - If your monitor profiles file has an error, Settings shows it and the app
   uses the built-in profiles. See
   [Monitor support](monitor-support.md#your-own-profiles).
@@ -235,11 +281,14 @@ screen on, the computer stays awake behind a display that is off, too.
 
 To log what the tray app does, set the environment variable
 `MONITOR_AUTOMATION_TRAY_LOG` to a file path before starting it. The app
-appends lines to that file. Without the variable, it logs nothing.
+appends lines to that file. Without the variable, it logs nothing. On macOS,
+`open --env MONITOR_AUTOMATION_TRAY_LOG=<path> <app>` passes it to the app. The
+log holds the names of apps and inputs, so read it before you share it.
 
 ## Exit
 
-**Exit** removes the icon, releases the shortcuts, waits for any monitor
-command in progress to finish, and ends the process.
-It does not change **Start with Windows**. Closing the popup or the Settings
-window leaves the app running.
+**Exit**, or **Quit Monitor Automation** on macOS, removes the icon, releases
+the shortcuts, ends OLED protection, waits for any monitor command in progress
+to finish, and ends the process. The app still starts at the next sign-in if
+you turned that on. Closing the popup or the Settings window leaves the app
+running.
