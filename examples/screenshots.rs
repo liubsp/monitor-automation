@@ -3,12 +3,13 @@
 //! writes them as PNG files to the directory given on the command line:
 //!
 //! ```text
-//! cargo run --example screenshots -- docs/images
+//! cargo run --example screenshots -- docs/images          # on Windows
+//! cargo run --example screenshots -- docs/images/macos    # on macOS
 //! ```
 //!
 //! The monitors are fakes behind the DDC/CI interface. Everything above them
-//! is the app's own code: the monitor service and profiles, the popup state
-//! and its worker events, the settings controller, and the Settings window.
+//! is the app's own code, with stand-ins for the settings file and for what
+//! the tray asks of the system.
 
 fn main() -> std::process::ExitCode {
     let Some(directory) = std::env::args_os().nth(1) else {
@@ -28,11 +29,12 @@ mod render {
     use cpui::{App, Bitmap, ClipboardImage, Theme, Ui};
     use cpui_test::{Harness, Setup};
     use monitor_automation::{
-        app::{MonitorService, MonitorSummary},
         config::Config,
         identity::{MonitorId, MonitorIdentity},
-        monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
-        profile::{ProfileRegistry, ProfilesFileError},
+        monitor::{
+            Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor, NoHandle,
+        },
+        profile::ProfileRegistry,
         protection::{
             Access, App as ProtectedApp, AppId, AppRule, MonitorRule, Protection,
             guard::{Session, Shade, System},
@@ -40,31 +42,35 @@ mod render {
             protector::{Protector, Timer},
         },
         tray::{
-            popup_state::PopupState,
+            coordinator::Coordinator,
             popup_view::{PopupContent, popup_content},
             protection_view::{ProtectionSection, protection_section},
-            settings_controller::{
-                HotkeyRegistrar, SettingsController, SettingsSaveError, SettingsStorage,
-                SettingsUpdate, ShortcutBinding, ShortcutRegistration, WorkerTarget,
-            },
-            settings_model::{CaptureInput, StartupPresentation, read_startup},
+            settings_controller::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
+            settings_model::CaptureInput,
             startup::{StartupState, StartupTarget},
             ui::{
                 popup,
-                settings_window::{CaptureNative, SettingsSource, SettingsWindow},
+                settings_window::{CaptureNative, SettingsWindow},
                 theme::{Accent, Look},
             },
-            worker::{WorkerCommand, WorkerEvent},
+            worker::Worker,
         },
     };
-    use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, rc::Rc, time::Duration};
+    use std::{
+        collections::BTreeMap,
+        convert::Infallible,
+        fs,
+        path::{Path, PathBuf},
+        thread,
+        time::Duration,
+    };
 
     const SCALE: f32 = 1.5;
     /// Tall enough for the whole Settings form without scrolling.
     const SETTINGS_HEIGHT: f32 = if cfg!(target_os = "macos") {
         1480.0
     } else {
-        1960.0
+        2145.0
     };
 
     /// The fictional model's USB-C port uses a vendor code, which its profile
@@ -187,8 +193,9 @@ mod render {
                     current: fake.current,
                 }))
             } else {
-                DdcAccess::NotInUse {
+                DdcAccess::Missing {
                     description: fake.model.to_owned(),
+                    reason: NoHandle::NotInUse,
                 }
             },
         }
@@ -244,6 +251,15 @@ mod render {
         }
     }
 
+    /// The monitors that are there: macOS uses every display it knows of.
+    fn monitors() -> impl Iterator<Item = DetectedMonitor> {
+        MONITORS
+            .iter()
+            .enumerate()
+            .filter(|(_, fake)| fake.in_use || cfg!(windows))
+            .map(|(index, fake)| detected(fake, index))
+    }
+
     /// A computer in use, which a tool keeps awake.
     struct Computer;
 
@@ -268,7 +284,9 @@ mod render {
         }
 
         fn displays(&mut self) -> Vec<String> {
-            Vec::new()
+            monitors()
+                .filter_map(|monitor| monitor.connection.source_name)
+                .collect()
         }
 
         fn shade(&mut self, _shades: &[Shade], _keyboard: bool) {}
@@ -282,58 +300,6 @@ mod render {
 
     impl Timer for NoTimer {
         fn set(&self, _delay: Duration) {}
-    }
-
-    fn protector() -> Rc<Protector> {
-        let protector = Protector::start(
-            Box::new(Computer),
-            Box::new(|_| {}),
-            || vec![app("Example Player")],
-            |_| NoTimer,
-        );
-        protector.configure(config().protection);
-        protector.look();
-        protector
-    }
-
-    /// The popup state after an opening whose worker events all arrived: the
-    /// monitors, then each monitor's current input.
-    fn popup_state() -> PopupState {
-        let profiles = ProfileRegistry::from_ron(PROFILES).expect("valid profiles");
-        let monitors = MONITORS
-            .iter()
-            .enumerate()
-            // macOS uses every display it knows of.
-            .filter(|(_, fake)| fake.in_use || cfg!(windows))
-            .map(|(index, fake)| detected(fake, index))
-            .collect();
-        let mut service = MonitorService::new(monitors, config(), profiles);
-        let summaries: Vec<MonitorSummary> = service.list();
-
-        let mut state = PopupState::default();
-        let WorkerCommand::Refresh { generation, .. } = state.open() else {
-            unreachable!("opening the popup refreshes it");
-        };
-        state.apply(WorkerEvent::Structure {
-            generation,
-            monitors: summaries.clone(),
-        });
-        for (summary, monitor) in summaries.iter().zip(state.monitors().to_vec()) {
-            if summary.inputs.is_empty() {
-                continue;
-            }
-            let result = service
-                .get_input(summary.id.as_str())
-                .map(|reading| reading.input)
-                .map_err(|error| error.problem());
-            state.apply(WorkerEvent::InputRead {
-                generation,
-                operation: monitor.operation,
-                monitor_id: summary.id.clone(),
-                result,
-            });
-        }
-        state
     }
 
     struct Storage;
@@ -353,14 +319,6 @@ mod render {
 
         fn back_up(&mut self) -> Result<(), String> {
             Err("the screenshots never save".to_owned())
-        }
-    }
-
-    struct Worker;
-
-    impl WorkerTarget for Worker {
-        fn reload_config(&mut self, _config: Config) -> Result<(), String> {
-            Ok(())
         }
     }
 
@@ -391,86 +349,40 @@ mod render {
         }
     }
 
-    /// The tray's state for one screenshot.
-    struct Tray {
-        popup: PopupState,
-        settings: SettingsController<Storage, Worker, Hotkeys>,
-        startup: StartupPresentation,
-        protector: Rc<Protector>,
-    }
+    type Tray = Coordinator<Storage, Worker, Hotkeys, Startup>;
 
-    impl Tray {
-        fn new() -> Self {
-            Self {
-                popup: popup_state(),
-                settings: SettingsController::load(Storage, Worker, Hotkeys),
-                startup: read_startup(&Startup),
-                protector: protector(),
-            }
+    /// The tray once the worker has listed the monitors and read their inputs.
+    fn tray() -> Tray {
+        let worker = Worker::spawn(
+            config(),
+            ProfileRegistry::from_ron(PROFILES).expect("valid profiles"),
+            || Ok::<_, Infallible>(monitors().collect()),
+            || {},
+        );
+        let mut tick: Box<dyn Fn()> = Box::new(|| {});
+        let protector = Protector::start(
+            Box::new(Computer),
+            Box::new(|_| {}),
+            || vec![app("Example Player")],
+            |callback| {
+                tick = callback;
+                NoTimer
+            },
+        );
+        let mut tray = Coordinator::new(Storage, worker, Hotkeys, Startup, None, protector)
+            .expect("the worker runs");
+        while tray.popup().monitors().is_empty()
+            || tray.popup().monitors().iter().any(|monitor| {
+                !monitor.summary.inputs.is_empty() && monitor.current_input.is_none()
+            })
+        {
+            tray.drain_worker_events();
+            thread::sleep(Duration::from_millis(1));
         }
-
-        fn popup_content(&self) -> PopupContent {
-            popup_content(&self.popup, self.settings.registrations())
-        }
-    }
-
-    impl SettingsSource for Tray {
-        fn popup(&self) -> &PopupState {
-            &self.popup
-        }
-
-        fn protector(&self) -> &Protector {
-            &self.protector
-        }
-
-        fn active_config(&self) -> Option<&Config> {
-            self.settings.active_config()
-        }
-
-        fn load_error(&self) -> Option<&str> {
-            self.settings.load_error()
-        }
-
-        fn profile_error(&self) -> Option<&ProfilesFileError> {
-            None
-        }
-
-        fn backup_path(&self) -> PathBuf {
-            self.settings.backup_path()
-        }
-
-        fn registrations(&self) -> &[ShortcutRegistration] {
-            self.settings.registrations()
-        }
-
-        // The state already holds a finished refresh.
-        fn open_popup(&mut self) -> Result<(), String> {
-            Ok(())
-        }
-
-        fn reload_settings(&mut self) {}
-
-        fn save(&mut self, _candidate: Config) -> Result<SettingsUpdate, SettingsSaveError> {
-            Err(SettingsSaveError::Storage(
-                "the screenshots never save".to_owned(),
-            ))
-        }
-
-        fn read_startup(&self) -> StartupPresentation {
-            self.startup.clone()
-        }
-
-        fn change_startup(
-            &mut self,
-            current: &StartupPresentation,
-            _enable: bool,
-        ) -> StartupPresentation {
-            current.clone()
-        }
-
-        fn suspend_shortcuts(&mut self) {}
-
-        fn resume_shortcuts(&mut self) {}
+        // The protection learns which displays are in use as it ticks.
+        tick();
+        tray.protector().look();
+        tray
     }
 
     struct NoCapture;
@@ -535,9 +447,10 @@ mod render {
 
     fn render_popup(theme: Theme) -> Harness<Popup> {
         let width = look().sizes.popup_width;
+        let tray = tray();
         let popup = || Popup {
-            content: Tray::new().popup_content(),
-            protection: protection_section(&protector().status()),
+            content: popup_content(tray.popup(), tray.settings().registrations()),
+            protection: protection_section(&tray.protector().status()),
             height: 0.0,
         };
         // Lay the popup out tall once, then render it at the height it asks
@@ -557,7 +470,7 @@ mod render {
         let mut harness = Harness::with(
             setup(theme, width, SETTINGS_HEIGHT),
             Settings {
-                tray: Tray::new(),
+                tray: tray(),
                 window: SettingsWindow::new(),
             },
         );
