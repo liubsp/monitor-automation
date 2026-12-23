@@ -5,6 +5,7 @@ mod placement;
 mod popup;
 mod popup_state;
 mod popup_view;
+mod protection;
 mod runtime;
 mod settings_controller;
 mod settings_model;

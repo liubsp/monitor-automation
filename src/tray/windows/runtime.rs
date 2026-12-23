@@ -6,6 +6,7 @@ use super::{
     hotkeys::WindowsHotkeyApi,
     icon::{NIN_KEYSELECT, NotifyIcon, callback_point, decode_notify_callback},
     popup::double_click_time,
+    protection::{WindowsSystem, WindowsTimer, running_apps},
     startup::{Startup, WindowsRunStore, current_startup},
     wide::nul_terminated,
 };
@@ -14,7 +15,9 @@ use crate::{
     tray::{
         hotkeys::HotkeyRegistrarHandle,
         popup_policy::Trigger,
-        runtime::{Activation, EventQueue, Log, NativeEvent, Runtime, assemble, guarded},
+        runtime::{
+            Activation, EventQueue, Log, NativeEvent, Runtime, assemble, guarded, start_protector,
+        },
         worker::Worker,
     },
 };
@@ -204,7 +207,14 @@ pub fn start(
     let hotkeys = HotkeyRegistrarHandle::new(WindowsHotkeyApi::new(window.hwnd));
     let icon = NotifyIcon::new(window.hwnd, ICON_ID, ICON_CALLBACK);
     let startup = current_startup()?;
-    assemble(queue, log, window, icon, hotkeys, startup, wake)
+    let protector = start_protector(
+        &queue,
+        &log,
+        WindowsSystem::new(Arc::clone(&log)),
+        running_apps,
+        WindowsTimer::new,
+    );
+    assemble(queue, log, window, icon, hotkeys, startup, protector, wake)
 }
 
 /// Asks the running instance to show itself. Nothing happens when its window

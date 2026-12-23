@@ -2,9 +2,10 @@ use monitor_automation::{
     config::{AliasProblem, Config, ConfigError, ConfigStore, ValidationError},
     identity::{MonitorId, MonitorIdentity},
     input::InputName,
+    protection::{Access, AppId, AppRule, OtherApps, Protection},
     shortcut::Shortcut,
 };
-use std::fs;
+use std::{collections::BTreeMap, fs};
 use tempfile::TempDir;
 
 fn input(name: &str) -> InputName {
@@ -177,6 +178,39 @@ fn version_two_round_trips_monitor_settings_with_command_input_names() {
     assert_eq!(
         loaded.monitors[&target].shortcuts.get(&input("input-0x1b")),
         Some(&shortcut)
+    );
+}
+
+#[test]
+fn oled_protection_is_in_the_file_once_it_is_set_and_refuses_a_delay_too_short_to_read_in() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("config.ron");
+    let store = ConfigStore::at(path.clone());
+    store.save(&Config::default()).unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("protection"));
+
+    let rule = AppRule {
+        name: "Player".to_owned(),
+        access: Access::Allow,
+    };
+    let mut config = Config {
+        protection: Protection {
+            enabled: true,
+            black_after_seconds: Some(90),
+            off_after_seconds: None,
+            other_apps: OtherApps::Never,
+            apps: BTreeMap::from([(AppId::new("test.player"), rule)]),
+        },
+        ..Config::default()
+    };
+    store.save(&config).unwrap();
+    assert_eq!(store.load().unwrap(), config);
+
+    config.protection.black_after_seconds = Some(1);
+    assert!(store.save(&config).is_err());
+    assert_eq!(
+        store.load().unwrap().protection.black_after_seconds,
+        Some(90)
     );
 }
 

@@ -3,14 +3,21 @@
 //! the shared runtime.
 
 use super::{
-    hotkeys::MacHotkeyApi, icon::MenuBarIcon, main_thread, popup::activate, startup::LoginItem,
+    hotkeys::MacHotkeyApi,
+    icon::MenuBarIcon,
+    main_thread,
+    popup::activate,
+    protection::{MacSystem, MacTimer, running_apps},
+    startup::LoginItem,
 };
 use crate::{
     config::ConfigStore,
     tray::{
         hotkeys::HotkeyRegistrarHandle,
         popup_policy::Trigger,
-        runtime::{Activation, EventQueue, Log, NativeEvent, Runtime, assemble, guarded},
+        runtime::{
+            Activation, EventQueue, Log, NativeEvent, Runtime, assemble, guarded, start_protector,
+        },
         worker::Worker,
     },
 };
@@ -29,7 +36,7 @@ use objc2_core_foundation::CFString;
 use objc2_foundation::{
     NSDistributedNotificationCenter, NSNotification, NSNotificationCenter, NSString,
 };
-use std::{ffi::c_void, ptr};
+use std::{ffi::c_void, ptr, sync::Arc};
 
 const APP_NAME: &str = "Monitor Automation";
 /// Posted by a second launch: show the popup.
@@ -228,7 +235,16 @@ pub fn start(
     let hotkeys = HotkeyRegistrarHandle::new(MacHotkeyApi::new(queue.clone())?);
     let icon = MenuBarIcon::new(observer.clone());
     let source = Observation::start(observer);
-    assemble(queue, log, source, icon, hotkeys, LoginItem, wake)
+    let protector = start_protector(
+        &queue,
+        &log,
+        MacSystem::new(Arc::clone(&log)),
+        running_apps,
+        MacTimer::new,
+    );
+    assemble(
+        queue, log, source, icon, hotkeys, LoginItem, protector, wake,
+    )
 }
 
 /// Asks the running instance to show itself.

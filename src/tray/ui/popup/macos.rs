@@ -2,9 +2,10 @@
 //! icon in a circle for each input, filled for the current one, and menu
 //! items at the end.
 
-use super::{PopupAction, PopupOutput, body_content};
+use super::{PopupAction, PopupOutput, body_content, protection_actions, protection_heading};
 use crate::tray::{
     popup_view::{InputRow, PopupContent},
+    protection_view::ProtectionSection,
     ui::{components, theme::Look},
     wording,
 };
@@ -19,6 +20,7 @@ pub(super) fn show(
     ui: &mut Ui<'_>,
     look: &Look,
     content: &PopupContent,
+    protection: Option<&ProtectionSection>,
     focus_first: &mut bool,
 ) -> PopupOutput {
     let mut output = PopupOutput::default();
@@ -36,14 +38,26 @@ pub(super) fn show(
             .px(look.space.s)
             .pb(look.space.s)
             .children_with_response(|ui| {
-                separator(ui, look);
-                let settings = menu_item(ui, look, wording::SETTINGS);
-                let exit = menu_item(ui, look, wording::EXIT);
-                if settings {
-                    Some(PopupAction::OpenSettings)
-                } else {
-                    exit.then_some(PopupAction::Exit)
+                let mut chosen = None;
+                if let Some(section) = protection {
+                    separator(ui, look);
+                    protection_heading(ui, look, section);
+                    for (text, action) in protection_actions(section) {
+                        if menu_item(ui, look, text) {
+                            chosen = Some(action);
+                        }
+                    }
                 }
+                separator(ui, look);
+                for (text, action) in [
+                    (wording::SETTINGS, PopupAction::OpenSettings),
+                    (wording::EXIT, PopupAction::Exit),
+                ] {
+                    if menu_item(ui, look, text) {
+                        chosen = Some(action);
+                    }
+                }
+                chosen
             });
         output.action = body.or(items);
         output.content_height = body_size.rect().h + items_size.rect().h;

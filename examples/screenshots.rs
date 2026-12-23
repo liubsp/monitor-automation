@@ -33,9 +33,16 @@ mod render {
         identity::{MonitorId, MonitorIdentity},
         monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
         profile::{ProfileRegistry, ProfilesFileError},
+        protection::{
+            Access, App as ProtectedApp, AppId, AppRule, Protection,
+            guard::{Session, System},
+            policy::Holder,
+            protector::{Protector, Timer},
+        },
         tray::{
             popup_state::PopupState,
             popup_view::{PopupContent, popup_content},
+            protection_view::{ProtectionSection, protection_section},
             settings_controller::{
                 HotkeyRegistrar, SettingsController, SettingsSaveError, SettingsStorage,
                 SettingsUpdate, ShortcutBinding, ShortcutRegistration, WorkerTarget,
@@ -50,11 +57,15 @@ mod render {
             worker::{WorkerCommand, WorkerEvent},
         },
     };
-    use std::{fs, path::Path, path::PathBuf};
+    use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, rc::Rc, time::Duration};
 
     const SCALE: f32 = 1.5;
     /// Tall enough for the whole Settings form without scrolling.
-    const SETTINGS_HEIGHT: f32 = 1300.0;
+    const SETTINGS_HEIGHT: f32 = if cfg!(target_os = "macos") {
+        1230.0
+    } else {
+        1700.0
+    };
 
     /// The fictional model's USB-C port uses a vendor code, which its profile
     /// names.
@@ -210,7 +221,78 @@ mod render {
                     shortcut.parse().expect("a valid shortcut"),
                 );
         }
+        let meeting = app("Example Meeting");
+        config.protection = Protection {
+            enabled: true,
+            apps: BTreeMap::from([(
+                meeting.id,
+                AppRule {
+                    name: meeting.name,
+                    access: Access::Allow,
+                },
+            )]),
+            ..Protection::default()
+        };
         config
+    }
+
+    fn app(name: &str) -> ProtectedApp {
+        ProtectedApp {
+            id: AppId::new(name),
+            name: name.to_owned(),
+        }
+    }
+
+    /// A computer in use, which a tool keeps awake.
+    struct Computer;
+
+    impl System for Computer {
+        fn idle(&mut self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn holders(&mut self, _settings: &Protection) -> Vec<Holder> {
+            vec![Holder {
+                asks: true,
+                ..Holder::of(app("Example Awake"))
+            }]
+        }
+
+        fn session(&self) -> Session {
+            Session::InUse
+        }
+
+        fn displays_asleep(&self) -> bool {
+            false
+        }
+
+        fn dim(&mut self, _opacity: f32) {}
+
+        fn cover(&mut self, _opacity: f32) {}
+
+        fn uncover(&mut self) {}
+
+        fn turn_off(&mut self) {}
+
+        fn keep_awake(&mut self, _awake: bool) {}
+    }
+
+    struct NoTimer;
+
+    impl Timer for NoTimer {
+        fn set(&self, _delay: Duration) {}
+    }
+
+    fn protector() -> Rc<Protector> {
+        let protector = Protector::start(
+            Box::new(Computer),
+            Box::new(|_| {}),
+            || vec![app("Example Player")],
+            |_| NoTimer,
+        );
+        protector.configure(config().protection);
+        protector.look();
+        protector
     }
 
     /// The popup state after an opening whose worker events all arrived: the
@@ -313,6 +395,7 @@ mod render {
         popup: PopupState,
         settings: SettingsController<Storage, Worker, Hotkeys>,
         startup: StartupPresentation,
+        protector: Rc<Protector>,
     }
 
     impl Tray {
@@ -321,6 +404,7 @@ mod render {
                 popup: popup_state(),
                 settings: SettingsController::load(Storage, Worker, Hotkeys),
                 startup: read_startup(&Startup),
+                protector: protector(),
             }
         }
 
@@ -332,6 +416,10 @@ mod render {
     impl SettingsSource for Tray {
         fn popup(&self) -> &PopupState {
             &self.popup
+        }
+
+        fn protector(&self) -> &Protector {
+            &self.protector
         }
 
         fn active_config(&self) -> Option<&Config> {
@@ -408,12 +496,20 @@ mod render {
 
     struct Popup {
         content: PopupContent,
+        protection: Option<ProtectionSection>,
         height: f32,
     }
 
     impl App for Popup {
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            self.height = popup::show(ui, &look(), &self.content, &mut false).content_height;
+            self.height = popup::show(
+                ui,
+                &look(),
+                &self.content,
+                self.protection.as_ref(),
+                &mut false,
+            )
+            .content_height;
         }
     }
 
@@ -440,6 +536,7 @@ mod render {
         let width = look().sizes.popup_width;
         let popup = || Popup {
             content: Tray::new().popup_content(),
+            protection: protection_section(&protector().status()),
             height: 0.0,
         };
         // Lay the popup out tall once, then render it at the height it asks

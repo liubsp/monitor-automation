@@ -10,6 +10,7 @@ pub mod macos;
 pub mod popup_policy;
 pub mod popup_state;
 pub mod popup_view;
+pub mod protection_view;
 pub mod runtime;
 pub mod settings_controller;
 pub mod settings_model;

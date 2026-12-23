@@ -5,6 +5,7 @@ use crate::{
     identity::MonitorId,
     input::InputName,
     profile::ProfilesFileError,
+    protection::protector::Protector,
     tray::{
         popup_state::PopupState,
         settings_controller::{
@@ -16,6 +17,7 @@ use crate::{
         worker::{Worker, WorkerCommand, WorkerCommandTarget, WorkerEvent},
     },
 };
+use std::rc::Rc;
 
 pub trait CoordinatorWorker {
     type Target: WorkerTarget;
@@ -56,6 +58,7 @@ where
     startup: Startup,
     popup: PopupState,
     profile_error: Option<ProfilesFileError>,
+    protector: Rc<Protector>,
 }
 
 impl<Storage, Worker, Registrar, Startup> Coordinator<Storage, Worker, Registrar, Startup>
@@ -74,17 +77,33 @@ where
         registrar: Registrar,
         startup: Startup,
         profile_error: Option<ProfilesFileError>,
+        protector: Rc<Protector>,
     ) -> Result<Self, String> {
         let settings = SettingsController::load(storage, worker.command_target(), registrar);
         let mut popup = PopupState::default();
         worker.send(popup.open())?;
-        Ok(Self {
+        let coordinator = Self {
             settings,
             worker,
             startup,
             popup,
             profile_error,
-        })
+            protector,
+        };
+        coordinator.protect();
+        Ok(coordinator)
+    }
+
+    /// Has OLED protection follow the active settings.
+    fn protect(&self) {
+        let settings = self.settings.active_config();
+        self.protector
+            .configure(settings.map_or_else(Default::default, |config| config.protection.clone()));
+    }
+
+    #[must_use]
+    pub fn protector(&self) -> &Protector {
+        &self.protector
     }
 
     #[must_use]
@@ -102,7 +121,9 @@ where
         &self.popup
     }
 
+    /// Reads again what a window that opens shows.
     pub fn open_popup(&mut self) -> Result<(), String> {
+        self.protector.look();
         let command = self.popup.open();
         self.worker.send(command)
     }
@@ -131,13 +152,16 @@ where
             .iter()
             .map(|monitor| monitor.summary.id.clone())
             .collect::<Vec<_>>();
-        self.settings.save(candidate, &connected_ids)
+        let result = self.settings.save(candidate, &connected_ids);
+        self.protect();
+        result
     }
 
     /// Reads the settings file again, so that edits another program made
-    /// become active: the worker and the shortcuts follow it.
+    /// become active: the worker, the shortcuts and the protection follow it.
     pub fn reload_settings(&mut self) {
         self.settings.reload();
+        self.protect();
     }
 
     /// Unregisters every shortcut while one is being captured.

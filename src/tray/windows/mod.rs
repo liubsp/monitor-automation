@@ -6,6 +6,7 @@ pub mod hotkeys;
 pub mod icon;
 pub mod instance;
 pub mod popup;
+pub mod protection;
 pub mod runtime;
 pub mod shell;
 pub mod startup;

@@ -1,4 +1,9 @@
-use crate::{identity::MonitorId, input::InputName, shortcut::Shortcut};
+use crate::{
+    identity::MonitorId,
+    input::InputName,
+    protection::{MIN_DELAY_SECONDS, Protection},
+    shortcut::Shortcut,
+};
 use directories_next::ProjectDirs;
 use ron::{extensions::Extensions, ser::PrettyConfig};
 use serde::{Deserialize, Serialize};
@@ -22,6 +27,10 @@ pub const CONFIG_VARIABLE: &str = "MONITOR_AUTOMATION_CONFIG";
 pub struct Config {
     pub version: u32,
     pub monitors: BTreeMap<MonitorId, MonitorConfig>,
+    /// Left out of the file until it is set up, as a monitor without an
+    /// alias or shortcut is.
+    #[serde(skip_serializing_if = "Protection::is_default")]
+    pub protection: Protection,
 }
 
 impl Default for Config {
@@ -29,6 +38,7 @@ impl Default for Config {
         Self {
             version: CONFIG_VERSION,
             monitors: BTreeMap::new(),
+            protection: Protection::default(),
         }
     }
 }
@@ -142,6 +152,14 @@ impl Config {
                 }
             }
         }
+        let protection = &self.protection;
+        if let Some(delay) = [protection.black_after_seconds, protection.off_after_seconds]
+            .into_iter()
+            .flatten()
+            .find(|delay| *delay < MIN_DELAY_SECONDS)
+        {
+            return Err(ValidationError::ProtectionDelay(delay));
+        }
         Ok(())
     }
 }
@@ -160,6 +178,10 @@ pub enum ValidationError {
     },
     #[error("shortcut is assigned more than once: {0}")]
     DuplicateShortcut(Shortcut),
+    #[error(
+        "the screen can't go black or turn off after {0} seconds; the least is {MIN_DELAY_SECONDS}"
+    )]
+    ProtectionDelay(u32),
 }
 
 /// Why a name can't be an alias. The messages are for people.
@@ -184,6 +206,8 @@ pub enum AliasProblem {
 struct SerializedConfig {
     version: u32,
     monitors: BTreeMap<MonitorId, MonitorConfig>,
+    #[serde(default)]
+    protection: Protection,
 }
 
 impl<'de> Deserialize<'de> for Config {
@@ -195,6 +219,7 @@ impl<'de> Deserialize<'de> for Config {
         let config = Self {
             version: serialized.version,
             monitors: serialized.monitors,
+            protection: serialized.protection,
         };
         config.validate().map_err(serde::de::Error::custom)?;
         Ok(config)

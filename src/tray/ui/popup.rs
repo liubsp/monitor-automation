@@ -12,6 +12,7 @@ use crate::{
     input::Input,
     tray::{
         popup_view::{InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody},
+        protection_view::ProtectionSection,
         wording,
     },
 };
@@ -23,6 +24,10 @@ pub enum PopupAction {
         monitor: MonitorId,
         input: Input,
     },
+    /// Shows a black screen until the next input.
+    BlackNow,
+    PauseProtection,
+    ResumeProtection,
     OpenSettings,
     /// Opens the Display page of the Windows settings.
     OpenDisplaySettings,
@@ -43,10 +48,11 @@ pub fn show(
     ui: &mut Ui<'_>,
     look: &Look,
     content: &PopupContent,
+    protection: Option<&ProtectionSection>,
     focus_first: &mut bool,
 ) -> PopupOutput {
     if look.layout == Layout::Mac {
-        return macos::show(ui, look, content, focus_first);
+        return macos::show(ui, look, content, protection, focus_first);
     }
     let mut output = PopupOutput::default();
     ui.column().fill().children(|ui| {
@@ -55,7 +61,10 @@ pub fn show(
                 .w_fill()
                 .p(look.space.m)
                 .gap(look.space.s)
-                .children_with_response(|ui| body_content(ui, look, content, focus_first))
+                .children_with_response(|ui| {
+                    let chosen = body_content(ui, look, content, focus_first);
+                    chosen.or(protection.and_then(|section| protection_card(ui, look, section)))
+                })
         });
         let (footer, footer_size) = footer(ui, look);
         output.action = body.or(footer);
@@ -95,6 +104,58 @@ fn body_content(
             action
         }
     }
+}
+
+fn protection_card(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    section: &ProtectionSection,
+) -> Option<PopupAction> {
+    let theme = ui.theme();
+    let card = components::card(look, &theme).p(look.space.xs);
+    ui.container(card).children(|ui| {
+        protection_heading(ui, look, section);
+        ui.row().w_fill().children(|ui| {
+            let mut chosen = None;
+            for (text, action) in protection_actions(section) {
+                if ui.button(text).ghost().clicked() {
+                    chosen = Some(action);
+                }
+            }
+            chosen
+        })
+    })
+}
+
+fn protection_heading(ui: &mut Ui<'_>, look: &Look, section: &ProtectionSection) {
+    let secondary = look.palette(&ui.theme()).text_secondary;
+    ui.column()
+        .w_fill()
+        .px(look.space.s)
+        .py(look.space.xs)
+        .children(|ui| {
+            ui.text("OLED protection").font_semibold().w_fill();
+            for line in [Some(&section.text), section.detail.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                ui.text(line)
+                    .text_size(look.text.caption)
+                    .text_color(secondary)
+                    .w_fill();
+            }
+        });
+}
+
+fn protection_actions(section: &ProtectionSection) -> [(&'static str, PopupAction); 2] {
+    [
+        ("Black screen now", PopupAction::BlackNow),
+        if section.paused {
+            ("Resume protection", PopupAction::ResumeProtection)
+        } else {
+            ("Pause for an hour", PopupAction::PauseProtection)
+        },
+    ]
 }
 
 /// A message in place of the monitors, with a spinner when there is no icon.

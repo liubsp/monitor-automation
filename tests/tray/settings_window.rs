@@ -321,13 +321,13 @@ fn the_startup_switch_shows_the_verified_state_and_keeps_it_when_a_change_fails(
     let mut harness = settings(&world, &["ONE"]);
     assert_eq!(switch(&harness), Toggled::False);
 
-    harness.click_at(harness.only(Role::Switch).center());
+    harness.click_at(harness.all(Role::Switch)[0].center());
     harness.frame();
     assert_eq!(switch(&harness), Toggled::True);
     assert_eq!(world.startup.borrow().state, StartupState::Enabled);
 
     world.startup.borrow_mut().fail = Some("synthetic registry failure".to_owned());
-    harness.click_at(harness.only(Role::Switch).center());
+    harness.click_at(harness.all(Role::Switch)[0].center());
     harness.frame();
     assert_eq!(
         switch(&harness),
@@ -560,7 +560,7 @@ fn tab_reaches_every_control() {
             .count()
     };
 
-    assert_eq!(count(Role::Switch, None), 1, "{reached:?}");
+    assert_eq!(count(Role::Switch, None), 2, "{reached:?}");
     assert_eq!(count(Role::TextInput, None), 1, "{reached:?}");
     assert_eq!(
         count(Role::Button, Some("Change shortcut")),
@@ -722,8 +722,7 @@ fn aliases(harness: &Harness<SettingsApp>) -> Vec<String> {
 }
 
 fn switch(harness: &Harness<SettingsApp>) -> Toggled {
-    harness
-        .only(Role::Switch)
+    harness.all(Role::Switch)[0]
         .node
         .toggled()
         .expect("switch state")

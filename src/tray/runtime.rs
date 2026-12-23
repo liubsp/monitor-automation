@@ -6,6 +6,10 @@ use crate::{
     backend,
     config::{Config, ConfigStore},
     profile::ProfileRegistry,
+    protection::{
+        guard::System,
+        protector::{Protector, RunningApps, Timer},
+    },
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Rect},
@@ -316,10 +320,35 @@ pub fn launch<Guard>(
     result
 }
 
+/// Starts OLED protection on the native `system` and `timer`, off until the
+/// coordinator gives it settings.
+pub fn start_protector<T: Timer + 'static>(
+    queue: &EventQueue,
+    log: &Log,
+    system: impl System + 'static,
+    running: RunningApps,
+    timer: fn(Box<dyn Fn()>) -> T,
+) -> Rc<Protector> {
+    let (queue, log) = (queue.clone(), Arc::clone(log));
+    Protector::start(
+        Box::new(system),
+        Box::new(move |line| log(line)),
+        running,
+        |tick| {
+            timer(Box::new(move || {
+                guarded(&queue, (), || {
+                    tick();
+                    Ok(())
+                });
+            }))
+        },
+    )
+}
+
 /// Builds the runtime from the native parts, with the saved settings, the
 /// monitor profiles, and the worker behind it. `wake` must make the UI thread
 /// drain the runtime.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn assemble<Icon, Source, Registrar, Startup>(
     queue: EventQueue,
     log: Log,
@@ -327,6 +356,7 @@ pub fn assemble<Icon, Source, Registrar, Startup>(
     icon: Icon,
     hotkeys: Registrar,
     startup: Startup,
+    protector: Rc<Protector>,
     wake: impl Fn() + Send + 'static,
 ) -> Result<Runtime<Icon, Source, ConfigStore, Worker, Registrar, Startup>, String>
 where
@@ -347,7 +377,14 @@ where
         move || backend::enumerate(&*warn),
         wake,
     );
-    let coordinator = Coordinator::new(store, worker, hotkeys.clone(), startup, profile_error)?;
+    let coordinator = Coordinator::new(
+        store,
+        worker,
+        hotkeys.clone(),
+        startup,
+        profile_error,
+        protector,
+    )?;
     Ok(Runtime::new(queue, log, source, icon, hotkeys, coordinator))
 }
 

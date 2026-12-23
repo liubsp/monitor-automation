@@ -9,5 +9,6 @@ pub mod identity;
 pub mod input;
 pub mod monitor;
 pub mod profile;
+pub mod protection;
 pub mod shortcut;
 pub mod tray;

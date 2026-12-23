@@ -21,6 +21,7 @@ use crate::{
     identity::MonitorId,
     input::InputName,
     profile::ProfilesFileError,
+    protection::protector::Protector,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Screen, WindowFrame},
@@ -403,6 +404,10 @@ where
         Coordinator::popup(self)
     }
 
+    fn protector(&self) -> &Protector {
+        Coordinator::protector(self)
+    }
+
     fn shortcuts(&self) -> &[ShortcutRegistration] {
         self.settings().registrations()
     }
@@ -501,6 +506,10 @@ where
 {
     fn popup(&self) -> &PopupState {
         Coordinator::popup(self)
+    }
+
+    fn protector(&self) -> &Protector {
+        Coordinator::protector(self)
     }
 
     fn active_config(&self) -> Option<&Config> {

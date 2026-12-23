@@ -10,11 +10,13 @@ use super::{
 use crate::{
     identity::MonitorId,
     input::InputName,
+    protection::protector::Protector,
     tray::{
         geometry::{Point, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, RecentDeactivation, Trigger, popup_toggle_action},
         popup_state::PopupState,
         popup_view::popup_content,
+        protection_view::protection_section,
         settings_controller::ShortcutRegistration,
     },
 };
@@ -24,6 +26,7 @@ use std::time::{Duration, Instant};
 /// What the popup reads and changes.
 pub trait PopupSource {
     fn popup(&self) -> &PopupState;
+    fn protector(&self) -> &Protector;
     fn shortcuts(&self) -> &[ShortcutRegistration];
     /// Starts a fresh generation of monitor results.
     fn open_popup(&mut self) -> Result<(), String>;
@@ -152,7 +155,14 @@ impl PopupWindow {
         }
 
         let content = popup_content(source.popup(), source.shortcuts());
-        let output = popup::show(ui, look, &content, &mut self.focus_first);
+        let protection = protection_section(&source.protector().status());
+        let output = popup::show(
+            ui,
+            look,
+            &content,
+            protection.as_ref(),
+            &mut self.focus_first,
+        );
         let mut request = None;
         match output.action {
             Some(PopupAction::SelectInput { monitor, input }) => {
@@ -160,6 +170,12 @@ impl PopupWindow {
                     request = Some(PopupRequest::Fatal(error));
                 }
             }
+            Some(PopupAction::BlackNow) => {
+                source.protector().black_now();
+                hide = true;
+            }
+            Some(PopupAction::PauseProtection) => source.protector().pause(),
+            Some(PopupAction::ResumeProtection) => source.protector().resume(),
             Some(PopupAction::OpenSettings) => {
                 ui.open_window(super::settings_window(), super::settings_options(look));
                 request = Some(PopupRequest::SettingsOpened(self.anchor));

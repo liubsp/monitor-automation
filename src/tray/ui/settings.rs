@@ -1,5 +1,8 @@
-//! The Settings window: startup, then one card per connected monitor with
-//! its alias and shortcuts, above an anchored Save and Cancel row.
+//! The Settings window: startup, OLED protection, then one card per connected
+//! monitor with its alias and shortcuts, above an anchored Save and Cancel
+//! row.
+
+mod protection;
 
 use super::{
     components,
@@ -8,16 +11,19 @@ use super::{
 use crate::{
     input::InputName,
     tray::{
+        protection_view::ProtectionForm,
         settings_model::{MonitorSettingsSection, ShortcutSettingsRow, StartupPresentation},
         wording,
     },
 };
 use cpui::{IconName, Style, Theme, Ui};
 
-/// What Settings shows. The alias fields edit it in place.
+/// What Settings shows. The alias fields and OLED protection edit it in
+/// place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SettingsView {
     pub startup: StartupPresentation,
+    pub protection: ProtectionForm,
     /// A validation or save error for the whole form.
     pub banner: Option<Banner>,
     /// Why the user's monitor profiles file was ignored.
@@ -38,6 +44,7 @@ pub struct Banner {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingsAction {
     SetStartup(bool),
+    ProtectionChanged,
     AliasChanged { monitor: usize },
     StartCapture { monitor: usize, input: InputName },
     CancelCapture,
@@ -73,6 +80,9 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                         components::section_heading(ui, look, "General");
                     }
                     if let Some(changed) = startup_card(ui, look, &view.startup) {
+                        action = Some(changed);
+                    }
+                    if let Some(changed) = protection::card(ui, look, &mut view.protection) {
                         action = Some(changed);
                     }
                     if look.layout == Layout::Fluent {

@@ -1,5 +1,5 @@
 use crate::support::{
-    DISPLAYPORT, connected, generation, look, monitor_id, not_in_use, summary, usb_c,
+    DISPLAYPORT, Guarded, app, connected, generation, look, monitor_id, not_in_use, summary, usb_c,
 };
 use cpui::{Key, Ui, Window, accesskit::AriaCurrent};
 use cpui_test::{Harness, Role, Setup};
@@ -8,6 +8,7 @@ use monitor_automation::{
     identity::MonitorId,
     input::{Input, InputName},
     monitor::{DdcError, NoHandle},
+    protection::{Protection, policy::Holder, protector::Protector},
     tray::{
         geometry::{Point, Rect, Screen},
         popup_policy::{PopupToggleAction, Trigger},
@@ -22,7 +23,10 @@ use monitor_automation::{
         worker::{WorkerCommand, WorkerEvent},
     },
 };
-use std::time::{Duration, Instant};
+use std::{
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 mod native;
 #[cfg(windows)]
@@ -629,6 +633,7 @@ struct FakeSource {
     state: PopupState,
     commands: Vec<WorkerCommand>,
     generation: u64,
+    protector: Rc<Protector>,
 }
 
 impl FakeSource {
@@ -637,6 +642,7 @@ impl FakeSource {
             state: connected(monitors),
             commands: Vec::new(),
             generation: 1,
+            protector: Guarded::default().protector(),
         }
     }
 
@@ -677,6 +683,10 @@ impl PopupSource for FakeSource {
         &self.state
     }
 
+    fn protector(&self) -> &Protector {
+        &self.protector
+    }
+
     fn shortcuts(&self) -> &[ShortcutRegistration] {
         &[]
     }
@@ -693,6 +703,41 @@ impl PopupSource for FakeSource {
         self.commands.push(command);
         Ok(())
     }
+}
+
+#[test]
+fn the_popup_shows_what_keeps_the_screen_on_and_can_darken_it_at_once() {
+    let guarded = Guarded::default();
+    let mut source = FakeSource::connected(vec![summary("ONE")]);
+    source.protector = guarded.protector();
+    let mut harness = popup(source);
+    show(&mut harness, false);
+    let button = |harness: &Harness<PopupApp>, name| harness.find(Role::Button, name).is_some();
+    assert!(!button(&harness, "Black screen now"), "protection is off");
+
+    harness.app.source.protector.configure(Protection {
+        enabled: true,
+        ..Protection::default()
+    });
+    *guarded.holders.borrow_mut() = vec![Holder {
+        asks: true,
+        playing: true,
+        ..Holder::of(app("Player"))
+    }];
+    harness.app.source.protector.look();
+    harness.frame();
+    harness.get(Role::Label, "Kept on by Player");
+
+    harness.click(Role::Button, "Pause for an hour");
+    harness.frame();
+    harness.click(Role::Button, "Resume protection");
+    harness.frame();
+    assert!(button(&harness, "Pause for an hour"));
+
+    harness.click(Role::Button, "Black screen now");
+    harness.frame();
+    guarded.tick();
+    assert!(guarded.cover.get().is_some());
 }
 
 /// A fresh read for the monitor's operation after one popup opening.

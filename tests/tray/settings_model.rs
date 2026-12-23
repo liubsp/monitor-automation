@@ -3,6 +3,7 @@ use monitor_automation::{
     app::MonitorSummary,
     config::{Config, MonitorConfig},
     input::Input,
+    protection::Protection,
     tray::settings_model::{CaptureInput, CaptureOutcome, SettingsModel},
 };
 use std::collections::BTreeMap;
@@ -223,6 +224,7 @@ fn the_row_being_captured_says_so_until_capture_ends() {
 fn a_shortcut_for_an_input_no_longer_offered_shows_by_its_stored_name_and_can_be_cleared() {
     let monitor = offering("ONE", &[DISPLAYPORT]);
     let config = Config {
+        protection: Protection::default(),
         version: 2,
         monitors: BTreeMap::from([(
             monitor.id.clone(),
@@ -282,6 +284,7 @@ fn a_candidate_keeps_the_settings_of_monitors_not_connected() {
     let connected = offering("ONE", &[usb_c(), HDMI_1]);
     let disconnected_id = monitor_id("TWO");
     let original = Config {
+        protection: Protection::default(),
         version: 2,
         monitors: BTreeMap::from([
             (

@@ -8,6 +8,12 @@ use monitor_automation::{
     input::Input,
     monitor::NoHandle,
     profile::ProfilesFileError,
+    protection::{
+        App, AppId, Protection,
+        guard::{Session, System},
+        policy::Holder,
+        protector::{Protector, Timer},
+    },
     shortcut::Shortcut,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
@@ -22,10 +28,11 @@ use monitor_automation::{
     },
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
     rc::Rc,
+    time::Duration,
 };
 
 pub const DISPLAYPORT: Input = Input::standard(0x0f);
@@ -111,6 +118,7 @@ pub fn shortcut(value: &str) -> Shortcut {
 /// Settings for one monitor.
 pub fn configured(serial: &str, alias: Option<&str>, shortcuts: &[(Input, &str)]) -> Config {
     Config {
+        protection: Protection::default(),
         version: 2,
         monitors: BTreeMap::from([(monitor_id(serial), monitor_config(alias, shortcuts))]),
     }
@@ -203,6 +211,7 @@ pub struct World {
     pub commands: Rc<RefCell<Vec<WorkerCommand>>>,
     /// Worker events waiting for the coordinator.
     pub events: Rc<RefCell<VecDeque<WorkerEvent>>>,
+    pub guarded: Guarded,
 }
 
 pub type TestController<Storage = FakeStorage> =
@@ -230,6 +239,7 @@ impl World {
             reload_error: Rc::default(),
             commands: Rc::default(),
             events: Rc::default(),
+            guarded: Guarded::default(),
         }
     }
 
@@ -291,6 +301,7 @@ impl World {
             self.hotkeys(),
             self.startup(),
             profile_error,
+            self.guarded.protector(),
         )
         .expect("coordinator")
     }
@@ -472,4 +483,81 @@ impl StartupTarget for FakeStartup {
     fn disable(&mut self) -> Result<StartupState, String> {
         self.change(StartupState::Disabled)
     }
+}
+
+type Tick = Box<dyn Fn()>;
+
+/// The computer as OLED protection sees it, shared with the test.
+#[derive(Clone, Default)]
+pub struct Guarded {
+    pub idle: Rc<Cell<Duration>>,
+    pub holders: Rc<RefCell<Vec<Holder>>>,
+    /// How black the screen is, while it is covered.
+    pub cover: Rc<Cell<Option<f32>>>,
+    timer: Rc<RefCell<Option<Tick>>>,
+}
+
+impl Guarded {
+    pub fn protector(&self) -> Rc<Protector> {
+        Protector::start(
+            Box::new(self.clone()),
+            Box::new(|_| {}),
+            || vec![app("Player"), app("Viewer")],
+            |tick| {
+                *self.timer.borrow_mut() = Some(tick);
+                NoTimer
+            },
+        )
+    }
+
+    /// Runs what the timer does when it is due.
+    pub fn tick(&self) {
+        self.timer.borrow().as_ref().expect("a protector")();
+    }
+}
+
+/// An app whose identifier is its name in lower case.
+pub fn app(name: &str) -> App {
+    App {
+        id: AppId::new(name.to_lowercase()),
+        name: name.to_owned(),
+    }
+}
+
+struct NoTimer;
+
+impl Timer for NoTimer {
+    fn set(&self, _: Duration) {}
+}
+
+impl System for Guarded {
+    fn idle(&mut self) -> Duration {
+        self.idle.get()
+    }
+
+    fn holders(&mut self, _: &Protection) -> Vec<Holder> {
+        self.holders.borrow().clone()
+    }
+
+    fn session(&self) -> Session {
+        Session::InUse
+    }
+
+    fn displays_asleep(&self) -> bool {
+        false
+    }
+
+    fn dim(&mut self, _: f32) {}
+
+    fn cover(&mut self, opacity: f32) {
+        self.cover.set(Some(opacity));
+    }
+
+    fn uncover(&mut self) {
+        self.cover.set(None);
+    }
+
+    fn turn_off(&mut self) {}
+
+    fn keep_awake(&mut self, _: bool) {}
 }

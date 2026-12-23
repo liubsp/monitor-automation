@@ -300,6 +300,7 @@ impl Harness {
             self.hotkeys.clone(),
             self.world.startup(),
             None,
+            self.world.guarded.protector(),
         )
         .expect("coordinator");
         Runtime::new(

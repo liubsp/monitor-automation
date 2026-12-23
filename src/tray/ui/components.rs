@@ -61,6 +61,7 @@ pub fn icon_slot(ui: &mut Ui<'_>, look: &Look, icon: IconName, size: f32, color:
 /// They tell the rows apart, so they don't follow the accent color.
 pub const TILE_GREEN: Color = Color::hex(0x34c759);
 pub const TILE_BLUE: Color = Color::hex(0x0a84ff);
+pub const TILE_BLACK: Color = Color::hex(0x1c1c1e);
 
 /// A white icon on a colored rounded square, which names a row on macOS.
 pub fn icon_tile(ui: &mut Ui<'_>, look: &Look, icon: IconName, fill: Color) {

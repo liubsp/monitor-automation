@@ -9,8 +9,10 @@ use super::{
 use crate::{
     config::Config,
     profile::ProfilesFileError,
+    protection::protector::Protector,
     tray::{
         popup_state::PopupState,
+        protection_view::ProtectionForm,
         settings_controller::{SettingsSaveError, SettingsUpdate, ShortcutRegistration},
         settings_model::{CaptureInput, CaptureOutcome, SettingsModel, StartupPresentation},
         wording,
@@ -22,6 +24,7 @@ use std::path::PathBuf;
 /// What Settings reads and changes.
 pub trait SettingsSource {
     fn popup(&self) -> &PopupState;
+    fn protector(&self) -> &Protector;
     fn active_config(&self) -> Option<&Config>;
     /// Why the settings file couldn't be read, when it couldn't.
     fn load_error(&self) -> Option<&str>;
@@ -64,6 +67,7 @@ pub struct SettingsWindow {
 struct Session {
     model: SettingsModel,
     startup: StartupPresentation,
+    protection: ProtectionForm,
     banner: Option<Banner>,
     saved: Option<String>,
     /// Whether capture holds the keyboard and the shortcuts are suspended.
@@ -160,6 +164,12 @@ impl Session {
         Self {
             model,
             startup: source.read_startup(),
+            protection: ProtectionForm::open(
+                source
+                    .active_config()
+                    .map_or_else(Default::default, |config| config.protection.clone()),
+                source.protector(),
+            ),
             banner: load_banner(source),
             saved: None,
             capturing: false,
@@ -178,6 +188,7 @@ impl Session {
         });
         SettingsView {
             startup: self.startup.clone(),
+            protection: self.protection.clone(),
             banner: self.banner.clone(),
             profiles: profile_error.map(|ignored| Banner {
                 title: "The monitor profiles file was ignored".to_owned(),
@@ -209,6 +220,11 @@ impl Session {
         match action {
             SettingsAction::SetStartup(enable) => {
                 self.startup = source.change_startup(&self.startup, enable);
+            }
+            SettingsAction::ProtectionChanged => {
+                self.saved = None;
+                self.protection = view.protection.clone();
+                self.protection.list_rules();
             }
             SettingsAction::AliasChanged { monitor } => {
                 self.saved = None;
@@ -252,7 +268,10 @@ impl Session {
     }
 
     fn save(&mut self, source: &mut dyn SettingsSource) {
-        let candidate = self.model.candidate(source.active_config());
+        let candidate = Config {
+            protection: self.protection.settings.clone(),
+            ..self.model.candidate(source.active_config())
+        };
         match source.save(candidate) {
             Ok(update) => {
                 self.model.record_registrations(&update.registrations);

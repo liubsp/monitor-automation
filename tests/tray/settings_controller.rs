@@ -4,6 +4,7 @@ use crate::support::{
 };
 use monitor_automation::{
     config::{Config, ConfigStore, MonitorConfig, ValidationError},
+    protection::Protection,
     tray::settings_controller::{RegistrationState, SettingsSaveError},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,6 +70,7 @@ fn save_validates_the_complete_candidate_before_any_side_effect() {
     world.log.borrow_mut().clear();
     let duplicate = shortcut("Ctrl+Alt+1");
     let candidate = Config {
+        protection: Protection::default(),
         version: 2,
         monitors: BTreeMap::from([
             (
@@ -237,6 +239,7 @@ fn alias_and_shortcut_clearing_are_persisted_as_removals() {
     let mut controller = world.controller();
     world.log.borrow_mut().clear();
     let cleared = Config {
+        protection: Protection::default(),
         version: 2,
         monitors: BTreeMap::from([(monitor_id("ONE"), MonitorConfig::default())]),
     };
