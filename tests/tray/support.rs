@@ -563,6 +563,7 @@ pub struct Guarded {
     pub holders: Rc<RefCell<Vec<Holder>>>,
     /// How black the screen is, while it is covered.
     pub cover: Rc<Cell<Option<f32>>>,
+    pub kept_awake: Rc<Cell<bool>>,
     timer: Rc<RefCell<Option<Tick>>>,
 }
 
@@ -582,6 +583,14 @@ impl Guarded {
     /// Runs what the timer does when it is due.
     pub fn tick(&self) {
         self.timer.borrow().as_ref().expect("a protector")();
+    }
+
+    /// Whether the screen darkens once nobody has used the computer for an
+    /// hour.
+    pub fn darkens_unused(&self) -> bool {
+        self.idle.set(Duration::from_secs(60 * 60));
+        self.tick();
+        self.cover.get().is_some()
     }
 }
 
@@ -626,5 +635,7 @@ impl System for Guarded {
 
     fn turn_off(&mut self) {}
 
-    fn keep_awake(&mut self, _: bool) {}
+    fn keep_awake(&mut self, awake: bool) {
+        self.kept_awake.set(awake);
+    }
 }

@@ -32,6 +32,8 @@ const SETTLE: Duration = Duration::from_millis(1500);
 const OFF_AGAIN: Duration = Duration::from_secs(60);
 /// A gap between ticks that only a sleeping computer leaves.
 const SLEPT: Duration = Duration::from_secs(60);
+/// A gap that a short sleep leaves, or a busy computer.
+const NAPPED: Duration = Duration::from_secs(10);
 pub const PAUSE: Duration = Duration::from_secs(60 * 60);
 
 /// What the user's session is up to.
@@ -61,8 +63,8 @@ pub trait System {
     /// nothing.
     fn shade(&mut self, shades: &[Shade], keyboard: bool);
     fn turn_off(&mut self);
-    /// Keeps the computer itself from sleeping, or lets it again. An app that
-    /// asks for the screen to stay on relies on that, too.
+    /// Keeps the computer itself from sleeping, or lets it again. The displays
+    /// may turn off all the same.
     fn keep_awake(&mut self, awake: bool);
 }
 
@@ -160,6 +162,11 @@ pub struct Guard {
     preview: Option<(f32, Instant)>,
     /// Whether any display is darkened.
     shaded: bool,
+    /// The user wants the computer kept awake, protected or not.
+    stay_awake: bool,
+    /// An app that asked for the screen to stay on relies on the computer
+    /// staying awake, too, behind displays that are off.
+    app_needs_awake: bool,
 }
 
 impl Guard {
@@ -180,6 +187,8 @@ impl Guard {
             blackout: None,
             preview: None,
             shaded: false,
+            stay_awake: false,
+            app_needs_awake: false,
         }
     }
 
@@ -190,6 +199,18 @@ impl Guard {
         }
     }
 
+    /// Keeps the computer from sleeping, or lets it again. The screen goes dark
+    /// as it would otherwise.
+    pub fn stay_awake(&mut self, on: bool) {
+        self.stay_awake = on;
+        self.keep_awake();
+    }
+
+    fn keep_awake(&mut self) {
+        self.system
+            .keep_awake(self.stay_awake || self.app_needs_awake);
+    }
+
     /// Takes the monitors just listed, each with the source it is shown on.
     pub fn connect(&mut self, monitors: impl IntoIterator<Item = (String, MonitorId)>) {
         self.displays.connect(monitors);
@@ -197,16 +218,21 @@ impl Guard {
 
     /// Looks at the computer and acts. Returns when to do so again.
     pub fn tick(&mut self, now: Instant, time: SystemTime) -> Duration {
-        // Waking the computer is use, though it may come without input.
-        let slept = self
+        let gap = self
             .ticked
             .replace(time)
             .and_then(|ticked| time.duration_since(ticked).ok())
-            .is_some_and(|gap| gap >= SLEPT);
+            .unwrap_or_default();
+        // Waking the computer is use, though it may come without input.
+        let slept = gap >= SLEPT;
         let away = self.system.session() == Session::Away;
         if slept || away {
             self.wake();
             self.kept_on = Some(now);
+        }
+        if gap >= NAPPED {
+            // The system may drop the request when the user has it sleep.
+            self.keep_awake();
         }
         if away {
             return WATCH;
@@ -517,8 +543,8 @@ impl Guard {
                 self.holders = self.system.holders(&self.settings);
             }
             if self.looked == Some(now) {
-                let asked = self.holders.iter().any(|holder| holder.asks);
-                self.system.keep_awake(asked);
+                self.app_needs_awake = self.holders.iter().any(|holder| holder.asks);
+                self.keep_awake();
             }
         }
         WAKE_CHECK
@@ -530,7 +556,8 @@ impl Guard {
         self.clear();
         if self.blackout.take().is_some() {
             self.kept_on = None;
-            self.system.keep_awake(false);
+            self.app_needs_awake = false;
+            self.keep_awake();
             (self.log)("protection: the screen wakes");
         }
     }
@@ -543,5 +570,6 @@ fn opacity(percent: u32) -> f32 {
 impl Drop for Guard {
     fn drop(&mut self) {
         self.wake();
+        self.stay_awake(false);
     }
 }

@@ -23,7 +23,7 @@ use crate::{
     profile::ProfilesFileError,
     protection::protector::Protector,
     tray::{
-        coordinator::{Coordinator, CoordinatorWorker},
+        coordinator::{Coordinator, CoordinatorWorker, KeepAwake},
         geometry::{Point, Screen, WindowFrame},
         platform::{
             appearance,
@@ -417,6 +417,14 @@ where
 
     fn set_input(&mut self, monitor_id: MonitorId, input: InputName) -> Result<(), String> {
         Coordinator::set_input(self, monitor_id, input)
+    }
+
+    fn keep_awake(&self) -> KeepAwake {
+        Coordinator::keep_awake(self)
+    }
+
+    fn set_keep_awake(&mut self, on: bool) {
+        Coordinator::set_keep_awake(self, on);
     }
 }
 

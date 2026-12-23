@@ -31,6 +31,10 @@ pub struct Config {
     /// alias or shortcut is.
     #[serde(skip_serializing_if = "Protection::is_default")]
     pub protection: Protection,
+    /// The computer doesn't go to sleep while the tray app runs. Left out of
+    /// the file while it is off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keep_awake: bool,
 }
 
 impl Default for Config {
@@ -39,6 +43,7 @@ impl Default for Config {
             version: CONFIG_VERSION,
             monitors: BTreeMap::new(),
             protection: Protection::default(),
+            keep_awake: false,
         }
     }
 }
@@ -217,6 +222,8 @@ struct SerializedConfig {
     monitors: BTreeMap<MonitorId, MonitorConfig>,
     #[serde(default)]
     protection: Protection,
+    #[serde(default)]
+    keep_awake: bool,
 }
 
 impl<'de> Deserialize<'de> for Config {
@@ -229,6 +236,7 @@ impl<'de> Deserialize<'de> for Config {
             version: serialized.version,
             monitors: serialized.monitors,
             protection: serialized.protection,
+            keep_awake: serialized.keep_awake,
         };
         config.validate().map_err(serde::de::Error::custom)?;
         Ok(config)

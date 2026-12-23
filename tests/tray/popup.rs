@@ -11,6 +11,7 @@ use monitor_automation::{
     monitor::{DdcError, NoHandle},
     protection::{Protection, policy::Holder, protector::Protector},
     tray::{
+        coordinator::KeepAwake,
         popup_policy::{PopupToggleAction, Trigger},
         popup_state::PopupState,
         settings_controller::ShortcutRegistration,
@@ -321,6 +322,24 @@ fn the_popup_shows_what_keeps_the_screen_on_and_can_darken_it_at_once() {
     assert!(guarded.cover.get().is_some());
 }
 
+#[test]
+fn the_popup_switches_whether_the_computer_stays_awake_and_says_why_it_could_not() {
+    let mut harness = popup_of(&["ONE"]);
+    show(&mut harness, false);
+    let on = |harness: &Harness<PopupApp>| harness.app.source.keep_awake.on;
+
+    harness.click(Role::Switch, "Keep the computer awake");
+    harness.frame();
+    assert!(on(&harness));
+    harness.click(Role::Switch, "Keep the computer awake");
+    harness.frame();
+    assert!(!on(&harness));
+
+    harness.app.source.keep_awake.error = Some("the disk is full".to_owned());
+    harness.frame();
+    label_containing(&harness, "the disk is full");
+}
+
 struct PopupApp {
     window: PopupWindow,
     source: FakeSource,
@@ -426,6 +445,7 @@ struct FakeSource {
     commands: Vec<WorkerCommand>,
     generation: u64,
     protector: Rc<Protector>,
+    keep_awake: KeepAwake,
 }
 
 impl FakeSource {
@@ -435,6 +455,7 @@ impl FakeSource {
             commands: Vec::new(),
             generation: 1,
             protector: Guarded::default().protector(),
+            keep_awake: KeepAwake::default(),
         }
     }
 
@@ -477,6 +498,14 @@ impl PopupSource for FakeSource {
 
     fn protector(&self) -> &Protector {
         &self.protector
+    }
+
+    fn keep_awake(&self) -> KeepAwake {
+        self.keep_awake.clone()
+    }
+
+    fn set_keep_awake(&mut self, on: bool) {
+        self.keep_awake.on = on;
     }
 
     fn shortcuts(&self) -> &[ShortcutRegistration] {

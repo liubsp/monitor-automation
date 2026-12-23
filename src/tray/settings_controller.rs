@@ -228,6 +228,22 @@ where
         })
     }
 
+    /// Makes one change outside Settings, in the file as it now is and in the
+    /// active settings. What another program changed in the file meanwhile
+    /// stays there and becomes active when the file is next read. While the
+    /// file last read was unreadable, nothing changes: Settings may be open to
+    /// replace it, which it does only with a copy.
+    pub fn change(&mut self, change: impl Fn(&mut Config)) -> Result<(), String> {
+        let mut stored = self.storage.load()?;
+        let Some(active) = &mut self.active_config else {
+            return Err(SettingsSaveError::Changed.to_string());
+        };
+        change(&mut stored);
+        self.storage.save(&stored)?;
+        change(active);
+        Ok(())
+    }
+
     /// Where saving over an unreadable file first copies it.
     #[must_use]
     pub fn backup_path(&self) -> PathBuf {

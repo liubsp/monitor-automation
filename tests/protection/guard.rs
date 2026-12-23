@@ -445,6 +445,59 @@ fn the_computer_stays_awake_behind_displays_turned_off_while_an_app_asks() {
 }
 
 #[test]
+fn a_computer_kept_awake_goes_black_and_turns_its_displays_off_all_the_same() {
+    let mut simulation = Simulation::new(defaults());
+    simulation.guard.stay_awake(true);
+    let awake = |simulation: &Simulation| simulation.computer.borrow().kept_awake;
+    simulation.pass(5 * MINUTE + 4 * SECOND);
+    assert!(simulation.is_black());
+    simulation.pass(26 * MINUTE);
+    assert_eq!(simulation.turned_off(), 1);
+    assert!(awake(&simulation), "though no app asks");
+
+    simulation.use_mouse();
+    simulation.pass(SECOND);
+    assert!(simulation.is_clear());
+    assert!(awake(&simulation), "after the screen came back");
+
+    simulation.guard.stay_awake(false);
+    assert!(!awake(&simulation));
+}
+
+#[test]
+fn an_app_that_needs_the_computer_awake_keeps_it_so_when_the_user_stops() {
+    let mut simulation = Simulation::new(defaults());
+    simulation.guard.stay_awake(true);
+    simulation.hold(&[caffeine()]);
+    simulation.pass(31 * MINUTE);
+    assert_eq!(simulation.turned_off(), 1);
+    simulation.guard.stay_awake(false);
+    assert!(simulation.computer.borrow().kept_awake);
+}
+
+#[test]
+fn a_guard_that_ends_lets_the_computer_sleep() {
+    let mut simulation = Simulation::new(Protection::default());
+    simulation.guard.stay_awake(true);
+    let computer = Rc::clone(&simulation.computer);
+    assert!(computer.borrow().kept_awake);
+    drop(simulation);
+    assert!(!computer.borrow().kept_awake);
+}
+
+#[test]
+fn a_computer_the_user_had_sleep_is_kept_awake_again_once_it_wakes() {
+    let mut simulation = Simulation::new(defaults());
+    simulation.guard.stay_awake(true);
+    simulation.pass(SECOND);
+    // The system dropped the request.
+    simulation.computer.borrow_mut().kept_awake = false;
+    simulation.time += 20 * SECOND;
+    simulation.pass(MINUTE);
+    assert!(simulation.computer.borrow().kept_awake);
+}
+
+#[test]
 fn a_black_screen_on_request_ignores_the_hand_leaving_the_mouse() {
     let mut simulation = Simulation::new(defaults());
     simulation.hold(&[video()]);

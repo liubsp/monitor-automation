@@ -1,5 +1,5 @@
 //! UI-neutral owner of the tray's settings, worker, popup state, startup entry,
-//! and OLED protection.
+//! OLED protection, and keeping the computer awake.
 
 use crate::{
     config::Config,
@@ -50,6 +50,14 @@ impl CoordinatorWorker for Worker {
     }
 }
 
+/// The switch that keeps the computer awake.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeepAwake {
+    pub on: bool,
+    /// Why it couldn't be changed the last time.
+    pub error: Option<String>,
+}
+
 pub struct Coordinator<Storage, Worker, Registrar, Startup>
 where
     Worker: CoordinatorWorker,
@@ -60,6 +68,7 @@ where
     popup: PopupState,
     profile_error: Option<ProfilesFileError>,
     protector: Rc<Protector>,
+    keep_awake_error: Option<String>,
 }
 
 impl<Storage, Worker, Registrar, Startup> Coordinator<Storage, Worker, Registrar, Startup>
@@ -90,16 +99,38 @@ where
             popup,
             profile_error,
             protector,
+            keep_awake_error: None,
         };
         coordinator.protect();
         Ok(coordinator)
     }
 
-    /// Has OLED protection follow the active settings.
+    /// Has OLED protection, and whether the computer sleeps, follow the active
+    /// settings.
     fn protect(&self) {
         let settings = self.settings.active_config();
         self.protector
             .configure(settings.map_or_else(Default::default, |config| config.protection.clone()));
+        self.protector.stay_awake(self.keep_awake().on);
+    }
+
+    #[must_use]
+    pub fn keep_awake(&self) -> KeepAwake {
+        KeepAwake {
+            on: self
+                .settings
+                .active_config()
+                .is_some_and(|config| config.keep_awake),
+            error: self.keep_awake_error.clone(),
+        }
+    }
+
+    /// Keeps the computer awake from now on, or lets it sleep again, and saves
+    /// that. A change that can't be saved isn't made.
+    pub fn set_keep_awake(&mut self, on: bool) {
+        let changed = self.settings.change(|config| config.keep_awake = on);
+        self.keep_awake_error = changed.err();
+        self.protect();
     }
 
     #[must_use]
@@ -125,6 +156,7 @@ where
     /// Reads again what a window that opens shows.
     pub fn open_popup(&mut self) -> Result<(), String> {
         self.protector.look();
+        self.keep_awake_error = None;
         let command = self.popup.open();
         self.worker.send(command)
     }

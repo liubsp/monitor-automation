@@ -28,7 +28,9 @@ These modules contain no platform code and serve both programs:
   timer. They see the computer only through the `System` trait, so tests run
   them on a simulated one with its own clock. Displays go by their source name
   there; the coordinator tells the guard which monitor each one shows, from the
-  worker's last listing.
+  worker's last listing. The guard also keeps the computer awake when the user
+  wants it, since it does so itself for an app behind displays that are off, and
+  a system takes one answer from the two.
 
 `backend::windows` finds monitors through the Windows display topology and
 the physical-monitor API, and talks DDC/CI through Windows calls. No other

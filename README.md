@@ -9,6 +9,10 @@ It also protects OLED monitors: when nobody uses the computer, the screen goes
 black or turns off, even if an app keeps the computer awake, but not during a
 video, a call or a game. See [OLED protection](docs/tray.md#oled-protection).
 
+A switch in the popup keeps the computer from going to sleep, while the screen
+still turns off. See
+[Keep the computer awake](docs/tray.md#keep-the-computer-awake).
+
 | | Light | Dark |
 | --- | --- | --- |
 | Popup on Windows | ![Popup on Windows, light theme](docs/images/popup-light.png) | ![Popup on Windows, dark theme](docs/images/popup-dark.png) |

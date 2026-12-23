@@ -32,8 +32,9 @@ The popup has one section per connected monitor:
   second screen in "PC screen only" mode, comes last and greyed out, with a
   link to **Display settings**, where you can turn it on. It has no rows.
 
-**Settings** opens the Settings window. **Exit** ends the app. While
-[OLED protection](#oled-protection) is on, its section shows above them.
+**Settings** opens the Settings window. **Exit** ends the app. Above them is the
+switch that [keeps the computer awake](#keep-the-computer-awake) and, while
+[OLED protection](#oled-protection) is on, its section.
 
 ### Current input
 
@@ -214,7 +215,8 @@ turn off or not to be protected, unless there is no other. **Pause for an
 hour** stops the protection for that long, or until the app restarts or you
 choose **Resume protection**, which takes its place.
 
-The computer itself sleeps when it would have before. Downloads, music and
+The computer itself sleeps when it would have before, unless you
+[keep it awake](#keep-the-computer-awake). Downloads, music and
 long tasks go on behind the black screen, and while an app asks to keep the
 screen on, the computer stays awake behind a display that is off, too. If
 something turns the displays on again while nobody uses the computer, the app
@@ -247,6 +249,26 @@ it plays sound.
 The [log](#problems) names the apps the protection knew of each time the screen
 went black.
 
+## Keep the computer awake
+
+**Keep the computer awake** in the popup stops the computer from going to sleep
+when nobody uses it, so that long tasks finish and it stays reachable, as
+`caffeinate` does on a Mac. It acts as soon as you switch it, without Settings,
+and stays on until you switch it off, also after the app restarts. It works only
+while the app runs.
+
+It keeps the computer on, not the screen. The screen turns off when the system
+would turn it off, and [OLED protection](#oled-protection) dims it, blackens it
+and turns it off as it would otherwise.
+
+The computer still sleeps when you choose **Sleep**, when you close a laptop's
+lid, and when the battery runs out. On battery, a Windows laptop that uses
+Modern Standby may also sleep some minutes after its usual time. On such a
+laptop, turning the display off may itself put the computer to sleep. If yours
+does so, keep the display on: set Windows to never turn off the screen and,
+while OLED protection is on, set **Turn the display off** to **Never**. The black
+screen rests the panel, too.
+
 ## On macOS
 
 - Click the menu-bar icon with either button to open the popup. To use the
@@ -269,7 +291,8 @@ went black.
 ## Problems
 
 - If the configuration file cannot be read, Settings opens with the error, no
-  shortcuts are active, OLED protection is off, and the popup shows no aliases.
+  shortcuts are active, OLED protection is off, the computer isn't kept awake, and
+  the popup shows no aliases.
   Saving from Settings first copies the old file to a backup, `config.ron.bak`
   by default. See [Configuration](configuration.md).
 - If your monitor profiles file has an error, Settings shows it and the app
@@ -288,7 +311,7 @@ log holds the names of apps and inputs, so read it before you share it.
 ## Exit
 
 **Exit**, or **Quit Monitor Automation** on macOS, removes the icon, releases
-the shortcuts, ends OLED protection, waits for any monitor command in progress
-to finish, and ends the process. The app still starts at the next sign-in if
+the shortcuts, ends OLED protection, lets the computer sleep again, waits for any
+monitor command in progress to finish, and ends the process. The app still starts at the next sign-in if
 you turned that on. Closing the popup or the Settings window leaves the app
 running.

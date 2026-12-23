@@ -1,5 +1,5 @@
 //! The tray popup's view: each monitor with its inputs, then OLED protection,
-//! Settings and Exit.
+//! the switch that keeps the computer awake, Settings and Exit.
 
 mod macos;
 
@@ -11,6 +11,7 @@ use crate::{
     identity::MonitorId,
     input::Input,
     tray::{
+        coordinator::KeepAwake,
         popup_view::{InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody},
         protection_view::ProtectionSection,
         wording,
@@ -28,11 +29,15 @@ pub enum PopupAction {
     BlackNow,
     PauseProtection,
     ResumeProtection,
+    /// Keeps the computer from sleeping, or lets it again.
+    KeepAwake(bool),
     OpenSettings,
     /// Opens the Display page of the Windows settings.
     OpenDisplaySettings,
     Exit,
 }
+
+const KEEP_AWAKE: &str = "Keep the computer awake";
 
 /// What a frame of the popup produced.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -49,10 +54,11 @@ pub fn show(
     look: &Look,
     content: &PopupContent,
     protection: Option<&ProtectionSection>,
+    awake: &KeepAwake,
     focus_first: &mut bool,
 ) -> PopupOutput {
     if look.layout == Layout::Mac {
-        return macos::show(ui, look, content, protection, focus_first);
+        return macos::show(ui, look, content, protection, awake, focus_first);
     }
     let mut output = PopupOutput::default();
     ui.column().fill().children(|ui| {
@@ -63,7 +69,13 @@ pub fn show(
                 .gap(look.space.s)
                 .children_with_response(|ui| {
                     let chosen = body_content(ui, look, content, focus_first);
-                    chosen.or(protection.and_then(|section| protection_card(ui, look, section)))
+                    let chosen = chosen
+                        .or(protection.and_then(|section| protection_card(ui, look, section)));
+                    let card = components::card(look, &ui.theme()).p(look.space.xs);
+                    let switched = ui
+                        .container(card)
+                        .children(|ui| keep_awake_row(ui, look, awake));
+                    chosen.or(switched)
                 })
         });
         let (footer, footer_size) = footer(ui, look);
@@ -145,6 +157,41 @@ fn protection_heading(ui: &mut Ui<'_>, look: &Look, section: &ProtectionSection)
                     .w_fill();
             }
         });
+}
+
+fn keep_awake_row(ui: &mut Ui<'_>, look: &Look, awake: &KeepAwake) -> Option<PopupAction> {
+    let palette = *look.palette(&ui.theme());
+    let mut on = awake.on;
+    let (text, color) = match &awake.error {
+        None => (
+            "The screen can still turn off.".to_owned(),
+            palette.text_secondary,
+        ),
+        Some(error) => (
+            format!("This couldn't be changed. Details: {error}"),
+            palette.danger,
+        ),
+    };
+    ui.row()
+        .w_fill()
+        // The switch brings the space for a label after it.
+        .pl(look.space.s)
+        .py(look.space.xs)
+        .gap(look.space.s)
+        .children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.text(KEEP_AWAKE).font_semibold().w_fill();
+                ui.text(&text)
+                    .text_size(look.text.caption)
+                    .text_color(color)
+                    .w_fill();
+            });
+            ui.switch(&mut on, "")
+                .aria_label(KEEP_AWAKE)
+                .aria_description(&text)
+                .changed()
+        })
+        .then_some(PopupAction::KeepAwake(on))
 }
 
 fn protection_actions(section: &ProtectionSection) -> [(&'static str, PopupAction); 2] {

@@ -206,7 +206,7 @@ impl System for MacSystem {
         } else if self.awake.is_none() {
             self.awake = Some(Activity::begin(
                 NSActivityOptions::IdleSystemSleepDisabled,
-                "An app keeps the computer awake while OLED protection has the display off",
+                "Monitor Automation keeps the computer awake",
             ));
         }
     }

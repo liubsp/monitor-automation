@@ -42,7 +42,7 @@ mod render {
             protector::{Protector, Timer},
         },
         tray::{
-            coordinator::Coordinator,
+            coordinator::{Coordinator, KeepAwake},
             popup_view::{PopupContent, popup_content},
             protection_view::{ProtectionSection, protection_section},
             settings_controller::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
@@ -209,7 +209,10 @@ mod render {
     /// shortcut and no alias.
     fn config() -> Config {
         let [desk, side, ..] = &MONITORS;
-        let mut config = Config::default();
+        let mut config = Config {
+            keep_awake: true,
+            ..Config::default()
+        };
         config
             .set_alias(id(desk), "Desk", &[])
             .expect("a valid alias");
@@ -410,6 +413,7 @@ mod render {
     struct Popup {
         content: PopupContent,
         protection: Option<ProtectionSection>,
+        awake: KeepAwake,
         height: f32,
     }
 
@@ -420,6 +424,7 @@ mod render {
                 &look(),
                 &self.content,
                 self.protection.as_ref(),
+                &self.awake,
                 &mut false,
             )
             .content_height;
@@ -451,6 +456,7 @@ mod render {
         let popup = || Popup {
             content: popup_content(tray.popup(), tray.settings().registrations()),
             protection: protection_section(&tray.protector().status()),
+            awake: tray.keep_awake(),
             height: 0.0,
         };
         // Lay the popup out tall once, then render it at the height it asks

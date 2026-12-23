@@ -1,4 +1,5 @@
 mod hotkeys;
+mod keep_awake;
 #[cfg(target_os = "macos")]
 mod macos;
 mod placement;

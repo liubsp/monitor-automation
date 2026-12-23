@@ -1,9 +1,9 @@
 # Configuration
 
 The tray app and the command line share one configuration file, `config.ron`.
-It holds each monitor's alias and shortcuts, and the settings of OLED
-protection. Settings and the `alias` commands write it; you rarely need to edit
-it by hand.
+It holds each monitor's alias and shortcuts, the settings of OLED protection,
+and whether the computer is kept awake. The tray app and the `alias` commands
+write it; you rarely need to edit it by hand.
 
 ## Location
 
@@ -98,6 +98,9 @@ Once OLED protection is changed in Settings, the file also has a section for it:
   `BlackAfterSeconds(600)`, with a time of at least 10 seconds, `OnlyOff` or
   `Unprotected`. It is left out while there is none. See
   [One monitor unlike the others](tray.md#one-monitor-unlike-the-others).
+
+While the computer is [kept awake](tray.md#keep-the-computer-awake), the file
+also has `keep_awake: true`, beside `monitors`.
 
 Writes go to a temporary file first and then replace `config.ron`, so a
 failed write leaves the old file intact.

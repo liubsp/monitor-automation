@@ -94,6 +94,12 @@ impl Protector {
         self.change_surely(|guard| guard.configure(settings));
     }
 
+    /// Keeps the computer from sleeping, or lets it again, whatever OLED
+    /// protection does.
+    pub fn stay_awake(&self, on: bool) {
+        self.change_surely(move |guard| guard.stay_awake(on));
+    }
+
     /// Takes the monitors just listed, each with the source it is shown on.
     pub fn connect(&self, monitors: Vec<(String, MonitorId)>) {
         self.change_surely(|guard| guard.connect(monitors));

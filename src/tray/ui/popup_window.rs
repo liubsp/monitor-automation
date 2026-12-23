@@ -12,6 +12,7 @@ use crate::{
     input::InputName,
     protection::protector::Protector,
     tray::{
+        coordinator::KeepAwake,
         geometry::{Point, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, RecentDeactivation, Trigger, popup_toggle_action},
         popup_state::PopupState,
@@ -27,6 +28,8 @@ use std::time::{Duration, Instant};
 pub trait PopupSource {
     fn popup(&self) -> &PopupState;
     fn protector(&self) -> &Protector;
+    fn keep_awake(&self) -> KeepAwake;
+    fn set_keep_awake(&mut self, on: bool);
     fn shortcuts(&self) -> &[ShortcutRegistration];
     /// Starts a fresh generation of monitor results.
     fn open_popup(&mut self) -> Result<(), String>;
@@ -161,6 +164,7 @@ impl PopupWindow {
             look,
             &content,
             protection.as_ref(),
+            &source.keep_awake(),
             &mut self.focus_first,
         );
         let mut request = None;
@@ -176,6 +180,7 @@ impl PopupWindow {
             }
             Some(PopupAction::PauseProtection) => source.protector().pause(),
             Some(PopupAction::ResumeProtection) => source.protector().resume(),
+            Some(PopupAction::KeepAwake(on)) => source.set_keep_awake(on),
             Some(PopupAction::OpenSettings) => {
                 ui.open_window(super::settings_window(), super::settings_options(look));
                 request = Some(PopupRequest::SettingsOpened(self.anchor));
