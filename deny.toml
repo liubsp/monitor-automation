@@ -1,3 +1,7 @@
+# The systems the app is built for; other systems' packages aren't checked.
+[graph]
+targets = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
+
 [licenses]
 # The repository's license policy; not every license on it is in use.
 unused-allowed-license = "allow"
@@ -21,12 +25,4 @@ multiple-versions = "deny"
 skip-tree = [
     { crate = "cpui@0.3.0", reason = "its platform crates pull duplicate versions" },
     { crate = "cpui-test@0.3.0", reason = "its platform crates pull duplicate versions" },
-]
-
-[advisories]
-ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "unmaintained with no replacement release; Linux-only, via winit's Wayland decorations in CPUI, so in neither the Windows nor the macOS build" },
-    { id = "RUSTSEC-2026-0370", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so in neither the Windows nor the macOS build" },
-    { id = "RUSTSEC-2026-0371", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so in neither the Windows nor the macOS build" },
-    { id = "RUSTSEC-2026-0372", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so in neither the Windows nor the macOS build" },
 ]

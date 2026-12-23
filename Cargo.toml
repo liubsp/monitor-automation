@@ -6,15 +6,11 @@ name = "monitor-automation"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-build = "build.rs"
 license = "MIT"
-description = "Switch monitor inputs over DDC/CI from a tray app or the command line"
+description = "Switch monitor inputs over DDC/CI and protect OLED monitors, from a tray app or the command line"
+publish = false
 repository = "https://github.com/liubsp/monitor-automation"
 readme = "README.md"
-
-[lib]
-name = "monitor_automation"
-path = "src/lib.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -36,8 +32,28 @@ objc2-foundation = "0.3"
 objc2-game-controller = "0.3"
 objc2-service-management = "0.3"
 
-[target."cfg(windows)".dependencies]
-windows = { version = "0.62", features = ["Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_XboxController", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Devices_Display",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 winreg = "0.56"
 
 [dev-dependencies]

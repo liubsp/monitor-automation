@@ -4,6 +4,7 @@
 #define TEXT_OF(x) STRINGIZE(x)
 
 1 RT_MANIFEST "monitor-automation.manifest"
+// The project's own drawing, for a light and a dark taskbar.
 101 ICON "tray-light-taskbar.ico"
 102 ICON "tray-dark-taskbar.ico"
 

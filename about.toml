@@ -1,4 +1,5 @@
-# Licences the third-party notices may cite: the repository's licence policy.
+# Licences the third-party notices may cite: the repository's licence policy, the
+# same list as in deny.toml.
 accepted = [
     "MIT",
     "MIT-0",

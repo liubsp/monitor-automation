@@ -1,8 +1,8 @@
 #!/bin/sh
 # Builds "Monitor Automation.app" into the directory named by the first
 # argument, replacing a bundle that is there. The bundle holds both programs
-# and is signed for this Mac only: another Mac would need a Developer ID
-# signature and notarization.
+# and has an ad hoc signature, which is enough on this Mac: for others it would
+# need a Developer ID signature and notarization.
 set -eu
 
 [ $# -eq 1 ] || { echo "usage: $0 <output directory>" >&2; exit 2; }
@@ -23,7 +23,7 @@ for program in monitor-automation-tray monitor-automation; do
     cp "$(printf '%s\n' "$built" | grep "/$program\$")" "$app/Contents/MacOS/"
 done
 cp LICENSE "$app/Contents/Resources/"
-cargo run --quiet --locked --example macos_icon -- "$work/AppIcon.iconset"
+cargo run --release --quiet --locked --example macos_icon -- "$work/AppIcon.iconset"
 iconutil --convert icns --output "$app/Contents/Resources/AppIcon.icns" "$work/AppIcon.iconset"
 
 cat >"$app/Contents/Info.plist" <<EOF
