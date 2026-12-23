@@ -7,14 +7,11 @@ mod cover;
 
 pub use apps::running_apps;
 
-use self::{
-    controllers::Controllers,
-    cover::{Cover, Input},
-};
+use self::{controllers::Controllers, cover::Cover};
 use crate::{
     protection::{
         Protection,
-        guard::{Session, System},
+        guard::{Session, Shade, System},
         policy::{Holder, Signs, infer},
         protector::Timer,
     },
@@ -161,16 +158,15 @@ impl System for WindowsSystem {
         false
     }
 
-    fn dim(&mut self, opacity: f32) {
-        self.cover.show(opacity, Input::Passes);
+    fn displays(&mut self) -> Vec<String> {
+        cover::displays()
+            .into_iter()
+            .map(|display| display.source)
+            .collect()
     }
 
-    fn cover(&mut self, opacity: f32) {
-        self.cover.show(opacity, Input::Stops);
-    }
-
-    fn uncover(&mut self) {
-        self.cover.hide();
+    fn shade(&mut self, shades: &[Shade], keyboard: bool) {
+        self.cover.show(shades, keyboard);
     }
 
     fn turn_off(&mut self) {

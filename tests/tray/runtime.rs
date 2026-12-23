@@ -1,6 +1,7 @@
-use crate::support::{FakeStartup, FakeStorage, World, binding, usb_c};
+use crate::support::{FakeStartup, FakeStorage, World, binding, monitor_id, usb_c};
 use monitor_automation::{
     config::Config,
+    protection::MonitorRule,
     tray::{
         coordinator::{Coordinator, CoordinatorWorker},
         geometry::{Point, Rect},
@@ -108,6 +109,19 @@ fn a_display_change_reaches_the_ui_to_refresh_the_popup() {
     let mut runtime = harness.runtime();
     harness.queue.push(NativeEvent::DisplaysChanged);
     assert_eq!(runtime.drain(), vec![RuntimeRequest::DisplaysChanged]);
+    assert_eq!(harness.listings(), 1, "only the first one");
+}
+
+#[test]
+fn a_display_change_lists_the_monitors_again_when_one_is_protected_unlike_the_others() {
+    let mut config = Config::default();
+    let monitors = &mut config.protection.monitors;
+    monitors.insert(monitor_id("0001"), MonitorRule::Unprotected);
+    let harness = Harness::new(Ok(config));
+    let mut runtime = harness.runtime();
+    harness.queue.push(NativeEvent::DisplaysChanged);
+    runtime.drain();
+    assert_eq!(harness.listings(), 2);
 }
 
 #[test]
@@ -274,6 +288,15 @@ struct Harness {
 }
 
 impl Harness {
+    /// How often the worker was asked to list the monitors.
+    fn listings(&self) -> usize {
+        let commands = self.commands.borrow();
+        let refreshes = commands
+            .iter()
+            .filter(|command| matches!(command, WorkerCommand::Refresh { .. }));
+        refreshes.count()
+    }
+
     fn new(load: Result<Config, String>) -> Self {
         let log = Rc::new(RefCell::new(Vec::new()));
         Self {

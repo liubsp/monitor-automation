@@ -3,9 +3,12 @@
 
 use super::{SettingsAction, caption, header_row, labelled, nested_row};
 use crate::{
-    protection::{Access, AppRule, OtherApps},
+    identity::MonitorId,
+    protection::{Access, AppRule, OtherApps, Protection},
     tray::{
-        protection_view::{AppRow, OTHER_APPS, ProtectionForm, delay_choices},
+        protection_view::{
+            AppRow, OTHER_APPS, ProtectionForm, delay_choices, rule_caption, rule_choices,
+        },
         ui::{
             components,
             theme::{Layout, Look},
@@ -37,12 +40,12 @@ pub(super) fn card(
         let delays = [
             (
                 "Show a black screen",
-                "The screen dims 30 seconds before. Any input brings it back at once.",
+                "It dims 30 seconds before. Any input brings it back. A monitor can have its own time below.",
                 &mut settings.black_after_seconds,
             ),
             (
                 "Turn the display off",
-                "Saves power and lets the panel refresh itself, but takes seconds to wake.",
+                "All turn off together. Lets a panel refresh itself, but takes seconds to wake.",
                 &mut settings.off_after_seconds,
             ),
         ];
@@ -110,6 +113,33 @@ pub(super) fn card(
         }
     });
     changed.then_some(SettingsAction::ProtectionChanged)
+}
+
+/// The row of a monitor's card that sets it apart from the others.
+pub(super) fn monitor_row(
+    ui: &mut Ui<'_>,
+    look: &Look,
+    settings: &mut Protection,
+    monitor: &MonitorId,
+) -> Option<SettingsAction> {
+    let mut rule = settings.monitors.get(monitor).copied();
+    let choices = rule_choices(rule);
+    let about = rule_caption(rule);
+    if !select_row(
+        ui,
+        look,
+        "OLED protection",
+        Some(about),
+        &mut rule,
+        &choices,
+    ) {
+        return None;
+    }
+    match rule {
+        Some(rule) => settings.monitors.insert(monitor.clone(), rule),
+        None => settings.monitors.remove(monitor),
+    };
+    Some(SettingsAction::ProtectionChanged)
 }
 
 fn enable_row(ui: &mut Ui<'_>, look: &Look, enabled: &mut bool) -> bool {

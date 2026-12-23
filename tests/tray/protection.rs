@@ -1,11 +1,13 @@
 //! OLED protection in Settings, and as the tray app runs it.
 
-use crate::support::{World, app, look};
+use crate::support::{World, app, look, monitor_id};
 use cpui::Ui;
 use cpui_test::{Harness, Role, Setup};
 use monitor_automation::{
     config::Config,
-    protection::{Access, AppRule, OtherApps, Protection, guard::Status, policy::Holder},
+    protection::{
+        Access, AppRule, MonitorRule, OtherApps, Protection, guard::Status, policy::Holder,
+    },
     tray::{
         protection_view::protection_section,
         settings_model::CaptureInput,
@@ -88,8 +90,28 @@ fn a_rule_can_be_taken_back_and_the_delays_changed() {
             off_after_seconds: None,
             other_apps: OtherApps::Never,
             apps: BTreeMap::new(),
+            monitors: BTreeMap::new(),
         }
     );
+}
+
+#[test]
+fn a_monitor_set_apart_in_settings_is_left_on() {
+    let world = World::new(Ok(enabled(Protection::default())));
+    let mut harness = settings(&world);
+    world.connect(&mut harness.app.coordinator, &["0001"]);
+    harness.settle();
+    let last = harness.all(Role::ComboBox).len() - 1;
+    choose(&mut harness, last, "Not protected");
+    harness.click(Role::Button, "Save");
+    assert_eq!(
+        world.storage.borrow().saved[0].protection.monitors,
+        BTreeMap::from([(monitor_id("0001"), MonitorRule::Unprotected)])
+    );
+
+    world.guarded.idle.set(Duration::from_secs(60 * 60));
+    world.guarded.tick();
+    assert_eq!(world.guarded.cover.get(), None);
 }
 
 #[test]
@@ -113,13 +135,26 @@ fn the_popup_says_when_the_screen_darkens_and_why_not() {
     assert_eq!(text(Status::Off), None);
     assert_eq!(
         text(Status::Ready {
-            black: Some(minutes(5)),
+            black: vec![minutes(5)],
             off: Some(minutes(60)),
+            left_on: 0,
             ignored: names(&["A", "B", "C"]),
         }),
         Some((
             "Black after 5 min, off after 1 h".to_owned(),
             Some("Ignoring A, B and C".to_owned())
+        ))
+    );
+    assert_eq!(
+        text(Status::Ready {
+            black: vec![minutes(5), minutes(10)],
+            off: None,
+            left_on: 1,
+            ignored: names(&["A"]),
+        }),
+        Some((
+            "Black after 5 min or 10 min without input".to_owned(),
+            Some("Ignoring A · 1 monitor isn't protected".to_owned())
         ))
     );
     assert_eq!(

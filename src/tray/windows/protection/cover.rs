@@ -1,123 +1,169 @@
-//! One black window over every display.
+//! Black windows over the displays, one each.
 
-use crate::tray::{geometry::Rect, windows::wide::nul_terminated};
+use crate::{
+    backend::windows::wide_string,
+    protection::guard::Shade,
+    tray::{
+        geometry::Rect,
+        windows::{from_rect, wide::nul_terminated},
+    },
+};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
-        Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH},
+        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Graphics::Gdi::{
+            BLACK_BRUSH, EnumDisplayMonitors, GetMonitorInfoW, GetStockObject, HBRUSH, HDC,
+            HMONITOR, MONITORINFOEXW,
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetForegroundWindow,
-            GetSystemMetrics, HWND_TOPMOST, LWA_ALPHA, PostMessageW, RegisterClassW,
-            SC_MONITORPOWER, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-            SM_YVIRTUALSCREEN, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetCursor, SetForegroundWindow,
-            SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowCursor, ShowWindow,
-            WINDOW_EX_STYLE, WM_CLOSE, WM_KEYDOWN, WM_KEYUP, WM_SETCURSOR, WM_SYSCOMMAND,
-            WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+            LWA_ALPHA, MA_NOACTIVATE, PostMessageW, RegisterClassW, SC_MONITORPOWER,
+            SW_SHOWNOACTIVATE, SetCursor, SetForegroundWindow, SetLayeredWindowAttributes,
+            SetWindowLongPtrW, ShowCursor, ShowWindow, WINDOW_EX_STYLE, WM_CLOSE, WM_KEYDOWN,
+            WM_KEYUP, WM_MOUSEACTIVATE, WM_SETCURSOR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
+            WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
-    core::PCWSTR,
+    core::{BOOL, PCWSTR},
 };
 
 const CLASS: &str = "MonitorAutomationCover";
 const STYLE: WINDOW_EX_STYLE =
     WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_LAYERED.0);
+const PASSES_INPUT: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0);
 
-/// What becomes of the keys and clicks while the cover shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Input {
-    /// They go on to the programs.
-    Passes,
-    Stops,
+/// A display in use.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Display {
+    /// What [`Connection`](crate::monitor::Connection) calls its source.
+    pub source: String,
+    area: Rect,
+}
+
+pub fn displays() -> Vec<Display> {
+    let mut displays = Vec::<Display>::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            None,
+            None,
+            Some(add_display),
+            LPARAM((&raw mut displays) as isize),
+        );
+    }
+    displays
+}
+
+unsafe extern "system" fn add_display(
+    monitor: HMONITOR,
+    _: HDC,
+    _: *mut RECT,
+    displays: LPARAM,
+) -> BOOL {
+    // SAFETY: `displays` is the vector the function above passes, alive for
+    // the enumeration.
+    let displays = unsafe { &mut *(displays.0 as *mut Vec<Display>) };
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    if unsafe { GetMonitorInfoW(monitor, (&raw mut info).cast()) }.as_bool() {
+        displays.push(Display {
+            source: wide_string(&info.szDevice),
+            area: from_rect(info.monitorInfo.rcMonitor),
+        });
+    }
+    BOOL::from(true)
 }
 
 #[derive(Default)]
 pub struct Cover {
-    shown: Option<Shown>,
+    windows: Vec<Shown>,
+    /// The window in front before the cover took the keyboard, which gets it
+    /// back.
+    before: Option<HWND>,
+    /// The cover that has the keyboard.
+    keyboard: Option<HWND>,
+    cursor_hidden: bool,
 }
 
 struct Shown {
+    display: Display,
     window: HWND,
-    area: Rect,
     alpha: u8,
-    cursor_hidden: bool,
-    /// The window in front before the cover took the keyboard, which gets it
-    /// back. None while the input passes.
-    before: Option<HWND>,
+    /// It takes the clicks.
+    black: bool,
 }
 
 impl Cover {
-    /// Covers the displays there are now, clear at 0 and black at 1.
-    pub fn show(&mut self, opacity: f32, input: Input) {
-        let area = every_display();
-        let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
-        if self.shown.is_none() {
-            self.shown = create(area);
-        }
-        let Some(shown) = &mut self.shown else {
-            return;
-        };
-        if shown.area != area {
-            shown.area = area;
-            let _ = unsafe {
-                SetWindowPos(
-                    shown.window,
-                    Some(HWND_TOPMOST),
-                    area.left,
-                    area.top,
-                    area.width(),
-                    area.height(),
-                    SWP_NOACTIVATE,
-                )
+    /// Darkens these displays and uncovers the others. The keys stop here
+    /// with `keyboard`.
+    pub fn show(&mut self, shades: &[Shade], keyboard: bool) {
+        let mut old = std::mem::take(&mut self.windows);
+        for display in displays() {
+            let Some(shade) = shades.iter().find(|it| it.display == display.source) else {
+                continue;
             };
+            let shown = match old.iter().position(|it| it.display == display) {
+                Some(index) => Some(old.swap_remove(index)),
+                None => create(display),
+            };
+            if let Some(mut shown) = shown {
+                shown.darken(shade);
+                self.windows.push(shown);
+            }
         }
-        if shown.alpha != alpha {
-            shown.alpha = alpha;
-            let _ =
-                unsafe { SetLayeredWindowAttributes(shown.window, COLORREF(0), alpha, LWA_ALPHA) };
-        }
-        if input == Input::Stops && shown.before.is_none() {
+        if keyboard
+            && !self
+                .windows
+                .iter()
+                .any(|it| Some(it.window) == self.keyboard)
+            && let Some(shown) = self.windows.first()
+        {
             unsafe {
-                shown.before = Some(GetForegroundWindow());
-                SetWindowLongPtrW(shown.window, GWL_EXSTYLE, STYLE.0 as isize);
+                self.before.get_or_insert_with(|| GetForegroundWindow());
+                self.keyboard = Some(shown.window);
                 // Takes the keyboard, which Windows allows once nobody has
                 // used it for a while. When it doesn't, the key that wakes the
                 // screen also reaches the window in front.
                 let _ = SetForegroundWindow(shown.window);
             }
         }
+        if !keyboard {
+            self.give_keyboard_back(&old);
+        }
+        // Only now, since a window that closes may pass the keyboard on to
+        // any other.
+        for shown in old {
+            let _ = unsafe { DestroyWindow(shown.window) };
+        }
         // The mouse may lie still, and then the window is never asked for
         // its cursor.
-        if alpha == u8::MAX && !shown.cursor_hidden {
-            shown.cursor_hidden = true;
-            unsafe { ShowCursor(false) };
+        let hide = shades.iter().any(|it| it.black && it.opacity >= 1.0);
+        if hide != self.cursor_hidden {
+            self.cursor_hidden = hide;
+            unsafe { ShowCursor(!hide) };
         }
     }
 
-    pub fn hide(&mut self) {
-        let Some(shown) = self.shown.take() else {
+    /// Only the window that has the keyboard may pass it on. It may be among
+    /// the `old` ones, about to go.
+    fn give_keyboard_back(&mut self, old: &[Shown]) {
+        self.keyboard = None;
+        let Some(before) = self.before.take().filter(|before| !before.is_invalid()) else {
             return;
         };
         unsafe {
-            if shown.cursor_hidden {
-                ShowCursor(true);
-            }
-            // Only the window that has the keyboard may pass it on.
-            if let Some(before) = shown.before
-                && GetForegroundWindow() == shown.window
-                && !before.is_invalid()
-            {
+            let front = GetForegroundWindow();
+            if old.iter().chain(&self.windows).any(|it| it.window == front) {
                 let _ = SetForegroundWindow(before);
             }
-            let _ = DestroyWindow(shown.window);
         }
     }
 
     /// Asks through the cover, which is there whenever the displays turn off.
     pub fn turn_displays_off(&self) {
         const OFF: isize = 2;
-        if let Some(shown) = &self.shown {
+        if let Some(shown) = self.windows.first() {
             let _ = unsafe {
                 PostMessageW(
                     Some(shown.window),
@@ -130,9 +176,30 @@ impl Cover {
     }
 }
 
+impl Shown {
+    fn darken(&mut self, shade: &Shade) {
+        let alpha = (shade.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        if self.alpha != alpha {
+            self.alpha = alpha;
+            let _ =
+                unsafe { SetLayeredWindowAttributes(self.window, COLORREF(0), alpha, LWA_ALPHA) };
+        }
+        if self.black != shade.black {
+            self.black = shade.black;
+            let style = if shade.black {
+                STYLE
+            } else {
+                STYLE | PASSES_INPUT
+            };
+            unsafe { SetWindowLongPtrW(self.window, GWL_EXSTYLE, style.0 as isize) };
+        }
+    }
+}
+
 /// Lets the input through until it is to stop.
-fn create(area: Rect) -> Option<Shown> {
+fn create(display: Display) -> Option<Shown> {
     let class = nul_terminated(CLASS);
+    let area = display.area;
     unsafe {
         let instance = HINSTANCE(GetModuleHandleW(None).ok()?.0);
         // Fails once the class is there, from the first cover on.
@@ -144,7 +211,7 @@ fn create(area: Rect) -> Option<Shown> {
             ..Default::default()
         });
         let window = CreateWindowExW(
-            STYLE | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+            STYLE | PASSES_INPUT,
             PCWSTR(class.as_ptr()),
             PCWSTR::null(),
             WS_POPUP,
@@ -161,23 +228,11 @@ fn create(area: Rect) -> Option<Shown> {
         let _ = SetLayeredWindowAttributes(window, COLORREF(0), 0, LWA_ALPHA);
         let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         Some(Shown {
+            display,
             window,
-            area,
             alpha: 0,
-            cursor_hidden: false,
-            before: None,
+            black: false,
         })
-    }
-}
-
-fn every_display() -> Rect {
-    let metric = |index| unsafe { GetSystemMetrics(index) };
-    let (left, top) = (metric(SM_XVIRTUALSCREEN), metric(SM_YVIRTUALSCREEN));
-    Rect {
-        left,
-        top,
-        right: left + metric(SM_CXVIRTUALSCREEN),
-        bottom: top + metric(SM_CYVIRTUALSCREEN),
     }
 }
 
@@ -193,6 +248,9 @@ unsafe extern "system" fn window_proc(
             unsafe { SetCursor(None) };
             LRESULT(1)
         }
+        // A click stops here, but the program in use on another display keeps
+        // the keyboard.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE | WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP => LRESULT(0),
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }

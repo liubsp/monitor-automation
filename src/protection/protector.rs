@@ -5,6 +5,7 @@ use super::{
     App, Protection,
     guard::{Guard, SeenApp, Status, System},
 };
+use crate::identity::MonitorId;
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -23,14 +24,16 @@ pub trait Timer {
 /// Lists the apps a rule can be made for before they ever ask.
 pub type RunningApps = fn() -> Vec<App>;
 
+type Change = Box<dyn FnOnce(&mut Guard)>;
+
 /// The guard and its timer. Everything runs on the one UI thread, but a
 /// native call inside a tick, such as showing a window, can run a window's
 /// procedure and so come back here: what finds the guard busy then leaves it,
-/// but for new settings, which wait.
+/// but for new settings and monitors, which wait.
 pub struct Protector {
     guard: RefCell<Guard>,
-    /// Settings that came while the guard was busy.
-    pending: RefCell<Option<Protection>>,
+    /// What came while the guard was busy.
+    pending: RefCell<Vec<Change>>,
     timer: Box<dyn Timer>,
     running: RunningApps,
 }
@@ -64,10 +67,15 @@ impl Protector {
     fn tick(&self) {
         let next = match self.guard.try_borrow_mut() {
             Ok(mut guard) => {
-                if let Some(settings) = self.pending.take() {
-                    guard.configure(settings);
+                for change in self.pending.take() {
+                    change(&mut guard);
                 }
-                guard.tick(Instant::now(), SystemTime::now())
+                let next = guard.tick(Instant::now(), SystemTime::now());
+                if self.pending.borrow().is_empty() {
+                    next
+                } else {
+                    Duration::ZERO
+                }
             }
             Err(_) => RETRY,
         };
@@ -83,9 +91,21 @@ impl Protector {
     }
 
     pub fn configure(&self, settings: Protection) {
-        match self.guard.try_borrow_mut() {
-            Ok(mut guard) => guard.configure(settings),
-            Err(_) => *self.pending.borrow_mut() = Some(settings),
+        self.change_surely(|guard| guard.configure(settings));
+    }
+
+    /// Takes the monitors just listed, each with the source it is shown on.
+    pub fn connect(&self, monitors: Vec<(String, MonitorId)>) {
+        self.change_surely(|guard| guard.connect(monitors));
+    }
+
+    /// Changes the guard, at the next tick if it is busy.
+    fn change_surely(&self, change: impl FnOnce(&mut Guard) + 'static) {
+        self.pending.borrow_mut().push(Box::new(change));
+        if let Ok(mut guard) = self.guard.try_borrow_mut() {
+            for change in self.pending.take() {
+                change(&mut guard);
+            }
         }
         self.timer.set(Duration::ZERO);
     }

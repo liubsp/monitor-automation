@@ -2,7 +2,7 @@ use monitor_automation::{
     config::{AliasProblem, Config, ConfigError, ConfigStore, ValidationError},
     identity::{MonitorId, MonitorIdentity},
     input::InputName,
-    protection::{Access, AppId, AppRule, OtherApps, Protection},
+    protection::{Access, AppId, AppRule, MonitorRule, OtherApps, Protection},
     shortcut::Shortcut,
 };
 use std::{collections::BTreeMap, fs};
@@ -200,13 +200,21 @@ fn oled_protection_is_in_the_file_once_it_is_set_and_refuses_a_delay_too_short_t
             off_after_seconds: None,
             other_apps: OtherApps::Never,
             apps: BTreeMap::from([(AppId::new("test.player"), rule)]),
+            monitors: BTreeMap::from([
+                (monitor_id("ONE"), MonitorRule::BlackAfterSeconds(600)),
+                (monitor_id("TWO"), MonitorRule::Unprotected),
+            ]),
         },
         ..Config::default()
     };
     store.save(&config).unwrap();
     assert_eq!(store.load().unwrap(), config);
 
-    config.protection.black_after_seconds = Some(1);
+    let mut short = config.clone();
+    short.protection.black_after_seconds = Some(1);
+    assert!(store.save(&short).is_err());
+    let own = MonitorRule::BlackAfterSeconds(1);
+    config.protection.monitors.insert(monitor_id("ONE"), own);
     assert!(store.save(&config).is_err());
     assert_eq!(
         store.load().unwrap().protection.black_after_seconds,

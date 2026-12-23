@@ -1,7 +1,9 @@
 //! What the popup and Settings say of OLED protection, with no UI toolkit or
 //! platform code.
 
-use crate::protection::{App, AppRule, OtherApps, Protection, guard::Status, protector::Protector};
+use crate::protection::{
+    App, AppRule, MonitorRule, OtherApps, Protection, guard::Status, protector::Protector,
+};
 use std::time::Duration;
 
 /// OLED protection in the popup, which leaves it out while it is off.
@@ -24,22 +26,31 @@ pub fn protection_section(status: &Status) -> Option<ProtectionSection> {
             format!("Paused for {} min", left.as_secs().div_ceil(60).max(1))
         }
         Status::KeptOn(apps) if apps.is_empty() => "An app keeps the screen on".to_owned(),
-        Status::KeptOn(apps) => format!("Kept on by {}", list(apps)),
+        Status::KeptOn(apps) => format!("Kept on by {}", list(apps, "and")),
         Status::Ready {
             black,
             off,
+            left_on,
             ignored,
         } => {
-            if !ignored.is_empty() {
-                detail = Some(format!("Ignoring {}", list(ignored)));
-            }
+            let ignoring =
+                (!ignored.is_empty()).then(|| format!("Ignoring {}", list(ignored, "and")));
+            let left_on = match left_on {
+                0 => None,
+                1 => Some("1 monitor isn't protected".to_owned()),
+                count => Some(format!("{count} monitors aren't protected")),
+            };
+            let details = [ignoring, left_on].into_iter().flatten();
+            detail = details.reduce(|first, second| format!("{first} · {second}"));
+            let black = black.iter().copied().map(short).collect::<Vec<_>>();
+            let black = (!black.is_empty()).then(|| list(&black, "or"));
             match (black, off) {
                 (Some(black), Some(off)) => {
-                    format!("Black after {}, off after {}", short(*black), short(*off))
+                    format!("Black after {black}, off after {}", short(*off))
                 }
-                (Some(black), None) => format!("Black after {} without input", short(*black)),
+                (Some(black), None) => format!("Black after {black} without input"),
                 (None, Some(off)) => format!("Off after {} without input", short(*off)),
-                (None, None) => return None,
+                (None, None) => "No monitor in use is protected".to_owned(),
             }
         }
     };
@@ -110,9 +121,7 @@ impl ProtectionForm {
     }
 }
 
-/// The delays to choose from, with the one that is set.
-#[must_use]
-pub fn delay_choices(set: Option<u32>) -> Vec<(Option<u32>, String)> {
+fn delays(set: Option<u32>) -> Vec<u32> {
     let mut delays = DELAYS.to_vec();
     if let Some(set) = set
         && let Err(at) = delays.binary_search(&set)
@@ -120,6 +129,47 @@ pub fn delay_choices(set: Option<u32>) -> Vec<(Option<u32>, String)> {
         delays.insert(at, set);
     }
     delays
+}
+
+/// What one monitor can do instead of what is set for all.
+#[must_use]
+pub fn rule_choices(set: Option<MonitorRule>) -> Vec<(Option<MonitorRule>, String)> {
+    let set = match set {
+        Some(MonitorRule::BlackAfterSeconds(delay)) => Some(delay),
+        _ => None,
+    };
+    let own = delays(set).into_iter().map(|delay| {
+        (
+            Some(MonitorRule::BlackAfterSeconds(delay)),
+            format!("Black after {}", words(delay.into())),
+        )
+    });
+    [(None, "Same as above".to_owned())]
+        .into_iter()
+        .chain(own)
+        .chain([
+            (Some(MonitorRule::OnlyOff), "Only turn off".to_owned()),
+            (Some(MonitorRule::Unprotected), "Not protected".to_owned()),
+        ])
+        .collect()
+}
+
+#[must_use]
+pub fn rule_caption(rule: Option<MonitorRule>) -> &'static str {
+    match rule {
+        None => "Follows the settings for all monitors.",
+        Some(MonitorRule::BlackAfterSeconds(_)) => "Goes black after a time of its own.",
+        Some(MonitorRule::OnlyOff) => "Shows no black screen, but turns off when the others do.",
+        Some(MonitorRule::Unprotected) => {
+            "Stays on. The others then go black, but no display turns off."
+        }
+    }
+}
+
+/// The delays to choose from, with the one that is set.
+#[must_use]
+pub fn delay_choices(set: Option<u32>) -> Vec<(Option<u32>, String)> {
+    delays(set)
         .into_iter()
         .map(|delay| (Some(delay), words(delay.into())))
         .chain([(None, "Never".to_owned())])
@@ -157,11 +207,11 @@ fn largest_unit(seconds: u64) -> (u64, &'static str) {
     }
 }
 
-/// "A", "A and B", "A, B and C".
-fn list(names: &[String]) -> String {
+/// "A", "A and B", "A, B and C", with `and` or another word.
+fn list(names: &[String], and: &str) -> String {
     match names {
         [] => String::new(),
         [name] => name.clone(),
-        [names @ .., last] => format!("{} and {last}", names.join(", ")),
+        [names @ .., last] => format!("{} {and} {last}", names.join(", ")),
     }
 }

@@ -152,10 +152,9 @@ impl Config {
                 }
             }
         }
-        let protection = &self.protection;
-        if let Some(delay) = [protection.black_after_seconds, protection.off_after_seconds]
-            .into_iter()
-            .flatten()
+        if let Some(delay) = self
+            .protection
+            .delays()
             .find(|delay| *delay < MIN_DELAY_SECONDS)
         {
             return Err(ValidationError::ProtectionDelay(delay));

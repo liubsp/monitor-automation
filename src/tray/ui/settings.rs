@@ -1,5 +1,5 @@
 //! The Settings window: startup, OLED protection, then one card per connected
-//! monitor with its alias and shortcuts, above an anchored Save and Cancel
+//! monitor with its alias, protection and shortcuts, above an anchored Save and Cancel
 //! row.
 
 mod protection;
@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     input::InputName,
+    protection::Protection,
     tray::{
         protection_view::ProtectionForm,
         settings_model::{MonitorSettingsSection, ShortcutSettingsRow, StartupPresentation},
@@ -91,10 +92,13 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                     if let Some(notice) = &view.no_monitors {
                         caption(ui, look, notice);
                     }
+                    let protection = &mut view.protection.settings;
                     for (index, monitor) in view.monitors.iter_mut().enumerate() {
                         let key = monitor.monitor_id.to_string();
                         ui.key(key, |ui| {
-                            if let Some(changed) = monitor_card(ui, look, index, monitor) {
+                            if let Some(changed) =
+                                monitor_card(ui, look, index, monitor, protection)
+                            {
                                 action = Some(changed);
                             }
                         });
@@ -223,6 +227,7 @@ fn monitor_card(
     look: &Look,
     index: usize,
     monitor: &mut MonitorSettingsSection,
+    protection: &mut Protection,
 ) -> Option<SettingsAction> {
     let theme = ui.theme();
     let palette = *look.palette(&theme);
@@ -277,6 +282,12 @@ fn monitor_card(
                 action = Some(SettingsAction::AliasChanged { monitor: index });
             }
         });
+        if protection.enabled
+            && let Some(changed) =
+                protection::monitor_row(ui, look, protection, &monitor.monitor_id)
+        {
+            action = Some(changed);
+        }
         for row in &monitor.shortcuts {
             components::divider(ui, look);
             ui.key(row.input.clone(), |ui| {

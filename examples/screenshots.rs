@@ -34,8 +34,8 @@ mod render {
         monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
         profile::{ProfileRegistry, ProfilesFileError},
         protection::{
-            Access, App as ProtectedApp, AppId, AppRule, Protection,
-            guard::{Session, System},
+            Access, App as ProtectedApp, AppId, AppRule, MonitorRule, Protection,
+            guard::{Session, Shade, System},
             policy::Holder,
             protector::{Protector, Timer},
         },
@@ -62,9 +62,9 @@ mod render {
     const SCALE: f32 = 1.5;
     /// Tall enough for the whole Settings form without scrolling.
     const SETTINGS_HEIGHT: f32 = if cfg!(target_os = "macos") {
-        1230.0
+        1370.0
     } else {
-        1700.0
+        1840.0
     };
 
     /// The fictional model's USB-C port uses a vendor code, which its profile
@@ -231,6 +231,7 @@ mod render {
                     access: Access::Allow,
                 },
             )]),
+            monitors: BTreeMap::from([(id(side), MonitorRule::Unprotected)]),
             ..Protection::default()
         };
         config
@@ -266,11 +267,11 @@ mod render {
             false
         }
 
-        fn dim(&mut self, _opacity: f32) {}
+        fn displays(&mut self) -> Vec<String> {
+            Vec::new()
+        }
 
-        fn cover(&mut self, _opacity: f32) {}
-
-        fn uncover(&mut self) {}
+        fn shade(&mut self, _shades: &[Shade], _keyboard: bool) {}
 
         fn turn_off(&mut self) {}
 

@@ -134,7 +134,26 @@ where
         while let Some(event) = self.worker.try_recv() {
             changed |= self.popup.apply(event);
         }
+        if changed {
+            let monitors = self.popup.monitors().iter().map(|it| &it.summary);
+            self.protector.connect(
+                monitors
+                    .filter_map(|it| Some((it.source_name.clone()?, it.id.clone())))
+                    .collect(),
+            );
+        }
         changed
+    }
+
+    /// Lists the monitors again after the displays changed, if OLED protection
+    /// treats some unlike the others and so has to know which is where.
+    pub fn follow_displays(&mut self) -> Result<(), String> {
+        let config = self.settings.active_config();
+        if config.is_some_and(|config| !config.protection.monitors.is_empty()) {
+            let command = self.popup.open();
+            self.worker.send(command)?;
+        }
+        Ok(())
     }
 
     pub fn set_input(&mut self, monitor_id: MonitorId, input: InputName) -> Result<(), String> {

@@ -247,7 +247,12 @@ where
                     }
                     requests.push(RuntimeRequest::SettingsChanged);
                 }
-                NativeEvent::DisplaysChanged => requests.push(RuntimeRequest::DisplaysChanged),
+                NativeEvent::DisplaysChanged => {
+                    if let Err(error) = self.coordinator_mut().follow_displays() {
+                        requests.push(RuntimeRequest::Fatal(error));
+                    }
+                    requests.push(RuntimeRequest::DisplaysChanged);
+                }
                 NativeEvent::Exit => requests.push(RuntimeRequest::Exit),
                 NativeEvent::Fatal(error) => requests.push(RuntimeRequest::Fatal(error)),
             }

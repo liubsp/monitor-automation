@@ -1,8 +1,11 @@
 use crate::policy::{app, caffeine, protection, video};
-use monitor_automation::protection::{
-    Access, OtherApps, Protection,
-    guard::{Guard, PAUSE, Session, Status, System},
-    policy::Holder,
+use monitor_automation::{
+    identity::MonitorId,
+    protection::{
+        Access, MonitorRule, OtherApps, Protection,
+        guard::{Guard, PAUSE, Session, Shade, Status, System},
+        policy::Holder,
+    },
 };
 use std::{
     cell::RefCell,
@@ -12,6 +15,9 @@ use std::{
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
+/// The display every test has, and one that some add.
+const LEFT: &str = "left";
+const RIGHT: &str = "right";
 
 struct Computer {
     now: Instant,
@@ -19,13 +25,22 @@ struct Computer {
     holders: Vec<Holder>,
     session: Session,
     asleep: bool,
-    /// How black the screen is.
-    cover: f32,
-    /// Whether the cover takes the keys and clicks.
-    stops_input: bool,
+    displays: Vec<String>,
+    shades: Vec<Shade>,
+    takes_keyboard: bool,
     /// How often the displays were told to turn off.
     turned_off: usize,
     kept_awake: bool,
+}
+
+impl Computer {
+    fn shade(&self, display: &str) -> Option<&Shade> {
+        self.shades.iter().find(|shade| shade.display == display)
+    }
+
+    fn opacity(&self, display: &str) -> f32 {
+        self.shade(display).map_or(0.0, |shade| shade.opacity)
+    }
 }
 
 struct Fake(Rc<RefCell<Computer>>);
@@ -48,20 +63,14 @@ impl System for Fake {
         self.0.borrow().asleep
     }
 
-    fn dim(&mut self, opacity: f32) {
-        let mut computer = self.0.borrow_mut();
-        computer.cover = opacity;
-        computer.stops_input = false;
+    fn displays(&mut self) -> Vec<String> {
+        self.0.borrow().displays.clone()
     }
 
-    fn cover(&mut self, opacity: f32) {
+    fn shade(&mut self, shades: &[Shade], keyboard: bool) {
         let mut computer = self.0.borrow_mut();
-        computer.cover = opacity;
-        computer.stops_input = true;
-    }
-
-    fn uncover(&mut self) {
-        self.0.borrow_mut().cover = 0.0;
+        computer.shades = shades.to_vec();
+        computer.takes_keyboard = keyboard;
     }
 
     fn turn_off(&mut self) {
@@ -92,8 +101,9 @@ impl Simulation {
             holders: Vec::new(),
             session: Session::InUse,
             asleep: false,
-            cover: 0.0,
-            stops_input: false,
+            displays: vec![LEFT.to_owned()],
+            shades: Vec::new(),
+            takes_keyboard: false,
             turned_off: 0,
             kept_awake: false,
         }));
@@ -134,18 +144,36 @@ impl Simulation {
         self.computer.borrow_mut().holders = holders.to_vec();
     }
 
+    /// Every display is black, and no key reaches an app.
     fn is_black(&self) -> bool {
-        self.computer.borrow().cover == 1.0
+        let computer = self.computer.borrow();
+        computer.takes_keyboard && computer.displays.iter().all(|it| self.black(it))
     }
 
     fn is_clear(&self) -> bool {
-        self.computer.borrow().cover == 0.0
+        self.computer.borrow().shades.is_empty()
     }
 
     /// Darker, but still in use.
     fn is_dimmed(&self) -> bool {
         let computer = self.computer.borrow();
-        computer.cover > 0.0 && computer.cover < 0.5 && !computer.stops_input
+        !computer.takes_keyboard && computer.displays.iter().all(|it| self.dimmed(it))
+    }
+
+    fn black(&self, display: &str) -> bool {
+        let computer = self.computer.borrow();
+        let shade = computer.shade(display);
+        shade.is_some_and(|shade| shade.black && shade.opacity == 1.0)
+    }
+
+    fn dimmed(&self, display: &str) -> bool {
+        let computer = self.computer.borrow();
+        let shade = computer.shade(display);
+        shade.is_some_and(|shade| !shade.black && shade.opacity < 0.5)
+    }
+
+    fn clear(&self, display: &str) -> bool {
+        self.computer.borrow().shade(display).is_none()
     }
 
     fn turned_off(&self) -> usize {
@@ -253,10 +281,10 @@ fn a_video_that_starts_while_the_screen_is_dimmed_brightens_it() {
 fn a_dimmed_screen_only_gets_darker_on_its_way_to_black() {
     let mut simulation = Simulation::new(defaults());
     simulation.pass(4 * MINUTE + 40 * SECOND);
-    let mut before = simulation.computer.borrow().cover;
+    let mut before = simulation.computer.borrow().opacity(LEFT);
     while !simulation.is_black() {
         simulation.pass(SECOND / 20);
-        let cover = simulation.computer.borrow().cover;
+        let cover = simulation.computer.borrow().opacity(LEFT);
         assert!(cover >= before, "{before} then {cover}");
         before = cover;
     }
@@ -438,8 +466,9 @@ fn the_status_names_the_apps_that_keep_the_screen_on_and_those_ignored() {
     assert_eq!(
         simulation.guard.status(simulation.now()),
         Status::Ready {
-            black: Some(5 * MINUTE),
+            black: vec![5 * MINUTE],
             off: Some(30 * MINUTE),
+            left_on: 0,
             ignored: vec!["Caffeine".to_owned()],
         }
     );
@@ -487,5 +516,185 @@ fn quitting_uncovers_the_screen() {
     assert!(simulation.is_black());
     let computer = Rc::clone(&simulation.computer);
     drop(simulation);
-    assert_eq!(computer.borrow().cover, 0.0);
+    assert!(computer.borrow().shades.is_empty());
+}
+
+/// Two monitors under the default times, the right one with `rule`.
+fn two_monitors(rule: MonitorRule) -> Simulation {
+    let mut simulation = Simulation::new(with_rule(rule));
+    simulation.computer.borrow_mut().displays.push(RIGHT.into());
+    simulation.guard.connect(both());
+    simulation
+}
+
+fn with_rule(rule: MonitorRule) -> Protection {
+    let mut settings = defaults();
+    settings.monitors.insert(monitor(RIGHT), rule);
+    settings
+}
+
+fn both() -> [(String, MonitorId); 2] {
+    [LEFT, RIGHT].map(|display| (display.to_owned(), monitor(display)))
+}
+
+fn monitor(display: &str) -> MonitorId {
+    let id = format!("XEX-EXAMPLE-{}", display.to_uppercase());
+    id.parse().expect("a valid monitor ID")
+}
+
+#[test]
+fn a_monitor_goes_black_at_its_own_time_and_input_wakes_all() {
+    let mut simulation = two_monitors(MonitorRule::BlackAfterSeconds(10 * 60));
+    simulation.pass(6 * MINUTE);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+    assert!(
+        !simulation.computer.borrow().takes_keyboard,
+        "one can type on the display that is on"
+    );
+    simulation.pass(4 * MINUTE - 10 * SECOND);
+    assert!(simulation.black(LEFT) && simulation.dimmed(RIGHT));
+    simulation.pass(MINUTE);
+    assert!(simulation.is_black());
+    simulation.pass(20 * MINUTE);
+    assert_eq!(simulation.turned_off(), 1);
+
+    simulation.use_mouse();
+    simulation.pass(SECOND);
+    assert!(simulation.is_clear());
+}
+
+#[test]
+fn a_video_that_starts_while_one_monitor_is_black_keeps_the_other_on() {
+    let mut simulation = two_monitors(MonitorRule::BlackAfterSeconds(10 * 60));
+    simulation.pass(6 * MINUTE);
+    simulation.hold(&[video()]);
+    simulation.pass(60 * MINUTE);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+    assert_eq!(simulation.turned_off(), 0);
+}
+
+#[test]
+fn a_monitor_that_is_not_protected_stays_on_and_the_others_black() {
+    let mut simulation = two_monitors(MonitorRule::Unprotected);
+    simulation.pass(3 * 60 * MINUTE);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+    assert_eq!(simulation.turned_off(), 0);
+
+    simulation.computer.borrow_mut().session = Session::Locked;
+    simulation.pass(SECOND);
+    assert_eq!(simulation.turned_off(), 1, "nobody watches a locked one");
+}
+
+#[test]
+fn black_takes_the_place_of_off_when_a_monitor_is_to_stay_on() {
+    let mut simulation = two_monitors(MonitorRule::Unprotected);
+    let mut settings = with_rule(MonitorRule::Unprotected);
+    settings.black_after_seconds = None;
+    simulation.guard.configure(settings);
+    simulation.pass(29 * MINUTE);
+    assert!(simulation.is_clear());
+    simulation.pass(2 * MINUTE);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+}
+
+#[test]
+fn a_monitor_that_only_turns_off_shows_no_black_screen_before() {
+    let mut simulation = two_monitors(MonitorRule::OnlyOff);
+    simulation.pass(29 * MINUTE);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+    simulation.pass(2 * MINUTE);
+    assert_eq!(simulation.turned_off(), 1);
+}
+
+#[test]
+fn a_black_screen_on_request_leaves_the_monitors_on_that_never_show_one() {
+    let mut simulation = two_monitors(MonitorRule::Unprotected);
+    let ask = |simulation: &mut Simulation| {
+        let now = simulation.now();
+        simulation.guard.black_now(now);
+        simulation.next = now;
+        simulation.pass(5 * SECOND);
+    };
+    ask(&mut simulation);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+
+    simulation.use_mouse();
+    simulation.pass(SECOND);
+    simulation.computer.borrow_mut().displays = vec![RIGHT.to_owned()];
+    ask(&mut simulation);
+    assert!(simulation.is_black(), "there is no other to darken");
+}
+
+#[test]
+fn a_monitor_left_out_of_a_black_screen_on_request_stays_out_when_the_other_goes() {
+    let mut simulation = two_monitors(MonitorRule::Unprotected);
+    let now = simulation.now();
+    simulation.guard.black_now(now);
+    simulation.pass(5 * SECOND);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+    simulation.computer.borrow_mut().displays = vec![RIGHT.to_owned()];
+    simulation.pass(MINUTE);
+    assert!(simulation.clear(RIGHT));
+}
+
+#[test]
+fn a_monitor_that_only_turns_off_stays_on_beside_one_that_is_not_protected() {
+    let mut settings = with_rule(MonitorRule::Unprotected);
+    settings
+        .monitors
+        .insert(monitor(LEFT), MonitorRule::OnlyOff);
+    let mut simulation = two_monitors(MonitorRule::Unprotected);
+    simulation.guard.configure(settings);
+    simulation.pass(60 * MINUTE);
+    assert!(simulation.is_clear());
+    assert_eq!(simulation.turned_off(), 0);
+    assert!(matches!(
+        simulation.guard.status(simulation.now()),
+        Status::Ready { left_on: 2, .. }
+    ));
+}
+
+#[test]
+fn a_monitor_that_joins_black_ones_follows_its_own_rule_once_known() {
+    let mut simulation = Simulation::new(with_rule(MonitorRule::Unprotected));
+    simulation.pass(6 * MINUTE);
+    simulation.computer.borrow_mut().displays.push(RIGHT.into());
+    simulation.pass(SECOND / 2);
+    assert!(simulation.is_black(), "it is like any other at first");
+    simulation.guard.connect(both());
+    simulation.pass(SECOND / 2);
+    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
+}
+
+#[test]
+fn monitors_that_show_the_same_picture_are_protected_as_the_most_delicate_needs() {
+    let mut simulation = Simulation::new(with_rule(MonitorRule::Unprotected));
+    simulation
+        .guard
+        .connect(both().map(|(_, id)| (LEFT.to_owned(), id)));
+    simulation.pass(6 * MINUTE);
+    assert!(simulation.is_black());
+}
+
+#[test]
+fn the_status_tells_the_times_of_all_monitors() {
+    let ready = |simulation: &mut Simulation| {
+        simulation.pass(SECOND);
+        match simulation.guard.status(simulation.now()) {
+            Status::Ready {
+                black,
+                off,
+                left_on,
+                ..
+            } => (black, off, left_on),
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut own = two_monitors(MonitorRule::BlackAfterSeconds(10 * 60));
+    assert_eq!(
+        ready(&mut own),
+        (vec![5 * MINUTE, 10 * MINUTE], Some(30 * MINUTE), 0)
+    );
+    let mut left_on = two_monitors(MonitorRule::Unprotected);
+    assert_eq!(ready(&mut left_on), (vec![5 * MINUTE], None, 1));
 }

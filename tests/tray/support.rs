@@ -10,7 +10,7 @@ use monitor_automation::{
     profile::ProfilesFileError,
     protection::{
         App, AppId, Protection,
-        guard::{Session, System},
+        guard::{Session, Shade, System},
         policy::Holder,
         protector::{Protector, Timer},
     },
@@ -547,14 +547,12 @@ impl System for Guarded {
         false
     }
 
-    fn dim(&mut self, _: f32) {}
-
-    fn cover(&mut self, opacity: f32) {
-        self.cover.set(Some(opacity));
+    fn displays(&mut self) -> Vec<String> {
+        vec!["SYNTHETIC".to_owned()]
     }
 
-    fn uncover(&mut self) {
-        self.cover.set(None);
+    fn shade(&mut self, shades: &[Shade], _: bool) {
+        self.cover.set(shades.first().map(|shade| shade.opacity));
     }
 
     fn turn_off(&mut self) {}

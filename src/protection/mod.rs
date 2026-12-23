@@ -6,10 +6,12 @@
 //! [`protector`] that runs it are portable. The tray app's native modules
 //! watch the system and act on it.
 
+mod displays;
 pub mod guard;
 pub mod policy;
 pub mod protector;
 
+use crate::identity::MonitorId;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -20,7 +22,7 @@ pub const MIN_DELAY_SECONDS: u32 = 10;
 #[serde(deny_unknown_fields)]
 pub struct Protection {
     pub enabled: bool,
-    /// When every display shows black, which wakes at once.
+    /// When a display shows black, which wakes at once.
     pub black_after_seconds: Option<u32>,
     /// When the displays turn off, which lets a panel run its own care.
     pub off_after_seconds: Option<u32>,
@@ -28,6 +30,10 @@ pub struct Protection {
     pub other_apps: OtherApps,
     /// The apps with a rule of their own.
     pub apps: BTreeMap<AppId, AppRule>,
+    /// The monitors with a rule of their own. Left out of the file while
+    /// there are none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub monitors: BTreeMap<MonitorId, MonitorRule>,
 }
 
 impl Default for Protection {
@@ -38,6 +44,7 @@ impl Default for Protection {
             off_after_seconds: Some(30 * 60),
             other_apps: OtherApps::WhenWatching,
             apps: BTreeMap::new(),
+            monitors: BTreeMap::new(),
         }
     }
 }
@@ -58,11 +65,29 @@ impl Protection {
         self.off_after_seconds.map(seconds)
     }
 
-    /// When the first of the two happens.
-    #[must_use]
-    pub fn first_after(&self) -> Option<Duration> {
-        self.black_after().into_iter().chain(self.off_after()).min()
+    /// The delays set, whatever for.
+    pub fn delays(&self) -> impl Iterator<Item = u32> {
+        let own = self.monitors.values().filter_map(|rule| match rule {
+            MonitorRule::BlackAfterSeconds(delay) => Some(*delay),
+            MonitorRule::OnlyOff | MonitorRule::Unprotected => None,
+        });
+        [self.black_after_seconds, self.off_after_seconds]
+            .into_iter()
+            .flatten()
+            .chain(own)
     }
+}
+
+/// How a monitor differs from the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MonitorRule {
+    /// It goes black after a time of its own.
+    BlackAfterSeconds(u32),
+    /// It never shows black, but turns off with the others.
+    OnlyOff,
+    /// It stays on, and so no display turns off, since the system only turns
+    /// off all of them.
+    Unprotected,
 }
 
 fn seconds(seconds: u32) -> Duration {

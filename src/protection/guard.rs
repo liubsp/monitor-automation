@@ -3,9 +3,14 @@
 
 use super::{
     App, Protection,
+    displays::Displays,
     policy::{Holder, allows},
 };
-use std::time::{Duration, Instant, SystemTime};
+use crate::identity::MonitorId;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant, SystemTime},
+};
 
 /// How long before it goes black the screen dims, for somebody who reads to
 /// move the mouse. A delay shorter than twice this dims halfway.
@@ -51,17 +56,28 @@ pub trait System {
     fn holders(&mut self, settings: &Protection) -> Vec<Holder>;
     fn session(&self) -> Session;
     fn displays_asleep(&self) -> bool;
-    /// Darkens every display, from 0, clear, to 1, black, and lets the keyboard
-    /// and the mouse through.
-    fn dim(&mut self, opacity: f32);
-    /// Covers every display with black, from 0, clear, to 1, opaque. Takes
-    /// the keyboard, so that the key that wakes the screen types nothing.
-    fn cover(&mut self, opacity: f32);
-    fn uncover(&mut self);
+    /// The displays in use, by the name of the source that
+    /// [`Connection`](crate::monitor::Connection) gives.
+    fn displays(&mut self) -> Vec<String>;
+    /// Darkens these displays and leaves every other one clear. `keyboard`
+    /// takes the keyboard, so that the key that wakes the screen types
+    /// nothing.
+    fn shade(&mut self, shades: &[Shade], keyboard: bool);
     fn turn_off(&mut self);
     /// Keeps the computer itself from sleeping, or lets it again. An app that
     /// asks for the screen to stay on relies on that, too.
     fn keep_awake(&mut self, awake: bool);
+}
+
+/// How dark a display is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shade {
+    pub display: String,
+    /// From 0, clear, to 1, black.
+    pub opacity: f32,
+    /// It goes black, and takes the clicks on it. One that is only dimmed as
+    /// a warning lets them through.
+    pub black: bool,
 }
 
 /// What the guard is up to, for the popup.
@@ -75,8 +91,11 @@ pub enum Status {
     KeptOn(Vec<String>),
     /// What happens after how long without input.
     Ready {
-        black: Option<Duration>,
+        /// When displays go black, soonest first.
+        black: Vec<Duration>,
         off: Option<Duration>,
+        /// How many displays aren't protected.
+        left_on: usize,
         /// Apps that ask for the screen to stay on in vain.
         ignored: Vec<String>,
     },
@@ -89,13 +108,37 @@ pub struct SeenApp {
     pub asks_now: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    Quiet,
+    /// Somebody asked for it. `every` display goes black when none was one
+    /// that shows black.
+    Asked {
+        every: bool,
+    },
+}
+
+/// Some displays are black, or on their way to it.
 struct Blackout {
-    since: Instant,
-    /// How dark the screen was before.
-    from: f32,
+    why: Why,
     /// Only input after this ends it.
     wakes_from: Instant,
     turned_off: Option<Instant>,
+    displays: BTreeMap<String, Fade>,
+}
+
+#[derive(Clone, Copy)]
+struct Fade {
+    since: Instant,
+    /// How dark the display was before.
+    from: f32,
+}
+
+impl Fade {
+    fn opacity(self, now: Instant) -> f32 {
+        let faded = now.saturating_duration_since(self.since).as_secs_f32() / FADE.as_secs_f32();
+        self.from + (1.0 - self.from) * faded.min(1.0)
+    }
 }
 
 pub struct Guard {
@@ -112,9 +155,12 @@ pub struct Guard {
     /// may, or the protection being off.
     kept_on: Option<Instant>,
     paused_until: Option<Instant>,
-    /// The screen is dimmed, as a warning.
-    dimmed: bool,
+    displays: Displays,
+    /// The displays that are dimmed as a warning, and how much.
+    dimmed: BTreeMap<String, f32>,
     blackout: Option<Blackout>,
+    /// Whether any display is darkened.
+    shaded: bool,
 }
 
 impl Guard {
@@ -130,8 +176,10 @@ impl Guard {
             ticked: None,
             kept_on: None,
             paused_until: None,
-            dimmed: false,
+            displays: Displays::default(),
+            dimmed: BTreeMap::new(),
             blackout: None,
+            shaded: false,
         }
     }
 
@@ -140,6 +188,11 @@ impl Guard {
             self.settings = settings;
             self.looked = None;
         }
+    }
+
+    /// Takes the monitors just listed, each with the source it is shown on.
+    pub fn connect(&mut self, monitors: impl IntoIterator<Item = (String, MonitorId)>) {
+        self.displays.connect(monitors);
     }
 
     /// Looks at the computer and acts. Returns when to do so again.
@@ -161,46 +214,150 @@ impl Guard {
         if self.paused_until.is_some_and(|until| now >= until) {
             self.paused_until = None;
         }
-        if self.blackout.is_some() {
-            return self.tick_black(now);
-        }
-        let first = match self.settings.first_after() {
-            Some(first) if self.settings.enabled && self.paused_until.is_none() => first,
-            _ => {
-                self.undim();
-                self.kept_on = Some(now);
+        if let Some(blackout) = &self.blackout {
+            let can_wake = now.saturating_duration_since(blackout.wakes_from);
+            if self.system.idle() < can_wake {
+                self.wake();
                 return WATCH;
             }
-        };
-        let warn = first - WARNING.min(first / 2);
+        }
+        self.displays.in_use = self.system.displays();
+        let next = self.darken(now);
+        self.shade(now);
+        next.min(self.tick_black(now))
+    }
+
+    /// Dims and blackens the displays whose time has come. Returns when the
+    /// next one is due.
+    fn darken(&mut self, now: Instant) -> Duration {
+        let plan = self.displays.plan(&self.settings);
+        // A display that joins black ones is black at once.
+        let undimmed = if self.is_black() { 1.0 } else { 0.0 };
+        if let Some(blackout) = &mut self.blackout {
+            for (display, first) in &plan.displays {
+                let darkens = match blackout.why {
+                    Why::Quiet => first.is_some(),
+                    Why::Asked { every } => {
+                        every || self.displays.shows_black(display, &self.settings)
+                    }
+                };
+                if !darkens {
+                    // It turned out to be a monitor that is to stay on.
+                    blackout.displays.remove(display);
+                } else if blackout.why != Why::Quiet && self.displays.in_use.contains(display) {
+                    let fade = Fade {
+                        since: now,
+                        from: undimmed,
+                    };
+                    blackout.displays.entry(display.clone()).or_insert(fade);
+                }
+            }
+            if blackout.displays.is_empty() && !self.displays.in_use.is_empty() {
+                self.wake();
+            }
+        }
+        let active = self.settings.enabled && self.paused_until.is_none();
+        // The displays still to darken, with when they dim and go black.
+        let waiting = plan
+            .displays
+            .into_iter()
+            .filter(|(display, _)| active && self.fade(display).is_none())
+            .filter_map(|(display, first)| {
+                let first = first?;
+                Some((display, first - WARNING.min(first / 2), first))
+            })
+            .collect::<Vec<_>>();
+        let dimmed = std::mem::take(&mut self.dimmed);
+        if waiting.is_empty() {
+            if self.blackout.is_none() {
+                self.kept_on = Some(now);
+            }
+            return WATCH;
+        }
         if self.looked.is_none_or(|looked| now - looked >= WATCH) {
             self.look(now);
         }
         let mut quiet = self.quiet(now);
-        if quiet >= first || (quiet >= warn && !self.dimmed) {
+        let due = waiting.iter().any(|(display, warn, first)| {
+            quiet >= *first || (quiet >= *warn && !dimmed.contains_key(display))
+        });
+        if due {
             // An app may have begun to keep the screen on since the last look.
             self.look(now);
             quiet = self.quiet(now);
         }
-        if quiet >= first {
-            self.begin(now, now);
-            return self.tick_black(now);
+        let mut next = WATCH;
+        for (display, warn, first) in waiting {
+            if quiet >= first {
+                let from = dimmed.get(&display).copied().unwrap_or(undimmed);
+                self.begin(now, Why::Quiet)
+                    .insert(display, Fade { since: now, from });
+            } else if quiet >= warn {
+                let shown = (quiet - warn).as_secs_f32() / DIM_FADE.as_secs_f32();
+                self.dimmed.insert(display, DIM * shown.min(1.0));
+                let step = if shown < 1.0 { FADE_STEP } else { WAKE_CHECK };
+                next = next.min(first - quiet).min(step);
+            } else {
+                next = next.min(warn - quiet);
+            }
         }
-        if quiet < warn {
-            self.undim();
-            return (warn - quiet).min(WATCH);
-        }
-        self.dimmed = true;
-        let shown = (quiet - warn).as_secs_f32() / DIM_FADE.as_secs_f32();
-        self.system.dim(DIM * shown.min(1.0));
-        let next = if shown < 1.0 { FADE_STEP } else { WAKE_CHECK };
-        (first - quiet).min(next)
+        next
     }
 
-    /// Covers the screen at once, whatever keeps it on.
+    /// Shows the displays as dark as they now are.
+    fn shade(&mut self, now: Instant) {
+        let in_use = &self.displays.in_use;
+        let shades = in_use
+            .iter()
+            .filter_map(|display| {
+                let (opacity, black) = match self.fade(display) {
+                    Some(fade) => (fade.opacity(now), true),
+                    None => (*self.dimmed.get(display)?, false),
+                };
+                Some(Shade {
+                    display: display.clone(),
+                    opacity,
+                    black,
+                })
+            })
+            .collect::<Vec<_>>();
+        if shades.is_empty() {
+            self.clear();
+            return;
+        }
+        // While a display stays on, somebody may type there.
+        let keyboard = in_use.iter().all(|display| self.fade(display).is_some());
+        self.system.shade(&shades, keyboard);
+        self.shaded = true;
+    }
+
+    fn clear(&mut self) {
+        if std::mem::take(&mut self.shaded) {
+            self.system.shade(&[], false);
+        }
+    }
+
+    fn fade(&self, display: &str) -> Option<Fade> {
+        self.blackout.as_ref()?.displays.get(display).copied()
+    }
+
+    fn is_black(&self) -> bool {
+        self.blackout
+            .as_ref()
+            .is_some_and(|blackout| !blackout.displays.is_empty())
+    }
+
+    /// Covers the screen at once, whatever keeps it on, but for the monitors
+    /// that never show black.
     pub fn black_now(&mut self, now: Instant) {
         if self.blackout.is_none() {
-            self.begin(now, now + SETTLE);
+            self.displays.in_use = self.system.displays();
+            let every = !self
+                .displays
+                .in_use
+                .iter()
+                .any(|display| self.displays.shows_black(display, &self.settings));
+            self.begin(now + SETTLE, Why::Asked { every });
         }
     }
 
@@ -214,7 +371,13 @@ impl Guard {
 
     #[must_use]
     pub fn status(&self, now: Instant) -> Status {
-        if !self.settings.enabled || self.settings.first_after().is_none() {
+        let plan = self.displays.plan(&self.settings);
+        let mut black = plan
+            .displays
+            .iter()
+            .filter_map(|(_, first)| *first)
+            .collect::<Vec<_>>();
+        if !self.settings.enabled || (black.is_empty() && plan.left_on == 0) {
             return Status::Off;
         }
         if let Some(until) = self.paused_until {
@@ -231,12 +394,13 @@ impl Guard {
         if self.holders.iter().any(|it| allows(&self.settings, it)) {
             return Status::KeptOn(names(true));
         }
+        black.retain(|black| plan.off.is_none_or(|off| *black < off));
+        black.sort_unstable();
+        black.dedup();
         Status::Ready {
-            black: self
-                .settings
-                .black_after()
-                .filter(|black| self.settings.off_after().is_none_or(|off| *black < off)),
-            off: self.settings.off_after(),
+            black,
+            off: plan.off,
+            left_on: plan.left_on,
             ignored: names(false),
         }
     }
@@ -284,46 +448,37 @@ impl Guard {
             .map_or(idle, |kept| idle.min(now.saturating_duration_since(kept)))
     }
 
-    fn begin(&mut self, now: Instant, wakes_from: Instant) {
-        (self.log)(&format!(
-            "protection: the screen goes black; apps: {:?}",
-            self.holders
-        ));
-        self.blackout = Some(Blackout {
-            since: now,
-            from: if std::mem::take(&mut self.dimmed) {
-                DIM
-            } else {
-                0.0
-            },
+    /// Begins a black screen, unless there is one. Returns the displays that
+    /// show it.
+    fn begin(&mut self, wakes_from: Instant, why: Why) -> &mut BTreeMap<String, Fade> {
+        if self.blackout.is_none() {
+            (self.log)(&format!(
+                "protection: the screen goes black; apps: {:?}",
+                self.holders
+            ));
+        }
+        let blackout = self.blackout.get_or_insert_with(|| Blackout {
+            why,
             wakes_from,
             turned_off: None,
+            displays: BTreeMap::new(),
         });
+        &mut blackout.displays
     }
 
+    /// Turns the displays off once it is time.
     fn tick_black(&mut self, now: Instant) -> Duration {
         let Some(blackout) = &self.blackout else {
             return WATCH;
         };
-        let (since, from, turned_off) = (blackout.since, blackout.from, blackout.turned_off);
-        let can_wake = now.saturating_duration_since(blackout.wakes_from);
-        if self.system.idle() < can_wake {
-            self.wake();
-            return WATCH;
-        }
-        let shown = now.saturating_duration_since(since);
-        if shown < FADE {
-            let faded = shown.as_secs_f32() / FADE.as_secs_f32();
-            self.system.cover(from + (1.0 - from) * faded);
+        let turned_off = blackout.turned_off;
+        if blackout.displays.values().any(|it| it.opacity(now) < 1.0) {
             return FADE_STEP;
         }
-        // Each time, so that a display that joins is covered too.
-        self.system.cover(1.0);
+        let off = self.displays.plan(&self.settings).off;
+        // Nobody watches a locked computer, nor a monitor that is to stay on.
         let off_due = self.system.session() == Session::Locked
-            || self
-                .settings
-                .off_after()
-                .is_some_and(|off| self.quiet(now) >= off);
+            || off.is_some_and(|off| self.quiet(now) >= off);
         if off_due
             && turned_off.is_none_or(|at| now - at >= OFF_AGAIN)
             && !self.system.displays_asleep()
@@ -339,27 +494,25 @@ impl Guard {
             .blackout
             .as_ref()
             .is_some_and(|it| it.turned_off.is_some());
-        if off && self.looked.is_none_or(|looked| now - looked >= WATCH) {
-            self.looked = Some(now);
-            self.holders = self.system.holders(&self.settings);
-            let asked = self.holders.iter().any(|holder| holder.asks);
-            self.system.keep_awake(asked);
+        if off {
+            if self.looked.is_none_or(|looked| now - looked >= WATCH) {
+                self.looked = Some(now);
+                self.holders = self.system.holders(&self.settings);
+            }
+            if self.looked == Some(now) {
+                let asked = self.holders.iter().any(|holder| holder.asks);
+                self.system.keep_awake(asked);
+            }
         }
         WAKE_CHECK
     }
 
-    fn undim(&mut self) {
-        if std::mem::take(&mut self.dimmed) {
-            self.system.uncover();
-        }
-    }
-
     /// Brings the screen back, if it is dimmed or black.
     fn wake(&mut self) {
-        self.undim();
+        self.dimmed.clear();
+        self.clear();
         if self.blackout.take().is_some() {
             self.kept_on = None;
-            self.system.uncover();
             self.system.keep_awake(false);
             (self.log)("protection: the screen wakes");
         }

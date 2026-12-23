@@ -1,14 +1,14 @@
-//! Black windows over every display.
+//! Black windows over the displays, one each.
 
 use super::private_function;
-use crate::tray::macos::main_thread;
+use crate::{backend::macos::source_name, protection::guard::Shade, tray::macos::main_thread};
 use objc2::{MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSEvent, NSPanel, NSScreen, NSWindowCollectionBehavior,
     NSWindowStyleMask,
 };
 use objc2_core_foundation::CFString;
-use objc2_foundation::{NSObjectProtocol, NSRect};
+use objc2_foundation::{NSNumber, NSObjectProtocol, NSRect, ns_string};
 use std::{
     ffi::c_void,
     mem::transmute,
@@ -71,6 +71,7 @@ impl CoverPanel {
         panel.setOpaque(false);
         panel.setHasShadow(false);
         panel.setAlphaValue(0.0);
+        panel.setIgnoresMouseEvents(true);
         // Above everything, the menu bar and full-screen apps included, and
         // there also while this app is hidden.
         // SAFETY: the call has no requirements.
@@ -88,73 +89,87 @@ impl CoverPanel {
     }
 }
 
-/// What becomes of the keys and clicks while the cover shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Input {
-    /// They go on to the apps.
-    #[default]
-    Passes,
-    Stops,
+/// A display in use.
+pub struct Display {
+    /// What [`Connection`](crate::monitor::Connection) calls its source.
+    pub source: String,
+    area: NSRect,
+}
+
+pub fn displays() -> Vec<Display> {
+    NSScreen::screens(main_thread())
+        .iter()
+        .filter_map(|screen| {
+            let description = screen.deviceDescription();
+            let id = description.objectForKey(ns_string!("NSScreenNumber"))?;
+            Some(Display {
+                source: source_name(id.downcast_ref::<NSNumber>()?.as_u32()),
+                area: screen.frame(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Default)]
 pub struct Cover {
-    input: Input,
-    panels: Vec<(NSRect, Retained<CoverPanel>)>,
+    panels: Vec<(Display, Retained<CoverPanel>)>,
+    has_keyboard: bool,
     cursor_hidden: bool,
 }
 
 impl Cover {
-    /// Covers the displays there are now, clear at 0 and black at 1.
-    pub fn show(&mut self, opacity: f32, input: Input) {
-        let screens = NSScreen::screens(main_thread())
-            .iter()
-            .map(|screen| screen.frame())
-            .collect::<Vec<_>>();
-        let new = !self.panels.iter().map(|(frame, _)| frame).eq(&screens);
-        if new {
-            let old = std::mem::take(&mut self.panels);
-            self.panels = screens
-                .into_iter()
-                .map(|screen| (screen, CoverPanel::over(screen)))
-                .collect();
-            for (_, panel) in &self.panels {
-                panel.setAlphaValue(opacity.into());
+    /// Darkens these displays and uncovers the others. The keys stop here
+    /// with `keyboard`.
+    pub fn show(&mut self, shades: &[Shade], keyboard: bool) {
+        let mut old = std::mem::take(&mut self.panels);
+        let mut added = false;
+        for display in displays() {
+            let Some(shade) = shades.iter().find(|it| it.display == display.source) else {
+                continue;
+            };
+            let same = |(covered, _): &(Display, _)| {
+                covered.source == display.source && covered.area == display.area
+            };
+            let panel = match old.iter().position(same) {
+                Some(index) => old.swap_remove(index).1,
+                None => {
+                    added = true;
+                    CoverPanel::over(display.area)
+                }
+            };
+            let opacity = f64::from(shade.opacity);
+            if panel.alphaValue() != opacity {
+                panel.setAlphaValue(opacity);
+            }
+            if panel.ignoresMouseEvents() == shade.black {
+                panel.setIgnoresMouseEvents(!shade.black);
+            }
+            if !panel.isVisible() {
                 panel.orderFrontRegardless();
             }
-            for (_, panel) in old {
-                panel.orderOut(None);
-            }
+            self.panels.push((display, panel));
         }
-        if new || input != self.input {
-            self.input = input;
-            for (_, panel) in &self.panels {
-                panel.setIgnoresMouseEvents(input == Input::Passes);
-            }
-            if input == Input::Stops
-                && let Some((_, panel)) = self.panels.first()
-            {
-                panel.makeKeyWindow();
-            }
-        }
-        for (_, panel) in &self.panels {
-            if panel.alphaValue() != f64::from(opacity) {
-                panel.setAlphaValue(opacity.into());
-            }
-        }
-        if opacity >= 1.0 && !self.cursor_hidden {
-            self.cursor_hidden = true;
-            hide_cursor();
-        }
-    }
-
-    pub fn hide(&mut self) {
-        if std::mem::take(&mut self.cursor_hidden) {
-            // SAFETY: the calls have no requirements.
-            unsafe { CGDisplayShowCursor(CGMainDisplayID()) };
-        }
-        for (_, panel) in self.panels.drain(..) {
+        for (_, panel) in old {
             panel.orderOut(None);
+        }
+        if keyboard
+            && (added || !self.has_keyboard)
+            && let Some((_, panel)) = self.panels.first()
+        {
+            panel.makeKeyWindow();
+        }
+        self.has_keyboard = keyboard;
+        // Also while another display stays on: at rest on a black one, the
+        // cursor would wear it.
+        let hide = shades.iter().any(|it| it.black && it.opacity >= 1.0);
+        if hide != self.cursor_hidden {
+            self.cursor_hidden = hide;
+            if hide {
+                hide_cursor();
+            } else {
+                // SAFETY: the calls have no requirements.
+                unsafe { CGDisplayShowCursor(CGMainDisplayID()) };
+            }
         }
     }
 }

@@ -8,15 +8,11 @@ mod cover;
 
 pub use apps::running_apps;
 
-use self::{
-    assertions::Assertions,
-    controllers::Controllers,
-    cover::{Cover, Input},
-};
+use self::{assertions::Assertions, controllers::Controllers, cover::Cover};
 use crate::{
     protection::{
         App, Protection,
-        guard::{Session, System},
+        guard::{Session, Shade, System},
         policy::{Holder, names_playback},
         protector::Timer,
     },
@@ -179,16 +175,15 @@ impl System for MacSystem {
         unsafe { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
     }
 
-    fn dim(&mut self, opacity: f32) {
-        self.cover.show(opacity, Input::Passes);
+    fn displays(&mut self) -> Vec<String> {
+        cover::displays()
+            .into_iter()
+            .map(|display| display.source)
+            .collect()
     }
 
-    fn cover(&mut self, opacity: f32) {
-        self.cover.show(opacity, Input::Stops);
-    }
-
-    fn uncover(&mut self) {
-        self.cover.hide();
+    fn shade(&mut self, shades: &[Shade], keyboard: bool) {
+        self.cover.show(shades, keyboard);
     }
 
     /// `pmset` puts the displays to sleep whatever keeps them on; macOS has
