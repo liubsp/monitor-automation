@@ -24,6 +24,8 @@ These modules contain no platform code and serve both programs:
   screen on, `guard` when the screen goes black, turns off and wakes, and
   `protector` runs the guard on a timer. They see the computer only through the
   `System` trait, so tests run them on a simulated one with its own clock.
+  Displays go by their source name there; the coordinator tells the guard
+  which monitor each one shows, from the worker's last listing.
 
 `backend::windows` finds monitors through the Windows display topology and
 the physical-monitor API, and talks DDC/CI through Windows calls. No other
@@ -84,8 +86,8 @@ event handler for the hotkeys. No panic or error leaves any of them. On macOS th
 gives the focus back to the app used before once none of its windows has it.
 
 `tray::macos::protection` and `tray::windows::protection` implement `System`:
-the idle time, the apps that keep the screen on, black windows over every
-display, and turning the displays off. macOS lists the power assertions of every
+the idle time, the apps that keep the screen on, a black window over each
+display to darken, and turning the displays off. macOS lists the power assertions of every
 process, which name the app and tell who plays sound. Windows says only that
 some app asked, so `protection::policy` infers which from what is full screen,
 sounds and runs. macOS has no public call to turn displays off or to hide the

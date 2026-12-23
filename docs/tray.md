@@ -67,6 +67,8 @@ Settings has one section per connected monitor, with:
   the command line, such as `Desk` or `Living room`. A monitor has at most
   one alias. If a name can't be used, for example because another monitor
   already has it, Save says why on that row and keeps your edits.
+- **OLED protection**, while it is on: whether this monitor differs from the
+  others; see [One monitor unlike the others](#one-monitor-unlike-the-others).
 - **Shortcut** rows, one per input. Select the pencil to record a shortcut
   and the cross to clear it.
 
@@ -132,8 +134,33 @@ still reading, move the mouse or press a key: the screen brightens again, the
 time starts anew, and the key or click works as usual. A time under a minute
 dims halfway through.
 
-Both apply to every connected display. A locked computer's screen can't be
-covered, so it turns off at the time for the black screen.
+Both apply to every connected display, unless you set one apart. A locked
+computer's screen can't be covered, so it turns off at the time for the black
+screen.
+
+### One monitor unlike the others
+
+Each monitor's own section in Settings has an **OLED protection** choice:
+
+- **Same as above**: it follows the settings for all monitors.
+- **Black after** a time of its own. If the displays turn off sooner, so does
+  it.
+- **Only turn off**: it shows no black screen, but turns off when the others do.
+- **Not protected**: it stays on.
+
+macOS and Windows turn all displays off together. So while a monitor that isn't
+protected is connected, none turns off, and one set to only turn off stays on
+as well. The others stay black instead, at the time for turning off if the
+black screen is set to **Never**. That rests an OLED panel just as well but
+doesn't let it refresh itself. Only a locked computer turns them all off.
+
+Monitors that mirror each other show one picture, so if one of them is to go
+black, all do.
+
+Time counts for the whole computer: while you use one monitor, or an app may
+keep the screen on, none goes dark. While one is black and another is on, your
+next input still brings all of them back, but a key press goes to the app you
+use, as only a click on the black screen is held back.
 
 ### Apps that keep the screen on
 
@@ -163,7 +190,8 @@ in an open window then keeps the screen on, block the music player.
 
 The popup says when the screen will go dark, or which app keeps it on, and
 which it ignores. **Black screen now** darkens the screen until you next use
-the computer, whatever keeps it on. **Pause for an hour** stops the protection
+the computer, whatever keeps it on, but leaves alone the monitors set to only
+turn off or not to be protected, unless there is no other. **Pause for an hour** stops the protection
 for that long, or until the app restarts.
 
 The computer itself sleeps when it would have before. Downloads, music and

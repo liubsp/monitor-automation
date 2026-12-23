@@ -70,6 +70,9 @@ Once OLED protection is changed in Settings, the file also has a section for it:
         apps: {
             "com.example.meeting": (name: "Example Meeting", access: Allow),
         },
+        monitors: {
+            "XEX-EXAMPLE-32U-0002": Unprotected,
+        },
     ),
 ```
 
@@ -83,6 +86,10 @@ Once OLED protection is changed in Settings, the file also has a section for it:
   identifier, or the name of a command-line tool; on Windows it is the
   program's file name in lower case, such as `player.exe`. `name` is only
   shown.
+- `monitors` maps the stable ID of a monitor that differs from the others to
+  `BlackAfterSeconds(600)`, with a time of at least 10 seconds, `OnlyOff` or
+  `Unprotected`. It is left out while there is none. See
+  [One monitor unlike the others](tray.md#one-monitor-unlike-the-others).
 
 Writes go to a temporary file first and then replace `config.ron`, so a
 failed write leaves the old file intact.
