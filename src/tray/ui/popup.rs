@@ -1,5 +1,5 @@
-//! The tray popup's view: each monitor with its inputs, then OLED protection,
-//! the switch that keeps the computer awake, Settings and Exit.
+//! The tray popup's view: each monitor with its inputs, then the switch that
+//! keeps the computer awake, Settings and Exit.
 
 mod macos;
 
@@ -13,7 +13,6 @@ use crate::{
     tray::{
         coordinator::KeepAwake,
         popup_view::{InputRow, MessageKind, MonitorSection, Note, PopupContent, SectionBody},
-        protection_view::ProtectionSection,
         wording,
     },
 };
@@ -25,10 +24,6 @@ pub enum PopupAction {
         monitor: MonitorId,
         input: Input,
     },
-    /// Shows a black screen until the next input.
-    BlackNow,
-    PauseProtection,
-    ResumeProtection,
     /// Keeps the computer from sleeping, or lets it again.
     KeepAwake(bool),
     OpenSettings,
@@ -53,12 +48,11 @@ pub fn show(
     ui: &mut Ui<'_>,
     look: &Look,
     content: &PopupContent,
-    protection: Option<&ProtectionSection>,
     awake: &KeepAwake,
     focus_first: &mut bool,
 ) -> PopupOutput {
     if look.layout == Layout::Mac {
-        return macos::show(ui, look, content, protection, awake, focus_first);
+        return macos::show(ui, look, content, awake, focus_first);
     }
     let mut output = PopupOutput::default();
     ui.column().fill().children(|ui| {
@@ -69,8 +63,6 @@ pub fn show(
                 .gap(look.space.s)
                 .children_with_response(|ui| {
                     let chosen = body_content(ui, look, content, focus_first);
-                    let chosen = chosen
-                        .or(protection.and_then(|section| protection_card(ui, look, section)));
                     let card = components::card(look, &ui.theme()).p(look.space.xs);
                     let switched = ui
                         .container(card)
@@ -118,47 +110,6 @@ fn body_content(
     }
 }
 
-fn protection_card(
-    ui: &mut Ui<'_>,
-    look: &Look,
-    section: &ProtectionSection,
-) -> Option<PopupAction> {
-    let theme = ui.theme();
-    let card = components::card(look, &theme).p(look.space.xs);
-    ui.container(card).children(|ui| {
-        protection_heading(ui, look, section);
-        ui.row().w_fill().children(|ui| {
-            let mut chosen = None;
-            for (text, action) in protection_actions(section) {
-                if ui.button(text).ghost().clicked() {
-                    chosen = Some(action);
-                }
-            }
-            chosen
-        })
-    })
-}
-
-fn protection_heading(ui: &mut Ui<'_>, look: &Look, section: &ProtectionSection) {
-    let secondary = look.palette(&ui.theme()).text_secondary;
-    ui.column()
-        .w_fill()
-        .px(look.space.s)
-        .py(look.space.xs)
-        .children(|ui| {
-            ui.text("OLED protection").font_semibold().w_fill();
-            for line in [Some(&section.text), section.detail.as_ref()]
-                .into_iter()
-                .flatten()
-            {
-                ui.text(line)
-                    .text_size(look.text.caption)
-                    .text_color(secondary)
-                    .w_fill();
-            }
-        });
-}
-
 fn keep_awake_row(ui: &mut Ui<'_>, look: &Look, awake: &KeepAwake) -> Option<PopupAction> {
     let palette = *look.palette(&ui.theme());
     let mut on = awake.on;
@@ -192,17 +143,6 @@ fn keep_awake_row(ui: &mut Ui<'_>, look: &Look, awake: &KeepAwake) -> Option<Pop
                 .changed()
         })
         .then_some(PopupAction::KeepAwake(on))
-}
-
-fn protection_actions(section: &ProtectionSection) -> [(&'static str, PopupAction); 2] {
-    [
-        ("Black screen now", PopupAction::BlackNow),
-        if section.paused {
-            ("Resume protection", PopupAction::ResumeProtection)
-        } else {
-            ("Pause for an hour", PopupAction::PauseProtection)
-        },
-    ]
 }
 
 /// A message in place of the monitors, with a spinner when there is no icon.

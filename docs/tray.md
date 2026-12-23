@@ -33,8 +33,7 @@ The popup has one section per connected monitor:
   link to **Display settings**, where you can turn it on. It has no rows.
 
 **Settings** opens the Settings window. **Exit** ends the app. Above them is the
-switch that [keeps the computer awake](#keep-the-computer-awake) and, while
-[OLED protection](#oled-protection) is on, its section.
+switch that [keeps the computer awake](#keep-the-computer-awake).
 
 ### Current input
 
@@ -206,45 +205,39 @@ ones that fill the screen, or play sound in a window that isn't minimized,
 count as asking, and so do those you allowed or blocked while they run. If music
 in an open window then keeps the screen on, block the music player.
 
-### In the popup
-
-The popup says when the screen will go dark, or which app keeps it on, and
-which it ignores. **Black screen now** darkens the screen until you next use
-the computer, whatever keeps it on, but leaves alone the monitors set to only
-turn off or not to be protected, unless there is no other. **Pause for an
-hour** stops the protection for that long, or until the app restarts or you
-choose **Resume protection**, which takes its place.
+### What goes on behind the black screen
 
 The computer itself sleeps when it would have before, unless you
-[keep it awake](#keep-the-computer-awake). Downloads, music and
-long tasks go on behind the black screen, and while an app asks to keep the
-screen on, the computer stays awake behind a display that is off, too. If
-something turns the displays on again while nobody uses the computer, the app
-turns them off again, at most once a minute.
+[keep it awake](#keep-the-computer-awake). Downloads, music and long tasks go on
+behind the black screen, and while an app asks to keep the screen on, the
+computer stays awake behind a display that is off, too. If something turns the
+displays on again while nobody uses the computer, the app turns them off again,
+at most once a minute.
 
 ### If the screen goes dark at the wrong time, or never
-
-The section in the popup says what the app waits for:
-
-- **There is no such section**: the protection is off, or both times are
-  **Never**. A change in Settings counts only after **Save**.
-- **Kept on by** an app: if it shouldn't, set the app to **Block** in Settings.
-- **An app keeps the screen on**, on Windows: some app asks, and Windows doesn't
-  say which. Set **What keeps the screen on** to **Video, calls and games**.
-- **Paused**: choose **Resume protection**.
-- **No monitor in use is protected**: each one is set to **Not protected**, or
-  its settings leave it nothing to do. A monitor that only turns off, for
-  example, stays on while another in use is **Not protected**.
-- **It gives a time, but the screen stays on past it**: something counts as use,
-  such as a program that types or clicks, a held game controller, or, on
-  Windows, a tool that moves the mouse.
-
-If the screen goes black but the displays never turn off, **Turn the display
-off** is **Never**, or a monitor in use is set to **Not protected**.
 
 If the screen goes dark during a video, a call or a game, set that app to
 **Allow**. On Windows, a game in a borderless window counts by itself only while
 it plays sound.
+
+If the screen never goes dark:
+
+- Check that the protection is on, that not both times are **Never**, and that
+  you chose **Save**.
+- See which apps ask to keep the screen on now: Settings lists them under **What
+  keeps the screen on**. Set one that shouldn't to **Block**. On Windows, some
+  app may ask without Windows saying which. **What keeps the screen on** then
+  shouldn't be **All but apps blocked below**.
+- With **Video, calls and games**, a game, or another app that plays sound, also
+  counts without asking when it fills the screen in front. Choose it under **Add
+  an app**, and set it to **Block**.
+- Check the monitor's own setting. One that only turns off, for example, stays
+  on while another in use is **Not protected**.
+- Something may count as use: a program that types or clicks, a held game
+  controller, or, on Windows, a tool that moves the mouse.
+
+If the screen goes black but the displays never turn off, **Turn the display
+off** is **Never**, or a monitor in use is set to **Not protected**.
 
 The [log](#problems) names the apps the protection knew of each time the screen
 went black.
@@ -291,10 +284,10 @@ screen rests the panel, too.
 ## Problems
 
 - If the configuration file cannot be read, Settings opens with the error, no
-  shortcuts are active, OLED protection is off, the computer isn't kept awake, and
-  the popup shows no aliases.
-  Saving from Settings first copies the old file to a backup, `config.ron.bak`
-  by default. See [Configuration](configuration.md).
+  shortcuts are active, OLED protection is off, the computer isn't kept awake,
+  and the popup shows no aliases. Saving from Settings first copies the old file
+  to a backup, `config.ron.bak` by default. See
+  [Configuration](configuration.md).
 - If your monitor profiles file has an error, Settings shows it and the app
   uses the built-in profiles. See
   [Monitor support](monitor-support.md#your-own-profiles).
@@ -311,7 +304,7 @@ log holds the names of apps and inputs, so read it before you share it.
 ## Exit
 
 **Exit**, or **Quit Monitor Automation** on macOS, removes the icon, releases
-the shortcuts, ends OLED protection, lets the computer sleep again, waits for any
-monitor command in progress to finish, and ends the process. The app still starts at the next sign-in if
-you turned that on. Closing the popup or the Settings window leaves the app
-running.
+the shortcuts, ends OLED protection, lets the computer sleep again, waits for
+any monitor command in progress to finish, and ends the process. The app still
+starts at the next sign-in if you turned that on. Closing the popup or the
+Settings window leaves the app running.

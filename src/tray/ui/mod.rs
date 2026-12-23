@@ -403,10 +403,6 @@ where
         Coordinator::popup(self)
     }
 
-    fn protector(&self) -> &Protector {
-        Coordinator::protector(self)
-    }
-
     fn shortcuts(&self) -> &[ShortcutRegistration] {
         self.settings().registrations()
     }

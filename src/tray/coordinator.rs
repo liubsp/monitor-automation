@@ -155,7 +155,6 @@ where
 
     /// Reads again what a window that opens shows.
     pub fn open_popup(&mut self) -> Result<(), String> {
-        self.protector.look();
         self.keep_awake_error = None;
         let command = self.popup.open();
         self.worker.send(command)

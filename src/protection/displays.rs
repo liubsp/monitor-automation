@@ -21,8 +21,6 @@ pub(super) struct Plan {
     pub off: Option<Duration>,
     /// Each display in use, and when it darkens, if ever.
     pub displays: Vec<(String, Option<Duration>)>,
-    /// How many displays stay on because one is to.
-    pub left_on: usize,
 }
 
 impl Displays {
@@ -37,7 +35,7 @@ impl Displays {
     }
 
     pub fn plan(&self, settings: &Protection) -> Plan {
-        // Before the system was asked, there is one like any other.
+        // When the system lists none, there is one like any other.
         let unknown = [String::new()];
         let in_use = if self.in_use.is_empty() {
             &unknown
@@ -62,23 +60,7 @@ impl Displays {
                 (display.clone(), first)
             })
             .collect::<Vec<_>>();
-        let left_on = if unprotected {
-            displays.iter().filter(|(_, first)| first.is_none()).count()
-        } else {
-            0
-        };
-        Plan {
-            off,
-            displays,
-            left_on,
-        }
-    }
-
-    /// Whether `display` ever shows black before the displays turn off.
-    pub fn shows_black(&self, display: &str, settings: &Protection) -> bool {
-        self.rules(display, settings)
-            .iter()
-            .any(|rule| !matches!(rule, Some(MonitorRule::OnlyOff | MonitorRule::Unprotected)))
+        Plan { off, displays }
     }
 
     /// The rule of each monitor on `display`, never empty.

@@ -44,7 +44,6 @@ mod render {
         tray::{
             coordinator::{Coordinator, KeepAwake},
             popup_view::{PopupContent, popup_content},
-            protection_view::{ProtectionSection, protection_section},
             settings_controller::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
             settings_model::CaptureInput,
             startup::{StartupState, StartupTarget},
@@ -362,15 +361,11 @@ mod render {
             || Ok::<_, Infallible>(monitors().collect()),
             || {},
         );
-        let mut tick: Box<dyn Fn()> = Box::new(|| {});
         let protector = Protector::start(
             Box::new(Computer),
             Box::new(|_| {}),
             || vec![app("Example Player")],
-            |callback| {
-                tick = callback;
-                NoTimer
-            },
+            |_| NoTimer,
         );
         let mut tray = Coordinator::new(Storage, worker, Hotkeys, Startup, None, protector)
             .expect("the worker runs");
@@ -382,9 +377,6 @@ mod render {
             tray.drain_worker_events();
             thread::sleep(Duration::from_millis(1));
         }
-        // The protection learns which displays are in use as it ticks.
-        tick();
-        tray.protector().look();
         tray
     }
 
@@ -412,22 +404,14 @@ mod render {
 
     struct Popup {
         content: PopupContent,
-        protection: Option<ProtectionSection>,
         awake: KeepAwake,
         height: f32,
     }
 
     impl App for Popup {
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            self.height = popup::show(
-                ui,
-                &look(),
-                &self.content,
-                self.protection.as_ref(),
-                &self.awake,
-                &mut false,
-            )
-            .content_height;
+            self.height =
+                popup::show(ui, &look(), &self.content, &self.awake, &mut false).content_height;
         }
     }
 
@@ -455,7 +439,6 @@ mod render {
         let tray = tray();
         let popup = || Popup {
             content: popup_content(tray.popup(), tray.settings().registrations()),
-            protection: protection_section(&tray.protector().status()),
             awake: tray.keep_awake(),
             height: 0.0,
         };

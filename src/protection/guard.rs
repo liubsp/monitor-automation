@@ -24,9 +24,6 @@ const FADE: Duration = Duration::from_millis(1500);
 const FADE_STEP: Duration = Duration::from_millis(33);
 /// How often input is looked for while the screen is black.
 const WAKE_CHECK: Duration = Duration::from_millis(100);
-/// How long input doesn't count after asking for a black screen, for the
-/// hand to leave the mouse.
-const SETTLE: Duration = Duration::from_millis(1500);
 /// When the displays are told again to turn off, should something else have
 /// turned them on.
 const OFF_AGAIN: Duration = Duration::from_secs(60);
@@ -34,7 +31,6 @@ const OFF_AGAIN: Duration = Duration::from_secs(60);
 const SLEPT: Duration = Duration::from_secs(60);
 /// A gap that a short sleep leaves, or a busy computer.
 const NAPPED: Duration = Duration::from_secs(10);
-pub const PAUSE: Duration = Duration::from_secs(60 * 60);
 
 /// What the user's session is up to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,27 +75,6 @@ pub struct Shade {
     pub black: bool,
 }
 
-/// What the guard is up to, for the popup.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Status {
-    Off,
-    /// How much longer it is paused.
-    Paused(Duration),
-    /// These apps may keep the screen on, and do. Empty when the system
-    /// doesn't say which app does.
-    KeptOn(Vec<String>),
-    /// What happens after how long without input.
-    Ready {
-        /// When displays go black, soonest first.
-        black: Vec<Duration>,
-        off: Option<Duration>,
-        /// How many displays aren't protected.
-        left_on: usize,
-        /// Apps that ask for the screen to stay on in vain.
-        ignored: Vec<String>,
-    },
-}
-
 /// An app that asked to keep the screen on since the guard started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeenApp {
@@ -107,21 +82,10 @@ pub struct SeenApp {
     pub asks_now: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Why {
-    Quiet,
-    /// Somebody asked for it. `every` display goes black when none was one
-    /// that shows black.
-    Asked {
-        every: bool,
-    },
-}
-
 /// Some displays are black, or on their way to it.
 struct Blackout {
-    why: Why,
     /// Only input after this ends it.
-    wakes_from: Instant,
+    since: Instant,
     turned_off: Option<Instant>,
     displays: BTreeMap<String, Fade>,
 }
@@ -153,7 +117,6 @@ pub struct Guard {
     /// When something other than input last kept the screen on: an app that
     /// may, or the protection being off.
     kept_on: Option<Instant>,
-    paused_until: Option<Instant>,
     displays: Displays,
     /// The displays that are dimmed as a warning, and how much.
     dimmed: BTreeMap<String, f32>,
@@ -181,7 +144,6 @@ impl Guard {
             looked: None,
             ticked: None,
             kept_on: None,
-            paused_until: None,
             displays: Displays::default(),
             dimmed: BTreeMap::new(),
             blackout: None,
@@ -237,11 +199,8 @@ impl Guard {
         if away {
             return WATCH;
         }
-        if self.paused_until.is_some_and(|until| now >= until) {
-            self.paused_until = None;
-        }
         if let Some(blackout) = &self.blackout {
-            let can_wake = now.saturating_duration_since(blackout.wakes_from);
+            let can_wake = now.saturating_duration_since(blackout.since);
             if self.system.idle() < can_wake {
                 self.wake();
                 return WATCH;
@@ -266,33 +225,20 @@ impl Guard {
         let undimmed = if self.is_black() { 1.0 } else { 0.0 };
         if let Some(blackout) = &mut self.blackout {
             for (display, first) in &plan.displays {
-                let darkens = match blackout.why {
-                    Why::Quiet => first.is_some(),
-                    Why::Asked { every } => {
-                        every || self.displays.shows_black(display, &self.settings)
-                    }
-                };
-                if !darkens {
+                if first.is_none() {
                     // It turned out to be a monitor that is to stay on.
                     blackout.displays.remove(display);
-                } else if blackout.why != Why::Quiet && self.displays.in_use.contains(display) {
-                    let fade = Fade {
-                        since: now,
-                        from: undimmed,
-                    };
-                    blackout.displays.entry(display.clone()).or_insert(fade);
                 }
             }
             if blackout.displays.is_empty() && !self.displays.in_use.is_empty() {
                 self.wake();
             }
         }
-        let active = self.settings.enabled && self.paused_until.is_none();
         // The displays still to darken, with when they dim and go black.
         let waiting = plan
             .displays
             .into_iter()
-            .filter(|(display, _)| active && self.fade(display).is_none())
+            .filter(|(display, _)| self.settings.enabled && self.fade(display).is_none())
             .filter_map(|(display, first)| {
                 let first = first?;
                 Some((display, self.settings.dimming.starts(first), first))
@@ -321,8 +267,7 @@ impl Guard {
         for (display, warn, first) in waiting {
             if quiet >= first {
                 let from = dimmed.get(&display).copied().unwrap_or(undimmed);
-                self.begin(now, Why::Quiet)
-                    .insert(display, Fade { since: now, from });
+                self.begin(now).insert(display, Fade { since: now, from });
             } else if quiet >= warn {
                 let shown = (quiet - warn).as_secs_f32() / DIM_FADE.as_secs_f32();
                 let dim = opacity(self.settings.dimming.percent);
@@ -383,67 +328,9 @@ impl Guard {
             .is_some_and(|blackout| !blackout.displays.is_empty())
     }
 
-    /// Covers the screen at once, whatever keeps it on, but for the monitors
-    /// that never show black.
-    pub fn black_now(&mut self, now: Instant) {
-        if self.blackout.is_none() {
-            self.displays.in_use = self.system.displays();
-            let every = !self
-                .displays
-                .in_use
-                .iter()
-                .any(|display| self.displays.shows_black(display, &self.settings));
-            self.begin(now + SETTLE, Why::Asked { every });
-        }
-    }
-
     /// Dims the screen for a moment, to show how dark `percent` is.
     pub fn preview(&mut self, now: Instant, percent: u32) {
         self.preview = Some((opacity(percent), now + PREVIEW));
-    }
-
-    pub fn pause(&mut self, now: Instant) {
-        self.paused_until = Some(now + PAUSE);
-    }
-
-    pub fn resume(&mut self) {
-        self.paused_until = None;
-    }
-
-    #[must_use]
-    pub fn status(&self, now: Instant) -> Status {
-        let plan = self.displays.plan(&self.settings);
-        let mut black = plan
-            .displays
-            .iter()
-            .filter_map(|(_, first)| *first)
-            .collect::<Vec<_>>();
-        if !self.settings.enabled || (black.is_empty() && plan.left_on == 0) {
-            return Status::Off;
-        }
-        if let Some(until) = self.paused_until {
-            return Status::Paused(until.saturating_duration_since(now));
-        }
-        let names = |allowed: bool| {
-            self.holders
-                .iter()
-                .filter(|holder| allows(&self.settings, holder) == allowed)
-                .filter_map(|holder| holder.app.as_ref())
-                .map(|app| app.name.clone())
-                .collect::<Vec<_>>()
-        };
-        if self.holders.iter().any(|it| allows(&self.settings, it)) {
-            return Status::KeptOn(names(true));
-        }
-        black.retain(|black| plan.off.is_none_or(|off| *black < off));
-        black.sort_unstable();
-        black.dedup();
-        Status::Ready {
-            black,
-            off: plan.off,
-            left_on: plan.left_on,
-            ignored: names(false),
-        }
     }
 
     /// The apps that asked since the guard started, by name.
@@ -461,7 +348,7 @@ impl Guard {
             .collect()
     }
 
-    /// Looks at the apps again, for windows about to show them.
+    /// Looks at the apps again, for Settings to show.
     pub fn look(&mut self, now: Instant) {
         self.looked = Some(now);
         self.holders = self.system.holders(&self.settings);
@@ -491,7 +378,7 @@ impl Guard {
 
     /// Begins a black screen, unless there is one. Returns the displays that
     /// show it.
-    fn begin(&mut self, wakes_from: Instant, why: Why) -> &mut BTreeMap<String, Fade> {
+    fn begin(&mut self, now: Instant) -> &mut BTreeMap<String, Fade> {
         if self.blackout.is_none() {
             (self.log)(&format!(
                 "protection: the screen goes black; apps: {:?}",
@@ -499,8 +386,7 @@ impl Guard {
             ));
         }
         let blackout = self.blackout.get_or_insert_with(|| Blackout {
-            why,
-            wakes_from,
+            since: now,
             turned_off: None,
             displays: BTreeMap::new(),
         });

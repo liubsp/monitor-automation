@@ -2,13 +2,10 @@
 //! icon in a circle for each input, filled for the current one, and menu
 //! items at the end.
 
-use super::{
-    PopupAction, PopupOutput, body_content, keep_awake_row, protection_actions, protection_heading,
-};
+use super::{PopupAction, PopupOutput, body_content, keep_awake_row};
 use crate::tray::{
     coordinator::KeepAwake,
     popup_view::{InputRow, PopupContent},
-    protection_view::ProtectionSection,
     ui::{components, theme::Look},
     wording,
 };
@@ -23,7 +20,6 @@ pub(super) fn show(
     ui: &mut Ui<'_>,
     look: &Look,
     content: &PopupContent,
-    protection: Option<&ProtectionSection>,
     awake: &KeepAwake,
     focus_first: &mut bool,
 ) -> PopupOutput {
@@ -42,18 +38,8 @@ pub(super) fn show(
             .px(look.space.s)
             .pb(look.space.s)
             .children_with_response(|ui| {
-                let mut chosen = None;
-                if let Some(section) = protection {
-                    separator(ui, look);
-                    protection_heading(ui, look, section);
-                    for (text, action) in protection_actions(section) {
-                        if menu_item(ui, look, text) {
-                            chosen = Some(action);
-                        }
-                    }
-                }
                 separator(ui, look);
-                chosen = keep_awake_row(ui, look, awake).or(chosen);
+                let mut chosen = keep_awake_row(ui, look, awake);
                 separator(ui, look);
                 for (text, action) in [
                     (wording::SETTINGS, PopupAction::OpenSettings),

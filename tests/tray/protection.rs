@@ -7,26 +7,24 @@ use crate::{
 use cpui_test::{Harness, Role};
 use monitor_automation::{
     config::Config,
-    protection::{
-        Access, AppRule, Dimming, MonitorRule, OtherApps, Protection, guard::Status, policy::Holder,
-    },
-    tray::protection_view::protection_section,
+    protection::{Access, AppRule, Dimming, MonitorRule, OtherApps, Protection, policy::Holder},
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 
 #[test]
 fn protection_turned_on_in_settings_applies_once_it_is_saved() {
-    let world = World::new(Ok(Config::default()));
-    let mut harness = settings(&world);
-    let switch = harness.all(Role::Switch)[1].center();
-    harness.click_at(switch);
-    harness.frame();
-    let status = |harness: &Harness<SettingsApp>| harness.app.coordinator.protector().status();
-    assert_eq!(status(&harness), Status::Off);
-
-    save(&mut harness);
-    assert!(world.saved().protection.enabled);
-    assert!(matches!(status(&harness), Status::Ready { .. }));
+    for saved in [false, true] {
+        let world = World::new(Ok(Config::default()));
+        let mut harness = settings(&world);
+        let switch = harness.all(Role::Switch)[1].center();
+        harness.click_at(switch);
+        harness.frame();
+        if saved {
+            save(&mut harness);
+            assert!(world.saved().protection.enabled);
+        }
+        assert_eq!(world.guarded.darkens_unused(), saved);
+    }
 }
 
 #[test]
@@ -136,62 +134,16 @@ fn a_monitor_set_apart_in_settings_is_left_on() {
         BTreeMap::from([(monitor_id("0001"), MonitorRule::Unprotected)])
     );
 
-    world.guarded.idle.set(Duration::from_secs(60 * 60));
-    world.guarded.tick();
-    assert_eq!(world.guarded.cover.get(), None);
+    assert!(!world.guarded.darkens_unused());
 }
 
 #[test]
 fn settings_read_again_are_followed() {
     let world = World::new(Ok(Config::default()));
     let mut coordinator = world.coordinator();
-    assert_eq!(coordinator.protector().status(), Status::Off);
     world.storage.borrow_mut().load = Ok(enabled(Protection::default()));
     coordinator.reload_settings();
-    assert!(matches!(
-        coordinator.protector().status(),
-        Status::Ready { .. }
-    ));
-}
-
-#[test]
-fn the_popup_says_when_the_screen_darkens_and_why_not() {
-    let minutes = |count: u64| Duration::from_secs(count * 60);
-    let text = |status| protection_section(&status).map(|section| (section.text, section.detail));
-    let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
-    assert_eq!(text(Status::Off), None);
-    assert_eq!(
-        text(Status::Ready {
-            black: vec![minutes(5)],
-            off: Some(minutes(60)),
-            left_on: 0,
-            ignored: names(&["A", "B", "C"]),
-        }),
-        Some((
-            "Black after 5 min, off after 1 h".to_owned(),
-            Some("Ignoring A, B and C".to_owned())
-        ))
-    );
-    assert_eq!(
-        text(Status::Ready {
-            black: vec![minutes(5), minutes(10)],
-            off: None,
-            left_on: 1,
-            ignored: names(&["A"]),
-        }),
-        Some((
-            "Black after 5 min or 10 min without input".to_owned(),
-            Some("Ignoring A · 1 monitor isn't protected".to_owned())
-        ))
-    );
-    assert_eq!(
-        text(Status::Paused(Duration::from_secs(61))),
-        Some(("Paused for 2 min".to_owned(), None))
-    );
-    assert_eq!(
-        text(Status::KeptOn(Vec::new())),
-        Some(("An app keeps the screen on".to_owned(), None))
-    );
+    assert!(world.guarded.darkens_unused());
 }
 
 fn enabled(protection: Protection) -> Config {

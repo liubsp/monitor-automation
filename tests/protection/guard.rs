@@ -3,7 +3,7 @@ use monitor_automation::{
     identity::MonitorId,
     protection::{
         Access, Dimming, MonitorRule, OtherApps, Protection,
-        guard::{Guard, PAUSE, Session, Shade, Status, System},
+        guard::{Guard, Session, Shade, System},
         policy::Holder,
     },
 };
@@ -486,6 +486,20 @@ fn a_guard_that_ends_lets_the_computer_sleep() {
 }
 
 #[test]
+fn a_new_rule_for_an_app_counts_at_once() {
+    let mut simulation = Simulation::new(defaults());
+    simulation.hold(&[caffeine()]);
+    simulation.pass(5 * MINUTE - 8 * SECOND);
+    assert!(simulation.is_dimmed());
+    simulation.guard.configure(protection(
+        OtherApps::WhenWatching,
+        &[("Caffeine", Access::Allow)],
+    ));
+    simulation.pass(SECOND);
+    assert!(simulation.is_clear());
+}
+
+#[test]
 fn a_computer_the_user_had_sleep_is_kept_awake_again_once_it_wakes() {
     let mut simulation = Simulation::new(defaults());
     simulation.guard.stay_awake(true);
@@ -498,41 +512,6 @@ fn a_computer_the_user_had_sleep_is_kept_awake_again_once_it_wakes() {
 }
 
 #[test]
-fn a_black_screen_on_request_ignores_the_hand_leaving_the_mouse() {
-    let mut simulation = Simulation::new(defaults());
-    simulation.hold(&[video()]);
-    simulation.pass(MINUTE);
-    let now = simulation.now();
-    simulation.guard.black_now(now);
-    simulation.next = now;
-    simulation.pass(SECOND);
-    simulation.use_mouse();
-    simulation.pass(MINUTE);
-    assert!(simulation.is_black());
-    simulation.use_mouse();
-    simulation.pass(SECOND);
-    assert!(simulation.is_clear());
-    simulation.pass(MINUTE);
-    assert!(simulation.is_clear());
-}
-
-#[test]
-fn a_pause_holds_for_an_hour_and_the_time_starts_anew_after_it() {
-    let mut simulation = Simulation::new(defaults());
-    let now = simulation.now();
-    simulation.guard.pause(now);
-    simulation.pass(PAUSE - MINUTE);
-    assert_eq!(
-        simulation.guard.status(simulation.now()),
-        Status::Paused(MINUTE)
-    );
-    simulation.pass(5 * MINUTE);
-    assert!(simulation.is_clear());
-    simulation.pass(3 * MINUTE);
-    assert!(simulation.is_black());
-}
-
-#[test]
 fn turned_off_protection_does_nothing_and_turning_it_on_starts_the_time() {
     let mut simulation = Simulation::new(Protection {
         enabled: false,
@@ -540,45 +519,12 @@ fn turned_off_protection_does_nothing_and_turning_it_on_starts_the_time() {
     });
     simulation.pass(60 * MINUTE);
     assert!(simulation.is_clear());
-    assert_eq!(simulation.guard.status(simulation.now()), Status::Off);
 
     simulation.guard.configure(defaults());
     simulation.pass(4 * MINUTE);
     assert!(simulation.is_clear());
     simulation.pass(2 * MINUTE);
     assert!(simulation.is_black());
-}
-
-#[test]
-fn the_status_names_the_apps_that_keep_the_screen_on_and_those_ignored() {
-    let mut simulation = Simulation::new(defaults());
-    simulation.hold(&[caffeine()]);
-    simulation.pass(SECOND);
-    assert_eq!(
-        simulation.guard.status(simulation.now()),
-        Status::Ready {
-            black: vec![5 * MINUTE],
-            off: Some(30 * MINUTE),
-            left_on: 0,
-            ignored: vec!["Caffeine".to_owned()],
-        }
-    );
-    simulation.hold(&[caffeine(), video()]);
-    simulation.pass(6 * SECOND);
-    assert_eq!(
-        simulation.guard.status(simulation.now()),
-        Status::KeptOn(vec!["Browser".to_owned()])
-    );
-
-    simulation.guard.configure(protection(
-        OtherApps::WhenWatching,
-        &[("Browser", Access::Block), ("Caffeine", Access::Allow)],
-    ));
-    assert_eq!(
-        simulation.guard.status(simulation.now()),
-        Status::KeptOn(vec!["Caffeine".to_owned()]),
-        "a new rule counts at once"
-    );
 }
 
 #[test]
@@ -698,37 +644,6 @@ fn a_monitor_that_only_turns_off_shows_no_black_screen_before() {
 }
 
 #[test]
-fn a_black_screen_on_request_leaves_the_monitors_on_that_never_show_one() {
-    let mut simulation = two_monitors(MonitorRule::Unprotected);
-    let ask = |simulation: &mut Simulation| {
-        let now = simulation.now();
-        simulation.guard.black_now(now);
-        simulation.next = now;
-        simulation.pass(5 * SECOND);
-    };
-    ask(&mut simulation);
-    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
-
-    simulation.use_mouse();
-    simulation.pass(SECOND);
-    simulation.computer.borrow_mut().displays = vec![RIGHT.to_owned()];
-    ask(&mut simulation);
-    assert!(simulation.is_black(), "there is no other to darken");
-}
-
-#[test]
-fn a_monitor_left_out_of_a_black_screen_on_request_stays_out_when_the_other_goes() {
-    let mut simulation = two_monitors(MonitorRule::Unprotected);
-    let now = simulation.now();
-    simulation.guard.black_now(now);
-    simulation.pass(5 * SECOND);
-    assert!(simulation.black(LEFT) && simulation.clear(RIGHT));
-    simulation.computer.borrow_mut().displays = vec![RIGHT.to_owned()];
-    simulation.pass(MINUTE);
-    assert!(simulation.clear(RIGHT));
-}
-
-#[test]
 fn a_monitor_that_only_turns_off_stays_on_beside_one_that_is_not_protected() {
     let mut settings = with_rule(MonitorRule::Unprotected);
     settings
@@ -739,10 +654,6 @@ fn a_monitor_that_only_turns_off_stays_on_beside_one_that_is_not_protected() {
     simulation.pass(60 * MINUTE);
     assert!(simulation.is_clear());
     assert_eq!(simulation.turned_off(), 0);
-    assert!(matches!(
-        simulation.guard.status(simulation.now()),
-        Status::Ready { left_on: 2, .. }
-    ));
 }
 
 #[test]
@@ -765,27 +676,4 @@ fn monitors_that_show_the_same_picture_are_protected_as_the_most_delicate_needs(
         .connect(both().map(|(_, id)| (LEFT.to_owned(), id)));
     simulation.pass(6 * MINUTE);
     assert!(simulation.is_black());
-}
-
-#[test]
-fn the_status_tells_the_times_of_all_monitors() {
-    let ready = |simulation: &mut Simulation| {
-        simulation.pass(SECOND);
-        match simulation.guard.status(simulation.now()) {
-            Status::Ready {
-                black,
-                off,
-                left_on,
-                ..
-            } => (black, off, left_on),
-            other => panic!("{other:?}"),
-        }
-    };
-    let mut own = two_monitors(MonitorRule::BlackAfterSeconds(10 * 60));
-    assert_eq!(
-        ready(&mut own),
-        (vec![5 * MINUTE, 10 * MINUTE], Some(30 * MINUTE), 0)
-    );
-    let mut left_on = two_monitors(MonitorRule::Unprotected);
-    assert_eq!(ready(&mut left_on), (vec![5 * MINUTE], None, 1));
 }

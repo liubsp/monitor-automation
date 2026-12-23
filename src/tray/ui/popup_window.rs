@@ -10,14 +10,12 @@ use super::{
 use crate::{
     identity::MonitorId,
     input::InputName,
-    protection::protector::Protector,
     tray::{
         coordinator::KeepAwake,
         geometry::{Point, Screen, WindowFrame},
         popup_policy::{PopupToggleAction, RecentDeactivation, Trigger, popup_toggle_action},
         popup_state::PopupState,
         popup_view::popup_content,
-        protection_view::protection_section,
         settings_controller::ShortcutRegistration,
     },
 };
@@ -27,7 +25,6 @@ use std::time::{Duration, Instant};
 /// What the popup reads and changes.
 pub trait PopupSource {
     fn popup(&self) -> &PopupState;
-    fn protector(&self) -> &Protector;
     fn keep_awake(&self) -> KeepAwake;
     fn set_keep_awake(&mut self, on: bool);
     fn shortcuts(&self) -> &[ShortcutRegistration];
@@ -158,12 +155,10 @@ impl PopupWindow {
         }
 
         let content = popup_content(source.popup(), source.shortcuts());
-        let protection = protection_section(&source.protector().status());
         let output = popup::show(
             ui,
             look,
             &content,
-            protection.as_ref(),
             &source.keep_awake(),
             &mut self.focus_first,
         );
@@ -174,12 +169,6 @@ impl PopupWindow {
                     request = Some(PopupRequest::Fatal(error));
                 }
             }
-            Some(PopupAction::BlackNow) => {
-                source.protector().black_now();
-                hide = true;
-            }
-            Some(PopupAction::PauseProtection) => source.protector().pause(),
-            Some(PopupAction::ResumeProtection) => source.protector().resume(),
             Some(PopupAction::KeepAwake(on)) => source.set_keep_awake(on),
             Some(PopupAction::OpenSettings) => {
                 ui.open_window(super::settings_window(), super::settings_options(look));

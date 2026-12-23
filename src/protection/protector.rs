@@ -3,7 +3,7 @@
 
 use super::{
     App, Protection,
-    guard::{Guard, SeenApp, Status, System},
+    guard::{Guard, SeenApp, System},
 };
 use crate::identity::MonitorId;
 use std::{
@@ -116,33 +116,14 @@ impl Protector {
         self.timer.set(Duration::ZERO);
     }
 
-    pub fn black_now(&self) {
-        self.change(Guard::black_now);
-    }
-
     /// Dims the screen for a moment, to show how dark `percent` is.
     pub fn preview(&self, percent: u32) {
         self.change(|guard, now| guard.preview(now, percent));
     }
 
-    pub fn pause(&self) {
-        self.change(Guard::pause);
-    }
-
-    pub fn resume(&self) {
-        self.change(|guard, _| guard.resume());
-    }
-
-    /// Looks at the apps again, for a window about to show them.
+    /// Looks at the apps again, for Settings to show.
     pub fn look(&self) {
         self.change(Guard::look);
-    }
-
-    #[must_use]
-    pub fn status(&self) -> Status {
-        self.guard
-            .try_borrow()
-            .map_or(Status::Off, |guard| guard.status(Instant::now()))
     }
 
     #[must_use]
