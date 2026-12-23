@@ -25,8 +25,8 @@ skip-tree = [
 
 [advisories]
 ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "unmaintained with no replacement release; Linux-only, via winit's Wayland decorations in CPUI, so not in the Windows build" },
-    { id = "RUSTSEC-2026-0370", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so not in the Windows build" },
-    { id = "RUSTSEC-2026-0371", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so not in the Windows build" },
-    { id = "RUSTSEC-2026-0372", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so not in the Windows build" },
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained with no replacement release; Linux-only, via winit's Wayland decorations in CPUI, so in neither the Windows nor the macOS build" },
+    { id = "RUSTSEC-2026-0370", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so in neither the Windows nor the macOS build" },
+    { id = "RUSTSEC-2026-0371", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so in neither the Windows nor the macOS build" },
+    { id = "RUSTSEC-2026-0372", reason = "unmaintained with no replacement release; Linux-only, via CPUI's AccessKit D-Bus backend, so in neither the Windows nor the macOS build" },
 ]

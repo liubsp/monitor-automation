@@ -8,9 +8,17 @@ permissions:
   contents: read
 
 jobs:
-  windows:
-    name: Windows
-    runs-on: windows-latest
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            runner: windows-latest
+          - name: macOS
+            runner: macos-latest
 
     steps:
       - name: Check out repository
@@ -40,3 +48,7 @@ jobs:
 
       - name: Build release
         run: cargo build --release --locked
+
+      - name: Build the app bundle
+        if: runner.os == 'macOS'
+        run: sh release/macos-app.sh target/bundle
