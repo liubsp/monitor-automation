@@ -2,7 +2,7 @@
 
 ## Scope
 
-This repository contains a Rust command-line utility for identifying monitors and controlling supported inputs. Keep operating-system code behind backend modules so the command, configuration, identity, and monitor-profile code remain portable.
+This repository contains a Rust tray app and command-line tool for Windows and macOS that switch monitor inputs over DDC/CI and protect OLED monitors. Keep operating-system code behind backend modules so the command, configuration, identity, and monitor-profile code remain portable.
 
 ## Verification
 
