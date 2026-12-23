@@ -1,5 +1,5 @@
-//! The tray popup's view: each monitor with its inputs, then Settings and
-//! Exit.
+//! The tray popup's view: each monitor with its inputs, then OLED protection,
+//! Settings and Exit.
 
 mod macos;
 

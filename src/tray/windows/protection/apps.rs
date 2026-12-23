@@ -2,6 +2,7 @@
 //! that fills a display.
 
 use crate::{
+    backend::windows::{gdi, wide_string},
     protection::{App, AppId},
     tray::windows::from_rect,
 };
@@ -14,7 +15,7 @@ use windows::{
         Foundation::{CloseHandle, HWND, LPARAM, RECT},
         Graphics::{
             Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-            Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+            Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
         },
         Media::Audio::{
             AudioSessionStateActive, DEVICE_STATE_ACTIVE, IAudioSessionControl2,
@@ -87,11 +88,7 @@ pub fn processes() -> Vec<App> {
     };
     let mut next = unsafe { Process32FirstW(snapshot, &mut entry) };
     while next.is_ok() {
-        let name = &entry.szExeFile;
-        let length = name.iter().position(|unit| *unit == 0);
-        found.insert(program(&String::from_utf16_lossy(
-            &name[..length.unwrap_or(name.len())],
-        )));
+        found.insert(program(&wide_string(&entry.szExeFile)));
         next = unsafe { Process32NextW(snapshot, &mut entry) };
     }
     let _ = unsafe { CloseHandle(snapshot) };
@@ -106,16 +103,9 @@ pub fn full_screen() -> Option<(App, bool)> {
         return None;
     }
     let mut rect = RECT::default();
-    let mut monitor = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    unsafe {
-        GetWindowRect(window, &mut rect).ok()?;
-        let display = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(display, &mut monitor).ok().ok()?;
-    }
-    if from_rect(rect) != from_rect(monitor.rcMonitor) {
+    unsafe { GetWindowRect(window, &mut rect) }.ok()?;
+    let display = gdi::info(unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) }).ok()?;
+    if from_rect(rect) != from_rect(display.monitorInfo.rcMonitor) {
         return None;
     }
     let game = unsafe { SHQueryUserNotificationState() } == Ok(QUNS_RUNNING_D3D_FULL_SCREEN);

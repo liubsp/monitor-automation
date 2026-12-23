@@ -1,3 +1,6 @@
+//! A connected monitor as a backend finds it, and the DDC/CI calls the rest of
+//! the app makes to it.
+
 use crate::identity::{MonitorId, MonitorIdentity};
 use std::{error::Error, fmt};
 
@@ -75,24 +78,9 @@ pub trait DdcHandle {
 
 pub enum DdcAccess {
     Available(Box<dyn DdcHandle>),
-    Unavailable {
+    Missing {
         description: String,
-        error: DdcError,
-    },
-    /// The display is connected but not part of the desktop, so Windows
-    /// gives no DDC/CI access to it.
-    NotInUse {
-        description: String,
-    },
-    /// Windows shows the same picture on this display as on another, and
-    /// doesn't say which DDC/CI handle belongs to which.
-    Mirrored {
-        description: String,
-    },
-    /// Windows gives several DDC/CI handles for this display and doesn't say
-    /// which is its own.
-    Ambiguous {
-        description: String,
+        reason: NoHandle,
     },
 }
 
@@ -100,8 +88,14 @@ pub enum DdcAccess {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoHandle {
     Unavailable(DdcError),
+    /// The display is connected but not part of the desktop, so Windows
+    /// gives no DDC/CI access to it.
     NotInUse,
+    /// Windows shows the same picture on this display as on another, and
+    /// doesn't say which DDC/CI handle belongs to which.
     Mirrored,
+    /// Windows gives several DDC/CI handles for this display and doesn't say
+    /// which is its own.
     Ambiguous,
 }
 
@@ -110,29 +104,23 @@ impl DdcAccess {
     pub fn description(&self) -> &str {
         match self {
             Self::Available(handle) => handle.description(),
-            Self::Unavailable { description, .. }
-            | Self::NotInUse { description }
-            | Self::Mirrored { description }
-            | Self::Ambiguous { description } => description,
+            Self::Missing { description, .. } => description,
         }
     }
 
     pub fn handle_mut(&mut self) -> Result<&mut (dyn DdcHandle + '_), NoHandle> {
         match self {
             Self::Available(handle) => Ok(handle.as_mut()),
-            _ => Err(self.no_handle().expect("only a handle is available")),
+            Self::Missing { reason, .. } => Err(reason.clone()),
         }
     }
 
     /// Why there is no handle, if there isn't one.
     #[must_use]
-    pub fn no_handle(&self) -> Option<NoHandle> {
+    pub fn no_handle(&self) -> Option<&NoHandle> {
         match self {
             Self::Available(_) => None,
-            Self::Unavailable { error, .. } => Some(NoHandle::Unavailable(error.clone())),
-            Self::NotInUse { .. } => Some(NoHandle::NotInUse),
-            Self::Mirrored { .. } => Some(NoHandle::Mirrored),
-            Self::Ambiguous { .. } => Some(NoHandle::Ambiguous),
+            Self::Missing { reason, .. } => Some(reason),
         }
     }
 }

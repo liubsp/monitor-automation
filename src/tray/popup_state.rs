@@ -1,8 +1,11 @@
+//! The monitors as last listed and read. An answer from the worker counts only
+//! while its listing, and for one monitor its operation, is still the latest.
+
 use crate::{
     app::{MonitorSummary, Problem},
     identity::MonitorId,
     input::{Input, InputName},
-    tray::worker::{WorkerCommand, WorkerEvent},
+    tray::worker::{FIRST_OPERATION, WorkerCommand, WorkerEvent},
 };
 use std::collections::BTreeMap;
 
@@ -55,7 +58,10 @@ impl PopupState {
     }
 
     pub fn request_set(&mut self, monitor_id: MonitorId, input: InputName) -> WorkerCommand {
-        let operation = self.operations.entry(monitor_id.clone()).or_insert(1);
+        let operation = self
+            .operations
+            .entry(monitor_id.clone())
+            .or_insert(FIRST_OPERATION);
         *operation = operation.wrapping_add(1);
 
         if let Some(monitor) = self
@@ -88,7 +94,10 @@ impl PopupState {
                 self.monitors = monitors
                     .into_iter()
                     .map(|summary| {
-                        let operation = *self.operations.entry(summary.id.clone()).or_insert(1);
+                        let operation = *self
+                            .operations
+                            .entry(summary.id.clone())
+                            .or_insert(FIRST_OPERATION);
                         MonitorState {
                             summary,
                             operation,

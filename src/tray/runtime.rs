@@ -16,7 +16,7 @@ use crate::{
         popup_policy::Trigger,
         settings_controller::{HotkeyRegistrar, SettingsStorage, ShortcutBinding},
         startup::StartupTarget,
-        worker::Worker,
+        worker::{Worker, panic_text},
     },
 };
 use std::{
@@ -34,6 +34,13 @@ const LOG_VARIABLE: &str = "MONITOR_AUTOMATION_TRAY_LOG";
 
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// The system's accent color for light and for dark surfaces, as `0xRRGGBB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AccentShades {
+    pub light: u32,
+    pub dark: u32,
+}
+
 /// A tray activation: the point the system sent with it, or the mouse is at,
 /// and what triggered it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +54,7 @@ pub struct Activation {
 pub enum NativeEvent {
     Activate(Activation),
     Hotkey(usize),
+    /// Explorer started again, and its icons are gone.
     TaskbarCreated,
     /// The app was launched again while running.
     Reopen,
@@ -95,12 +103,7 @@ pub fn guarded<T>(queue: &EventQueue, fallback: T, body: impl FnOnce() -> Result
         Ok(Ok(value)) => return value,
         Ok(Err(error)) => error,
         Err(payload) => {
-            let detail = payload
-                .downcast_ref::<&str>()
-                .map(|text| (*text).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".to_owned());
-            format!("a tray callback panicked: {detail}")
+            format!("a tray callback panicked: {}", panic_text(&*payload))
         }
     };
     queue.push(NativeEvent::Fatal(error));

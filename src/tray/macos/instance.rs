@@ -1,3 +1,5 @@
+//! Only one tray app runs for each settings file.
+
 use crate::config::ConfigStore;
 use std::{
     fs::{self, File, TryLockError},

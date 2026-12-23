@@ -1,4 +1,8 @@
+//! Monitors on Windows: the display paths, the GDI monitors they show on, and
+//! each one's DDC/CI handle.
+
 pub mod edid;
+pub(crate) mod gdi;
 pub mod topology;
 
 use self::{
@@ -11,7 +15,7 @@ use self::{
 use crate::{
     backend::edid::decode_edid_manufacturer,
     identity::{MonitorId, MonitorIdentity},
-    monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
+    monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor, NoHandle},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -36,13 +40,10 @@ use windows::{
             QDC_ALL_PATHS, QDC_ONLY_ACTIVE_PATHS, QUERY_DISPLAY_CONFIG_FLAGS, QueryDisplayConfig,
             SetVCPFeature,
         },
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LPARAM, RECT},
-        Graphics::Gdi::{
-            DISPLAYCONFIG_PATH_ACTIVE, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
-            MONITORINFO, MONITORINFOEXW,
-        },
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS},
+        Graphics::Gdi::{DISPLAYCONFIG_PATH_ACTIVE, HMONITOR},
     },
-    core::{BOOL, Error as WindowsError},
+    core::Error as WindowsError,
 };
 
 /// The connected monitors. A failure that only leaves out the displays
@@ -92,6 +93,10 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
                 .target;
             let identity = identity(details);
             let id = MonitorId::from_identity(&identity);
+            let missing = |reason| DdcAccess::Missing {
+                description: details.friendly_name.clone(),
+                reason,
+            };
             let ddc = match association.physical {
                 PhysicalMonitor::Handle(physical_handle) => DdcAccess::Available(Box::new(
                     ddc_by_handle
@@ -99,23 +104,18 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
                         .expect("association handle came from physical monitor enumeration"),
                 )),
                 // Its physical monitors' handles are closed when they drop.
-                PhysicalMonitor::Mirrored => DdcAccess::Mirrored {
-                    description: details.friendly_name.clone(),
-                },
-                PhysicalMonitor::Ambiguous => DdcAccess::Ambiguous {
-                    description: details.friendly_name.clone(),
-                },
-                PhysicalMonitor::Missing => DdcAccess::Unavailable {
-                    description: details.friendly_name.clone(),
-                    error: physical_errors
+                PhysicalMonitor::Mirrored => missing(NoHandle::Mirrored),
+                PhysicalMonitor::Ambiguous => missing(NoHandle::Ambiguous),
+                PhysicalMonitor::Missing => missing(NoHandle::Unavailable(
+                    physical_errors
                         .remove(&association.monitor_handle)
                         .unwrap_or_else(|| {
                             DdcError::new("Windows reported no physical DDC/CI monitor")
                         }),
-                },
+                )),
             };
 
-            Ok(DetectedMonitor {
+            DetectedMonitor {
                 id,
                 identity,
                 connection: Connection {
@@ -123,9 +123,9 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
                     target_name: Some(connection_name(details.output_technology).to_owned()),
                 },
                 ddc,
-            })
+            }
         })
-        .collect::<Result<Vec<_>, BackendError>>()?;
+        .collect::<Vec<_>>();
 
     // The same monitor on a second cable has the same stable ID; it is
     // already listed by the cable Windows uses.
@@ -151,8 +151,9 @@ pub fn enumerate(warn: &dyn Fn(&str)) -> Result<Vec<DetectedMonitor>, BackendErr
                     source_name: None,
                     target_name: Some(connection_name(details.output_technology).to_owned()),
                 },
-                ddc: DdcAccess::NotInUse {
+                ddc: DdcAccess::Missing {
                     description: details.friendly_name,
+                    reason: NoHandle::NotInUse,
                 },
             })
         })
@@ -217,7 +218,6 @@ fn query_inactive_targets() -> Result<Vec<TargetDetails>, BackendError> {
                 (
                     TargetRecord {
                         target_device_path: details.device_path.clone(),
-                        available: true,
                         active: path.flags & DISPLAYCONFIG_PATH_ACTIVE != 0,
                     },
                     Some(details),
@@ -318,66 +318,22 @@ struct NativeMonitor {
     hmonitor: HMONITOR,
 }
 
-#[derive(Default)]
-struct EnumState {
-    monitors: Vec<NativeMonitor>,
-    error: Option<BackendError>,
-}
-
 fn enumerate_gdi_monitors() -> Result<Vec<NativeMonitor>, BackendError> {
-    unsafe extern "system" fn callback(
-        hmonitor: HMONITOR,
-        _hdc: HDC,
-        _rect: *mut RECT,
-        data: LPARAM,
-    ) -> BOOL {
-        let state = unsafe { &mut *(data.0 as *mut EnumState) };
-        match inspect_gdi_monitor(hmonitor) {
-            Ok(monitor) => {
-                state.monitors.push(monitor);
-                BOOL::from(true)
-            }
-            Err(error) => {
-                state.error = Some(error);
-                BOOL::from(false)
-            }
-        }
-    }
-
-    let mut state = EnumState::default();
-    let data = LPARAM(ptr::addr_of_mut!(state) as isize);
-    let succeeded = unsafe { EnumDisplayMonitors(None, None, Some(callback), data) };
-    if let Some(error) = state.error {
-        return Err(error);
-    }
-    if !succeeded.as_bool() {
-        return Err(BackendError::Windows {
-            operation: "EnumDisplayMonitors",
-            source: WindowsError::from_thread(),
-        });
-    }
-    Ok(state.monitors)
-}
-
-fn inspect_gdi_monitor(hmonitor: HMONITOR) -> Result<NativeMonitor, BackendError> {
-    let mut info = MONITORINFOEXW::default();
-    info.monitorInfo.cbSize = mem::size_of::<MONITORINFOEXW>() as u32;
-    let succeeded =
-        unsafe { GetMonitorInfoW(hmonitor, ptr::addr_of_mut!(info).cast::<MONITORINFO>()) };
-    if !succeeded.as_bool() {
-        return Err(BackendError::Windows {
-            operation: "GetMonitorInfoW",
-            source: WindowsError::from_thread(),
-        });
-    }
-
-    Ok(NativeMonitor {
-        record: GdiMonitorRecord {
-            source_name: wide_string(&info.szDevice),
-            monitor_handle: hmonitor.0 as usize,
-        },
-        hmonitor,
-    })
+    let failed = |operation| move |source| BackendError::Windows { operation, source };
+    gdi::monitors()
+        .map_err(failed("EnumDisplayMonitors"))?
+        .into_iter()
+        .map(|hmonitor| {
+            let info = gdi::info(hmonitor).map_err(failed("GetMonitorInfoW"))?;
+            Ok(NativeMonitor {
+                record: GdiMonitorRecord {
+                    source_name: wide_string(&info.szDevice),
+                    monitor_handle: hmonitor.0 as usize,
+                },
+                hmonitor,
+            })
+        })
+        .collect()
 }
 
 struct NativePhysicalMonitor {
@@ -401,6 +357,8 @@ fn acquire_ddc_handles(
     let handles = physical
         .iter()
         .filter_map(|physical| {
+            // SAFETY: the structure is packed, so its fields may lie unaligned
+            // and are copied out, never borrowed.
             let handle = unsafe { ptr::addr_of!(physical.hPhysicalMonitor).read_unaligned() };
             if handle.is_invalid() {
                 return None;

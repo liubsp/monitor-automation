@@ -1,7 +1,7 @@
 //! The OLED protection card: whether it is on, then when the screen goes
 //! black and off, and which apps may keep it on.
 
-use super::{SettingsAction, caption, header_row, labelled, nested_row};
+use super::{SettingsAction, SwitchRow, caption, labelled, nested_row};
 use crate::{
     identity::MonitorId,
     protection::{Access, AppRule, OtherApps, Protection},
@@ -10,10 +10,7 @@ use crate::{
             AppRow, OTHER_APPS, ProtectionForm, delay_choices, dim_choices, percent_choices,
             rule_caption, rule_choices,
         },
-        ui::{
-            components,
-            theme::{Layout, Look},
-        },
+        ui::{components, theme::Look},
     },
 };
 use cpui::{IconName, Ui};
@@ -33,7 +30,14 @@ pub(super) fn card(
     let theme = ui.theme();
     let mut changed = false;
     ui.container(components::card(look, &theme)).children(|ui| {
-        changed |= enable_row(ui, look, &mut form.settings.enabled);
+        let enable = SwitchRow {
+            icon: IconName::Monitor,
+            tile: components::TILE_BLACK,
+            title: "OLED protection",
+            about: "Darkens the screen when you're away, even if an app keeps the computer awake.",
+            warning: None,
+        };
+        changed |= enable.show(ui, look, &mut form.settings.enabled);
         if !form.settings.enabled {
             return;
         }
@@ -159,38 +163,6 @@ pub(super) fn monitor_row(
         None => settings.monitors.remove(monitor),
     };
     Some(SettingsAction::ProtectionChanged)
-}
-
-fn enable_row(ui: &mut Ui<'_>, look: &Look, enabled: &mut bool) -> bool {
-    let foreground = look.palette(&ui.theme()).foreground;
-    header_row(ui, look, |ui| {
-        match look.layout {
-            Layout::Fluent => components::icon_slot(
-                ui,
-                look,
-                IconName::Monitor,
-                look.sizes.icon_large,
-                foreground,
-            ),
-            Layout::Mac => {
-                components::icon_tile(ui, look, IconName::Monitor, components::TILE_BLACK);
-            }
-        }
-        labelled(ui, look, |ui| {
-            ui.text("OLED protection").w_fill();
-            caption(
-                ui,
-                look,
-                "Darkens the screen when you're away, even if an app keeps the computer awake.",
-            );
-        });
-        ui.row().gap(look.space.m).children(|ui| {
-            if look.layout == Layout::Fluent {
-                ui.text(if *enabled { "On" } else { "Off" });
-            }
-            ui.switch(enabled, "").changed()
-        })
-    })
 }
 
 /// A row that sets one value. Returns whether it changed.

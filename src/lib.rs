@@ -1,4 +1,5 @@
-//! Monitor input selection library.
+//! The library behind both programs: monitor inputs over DDC/CI, OLED
+//! protection, the command line, and the tray app.
 
 pub mod app;
 pub mod backend;

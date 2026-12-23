@@ -1,3 +1,6 @@
+//! The thread that owns the monitors: it takes commands, since DDC/CI calls are
+//! slow, and sends back plain results.
+
 use crate::{
     app::{CapabilityCache, DdcOperation, MonitorService, MonitorSummary, Problem},
     config::Config,
@@ -7,13 +10,18 @@ use crate::{
     profile::ProfileRegistry,
 };
 use std::{
+    any::Any,
     collections::{BTreeMap, VecDeque},
     fmt,
     panic::{self, AssertUnwindSafe},
     sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender, TryRecvError},
-    thread::{self, JoinHandle, ThreadId},
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+/// The operation of a monitor when it is first listed. Each refresh and switch
+/// takes the next.
+pub const FIRST_OPERATION: u64 = 1;
 
 /// How a switch's read-back waits for the monitor to report the new input.
 #[derive(Clone, Copy, Debug)]
@@ -153,15 +161,6 @@ impl Worker {
 
     pub fn try_recv(&self) -> Result<WorkerEvent, TryRecvError> {
         self.events.try_recv()
-    }
-
-    #[must_use]
-    pub fn thread_id(&self) -> ThreadId {
-        self.thread
-            .as_ref()
-            .expect("worker thread is present")
-            .thread()
-            .id()
     }
 
     pub fn shutdown(&mut self) {
@@ -368,7 +367,10 @@ where
             }
         }
 
-        let operation = operations.get(&summary.id).copied().unwrap_or(1);
+        let operation = operations
+            .get(&summary.id)
+            .copied()
+            .unwrap_or(FIRST_OPERATION);
         let result = service
             .get_input(summary.id.as_str())
             .map(|reading| reading.input)
@@ -524,14 +526,17 @@ impl CommandQueue {
 /// Runs `run`, turning a panic into an error naming it, so that one failing
 /// command can't stop the worker and leave the tray waiting for an answer.
 fn caught<T>(run: impl FnOnce() -> T) -> Result<T, String> {
-    panic::catch_unwind(AssertUnwindSafe(run)).map_err(|payload| {
-        let message = payload
-            .downcast_ref::<&str>()
-            .map(ToString::to_string)
-            .or_else(|| payload.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "unknown cause".to_owned());
-        format!("the monitor worker failed: {message}")
-    })
+    panic::catch_unwind(AssertUnwindSafe(run))
+        .map_err(|payload| format!("the monitor worker failed: {}", panic_text(&*payload)))
+}
+
+/// What a caught panic said.
+pub(crate) fn panic_text(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown cause")
 }
 
 fn send_event<Wake: Fn()>(events: &Sender<WorkerEvent>, wake: &Wake, event: WorkerEvent) -> bool {

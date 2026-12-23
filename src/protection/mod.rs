@@ -2,8 +2,9 @@
 //! screen goes black or the displays turn off, also when an app keeps them
 //! on that has no business doing so.
 //!
-//! The settings, the [`policy`] on apps, the [`guard`] that decides, and the
-//! [`protector`] that runs it are portable. The tray app's native modules
+//! The settings, the [`policy`] on apps, `displays` (which settings each one
+//! follows), the [`guard`] that decides, and the [`protector`] that runs it are
+//! portable. The tray app's native modules
 //! watch the system and act on it.
 
 mod displays;

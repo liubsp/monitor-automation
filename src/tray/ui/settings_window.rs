@@ -216,7 +216,6 @@ impl Session {
         if !matches!(action, SettingsAction::AliasChanged { .. }) {
             self.end_capture(source, native);
         }
-        let sections = self.model.sections();
         match action {
             SettingsAction::SetStartup(enable) => {
                 self.startup = source.change_startup(&self.startup, enable);
@@ -230,20 +229,12 @@ impl Session {
                 self.protection = view.protection.clone();
                 self.protection.list_rules();
             }
-            SettingsAction::AliasChanged { monitor } => {
+            SettingsAction::AliasChanged { monitor, alias } => {
                 self.saved = None;
-                if let (Some(section), Some(card)) =
-                    (sections.get(monitor), view.monitors.get(monitor))
-                {
-                    self.model
-                        .set_alias(&section.monitor_id, card.alias.clone());
-                }
+                self.model.set_alias(&monitor, alias);
             }
             SettingsAction::StartCapture { monitor, input } => {
-                let Some(section) = sections.get(monitor) else {
-                    return After::Stay;
-                };
-                self.model.begin_capture(&section.monitor_id, &input);
+                self.model.begin_capture(&monitor, &input);
                 match native.start() {
                     Ok(()) => {
                         source.suspend_shortcuts();
@@ -261,9 +252,7 @@ impl Session {
             SettingsAction::CancelCapture => {}
             SettingsAction::ClearShortcut { monitor, input } => {
                 self.saved = None;
-                if let Some(section) = sections.get(monitor) {
-                    self.model.set_shortcut(&section.monitor_id, &input, None);
-                }
+                self.model.set_shortcut(&monitor, &input, None);
             }
             SettingsAction::Save => self.save(source),
             SettingsAction::Cancel => return After::Close,

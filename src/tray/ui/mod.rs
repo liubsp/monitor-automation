@@ -42,6 +42,7 @@ use crate::{
         },
         settings_model::{CaptureInput, StartupPresentation},
         startup::StartupTarget,
+        wording::APP_NAME,
     },
 };
 use cpui::{
@@ -49,8 +50,6 @@ use cpui::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::Instant};
-
-const APP_TITLE: &str = "Monitor Automation";
 
 fn popup_window() -> Window {
     Window::named("popup")
@@ -72,7 +71,7 @@ fn window_options(title: impl Into<String>, look: &Look) -> Options {
 /// placed by [`PopupWindow`] rather than by CPUI, which also fits its height
 /// to the content before it first shows.
 fn popup_options(look: &Look) -> Options {
-    window_options(APP_TITLE, look)
+    window_options(APP_NAME, look)
         .size(look.sizes.popup_width, look.sizes.popup_width)
         .decorations(false)
         .always_on_top(true)
@@ -83,7 +82,7 @@ fn popup_options(look: &Look) -> Options {
 fn settings_options(look: &Look) -> Options {
     let (width, height) = look.sizes.settings_window;
     let (min_width, min_height) = look.sizes.settings_min;
-    window_options(format!("{APP_TITLE} Settings"), look)
+    window_options(format!("{APP_NAME} Settings"), look)
         .size(width, height)
         .min_size(min_width, min_height)
         .resizable(true)
@@ -109,7 +108,7 @@ pub fn run(log: Log) -> Result<(), String> {
         applied: HashMap::new(),
         look,
     };
-    let options = window_options(APP_TITLE, &app.look);
+    let options = window_options(APP_NAME, &app.look);
     cpui::run_in_background(options, app)
         .map_err(|error| format!("tray event loop failed: {error}"))?;
     failure.borrow_mut().take().map_or(Ok(()), Err)

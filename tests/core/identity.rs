@@ -1,4 +1,4 @@
-use monitor_automation::identity::{MonitorId, MonitorIdentity, sanitize_id_component};
+use monitor_automation::identity::{MonitorId, MonitorIdentity};
 
 fn identity(
     model_name: Option<&str>,
@@ -82,12 +82,10 @@ fn zero_serial_uses_windows_instance_fallback() {
 
 #[test]
 fn punctuation_is_normalized_without_empty_segments() {
-    assert_eq!(sanitize_id_component("  Model / 32++ "), "MODEL-32");
-
     let monitor = MonitorIdentity {
         manufacturer_id: "acm".to_owned(),
         product_code: 7,
-        model_name: Some("Model / 32++".to_owned()),
+        model_name: Some("  Model / 32++ ".to_owned()),
         serial_number: Some("SN 12/3".to_owned()),
         numeric_serial: None,
         os_instance_id: None,

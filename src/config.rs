@@ -272,8 +272,8 @@ impl ConfigStore {
         Self { path }
     }
 
-    /// The file named by `MONITOR_AUTOMATION_CONFIG`, for development runs,
-    /// or else the default location.
+    /// The file named by `MONITOR_AUTOMATION_CONFIG`, or else the default
+    /// location.
     pub fn from_environment() -> Result<Self, ConfigError> {
         Self::located(std::env::var_os(CONFIG_VARIABLE))
     }

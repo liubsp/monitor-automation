@@ -1,3 +1,5 @@
+//! Global hotkeys, sent to the tray window as messages.
+
 use crate::{
     shortcut::{Shortcut, ShortcutKey},
     tray::hotkeys::HotkeyApi,

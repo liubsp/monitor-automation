@@ -1,20 +1,14 @@
 //! Black windows over the displays, one each.
 
 use crate::{
-    backend::windows::wide_string,
+    backend::windows::{gdi, wide_string},
     protection::guard::Shade,
-    tray::{
-        geometry::Rect,
-        windows::{from_rect, wide::nul_terminated},
-    },
+    tray::{geometry::Rect, windows::from_rect},
 };
 use windows::{
     Win32::{
-        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM},
-        Graphics::Gdi::{
-            BLACK_BRUSH, EnumDisplayMonitors, GetMonitorInfoW, GetStockObject, HBRUSH, HDC,
-            HMONITOR, MONITORINFOEXW,
-        },
+        Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM},
+        Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH},
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetForegroundWindow,
@@ -26,10 +20,10 @@ use windows::{
             WS_EX_TRANSPARENT, WS_POPUP,
         },
     },
-    core::{BOOL, PCWSTR},
+    core::{PCWSTR, w},
 };
 
-const CLASS: &str = "MonitorAutomationCover";
+const CLASS: PCWSTR = w!("MonitorAutomationCover");
 const STYLE: WINDOW_EX_STYLE =
     WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_LAYERED.0);
 const PASSES_INPUT: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0);
@@ -43,36 +37,15 @@ pub struct Display {
 }
 
 pub fn displays() -> Vec<Display> {
-    let mut displays = Vec::<Display>::new();
-    unsafe {
-        let _ = EnumDisplayMonitors(
-            None,
-            None,
-            Some(add_display),
-            LPARAM((&raw mut displays) as isize),
-        );
-    }
-    displays
-}
-
-unsafe extern "system" fn add_display(
-    monitor: HMONITOR,
-    _: HDC,
-    _: *mut RECT,
-    displays: LPARAM,
-) -> BOOL {
-    // SAFETY: `displays` is the vector the function above passes, alive for
-    // the enumeration.
-    let displays = unsafe { &mut *(displays.0 as *mut Vec<Display>) };
-    let mut info = MONITORINFOEXW::default();
-    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
-    if unsafe { GetMonitorInfoW(monitor, (&raw mut info).cast()) }.as_bool() {
-        displays.push(Display {
+    gdi::monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|monitor| gdi::info(monitor).ok())
+        .map(|info| Display {
             source: wide_string(&info.szDevice),
             area: from_rect(info.monitorInfo.rcMonitor),
-        });
-    }
-    BOOL::from(true)
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -198,7 +171,6 @@ impl Shown {
 
 /// Lets the input through until it is to stop.
 fn create(display: Display) -> Option<Shown> {
-    let class = nul_terminated(CLASS);
     let area = display.area;
     unsafe {
         let instance = HINSTANCE(GetModuleHandleW(None).ok()?.0);
@@ -207,12 +179,12 @@ fn create(display: Display) -> Option<Shown> {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
-            lpszClassName: PCWSTR(class.as_ptr()),
+            lpszClassName: CLASS,
             ..Default::default()
         });
         let window = CreateWindowExW(
             STYLE | PASSES_INPUT,
-            PCWSTR(class.as_ptr()),
+            CLASS,
             PCWSTR::null(),
             WS_POPUP,
             area.left,

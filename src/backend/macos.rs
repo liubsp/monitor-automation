@@ -12,7 +12,7 @@ use crate::{
         edid::{decode_edid_manufacturer, parse_edid_identity},
     },
     identity::{MonitorId, MonitorIdentity},
-    monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor},
+    monitor::{Connection, DdcAccess, DdcError, DdcHandle, DdcValue, DetectedMonitor, NoHandle},
 };
 use std::{thread, time::Duration};
 use thiserror::Error;
@@ -117,9 +117,11 @@ fn without_service(display: OnlineDisplay) -> DetectedMonitor {
             source_name: Some(source_name(display.shows)),
             target_name: display.built_in.then(|| "internal".to_owned()),
         },
-        ddc: DdcAccess::Unavailable {
+        ddc: DdcAccess::Missing {
             description: description.to_owned(),
-            error: DdcError::no_response("macOS has no DDC/CI connection for this display"),
+            reason: NoHandle::Unavailable(DdcError::no_response(
+                "macOS has no DDC/CI connection for this display",
+            )),
         },
     }
 }

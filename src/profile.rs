@@ -50,12 +50,6 @@ struct NamedInput {
 }
 
 impl MonitorProfile {
-    /// The name people know the model by.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
     #[must_use]
     fn matches(&self, identity: &MonitorIdentity) -> bool {
         identity.manufacturer_id == self.manufacturer_id
@@ -121,13 +115,10 @@ impl MonitorProfile {
                     input.value
                 )));
             }
-            if let Some(code) = input.name.as_str().strip_prefix("input-0x")
+            if input.name.as_str().starts_with("input-0x")
                 && input.name != Input::code(input.value).name()
             {
-                let holder = (code.len() == 2)
-                    .then(|| u8::from_str_radix(code, 16).ok())
-                    .flatten()
-                    .filter(|value| Input::code(*value).name() == input.name);
+                let holder = (0..=u8::MAX).find(|value| Input::code(*value).name() == input.name);
                 return Err(invalid(match holder {
                     Some(holder) => format!(
                         "names input 0x{:02X} '{}', which is the code name of input 0x{holder:02X}",
@@ -252,11 +243,6 @@ impl ProfileRegistry {
         Ok(Self {
             profiles: file.profiles,
         })
-    }
-
-    #[must_use]
-    pub fn profiles(&self) -> &[MonitorProfile] {
-        &self.profiles
     }
 
     #[must_use]

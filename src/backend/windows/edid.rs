@@ -1,3 +1,5 @@
+//! A monitor's EDID, which Windows keeps in the registry.
+
 use crate::{
     backend::edid::{EdidError, parse_edid_identity},
     identity::MonitorIdentity,

@@ -1,3 +1,6 @@
+//! The active settings: loading them, saving them in one step with what depends
+//! on them, and the shortcuts registered from them.
+
 use crate::{
     config::{Config, ConfigStore, ValidationError},
     identity::MonitorId,
@@ -94,7 +97,6 @@ pub struct SettingsController<Storage, WorkerTarget, Registrar> {
     hotkeys: Registrar,
     active_config: Option<Config>,
     load_error: Option<String>,
-    worker_error: Option<String>,
     registrations: Vec<ShortcutRegistration>,
     suspended: bool,
 }
@@ -114,7 +116,6 @@ where
             hotkeys,
             active_config: None,
             load_error: None,
-            worker_error: None,
             registrations: Vec::new(),
             suspended: false,
         };
@@ -145,7 +146,7 @@ where
     fn activate(&mut self, loaded: Result<Config, String>) {
         match loaded {
             Ok(config) => {
-                self.worker_error = self.worker.reload_config(config.clone()).err();
+                self.reload_worker(config.clone());
                 self.registrations = if self.suspended {
                     Vec::new()
                 } else {
@@ -155,13 +156,19 @@ where
                 self.load_error = None;
             }
             Err(error) => {
-                self.worker_error = self.worker.reload_config(Config::default()).err();
+                self.reload_worker(Config::default());
                 self.hotkeys.clear();
                 self.registrations.clear();
                 self.active_config = None;
                 self.load_error = Some(error);
             }
         }
+    }
+
+    /// A worker that is gone fails the next listing of the monitors, which says
+    /// so.
+    fn reload_worker(&mut self, config: Config) {
+        let _ = self.worker.reload_config(config);
     }
 
     #[must_use]
@@ -172,11 +179,6 @@ where
     #[must_use]
     pub fn load_error(&self) -> Option<&str> {
         self.load_error.as_deref()
-    }
-
-    #[must_use]
-    pub fn worker_error(&self) -> Option<&str> {
-        self.worker_error.as_deref()
     }
 
     #[must_use]
@@ -215,12 +217,12 @@ where
 
         self.active_config = Some(candidate.clone());
         self.load_error = None;
-        self.worker_error = self.worker.reload_config(candidate.clone()).err();
+        let worker_error = self.worker.reload_config(candidate.clone()).err();
         self.suspended = false;
         self.registrations = replace_registrations(&mut self.hotkeys, &candidate);
 
         Ok(SettingsUpdate {
-            worker_error: self.worker_error.clone(),
+            worker_error,
             registrations: self.registrations.clone(),
             backup,
         })

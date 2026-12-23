@@ -13,7 +13,7 @@ use std::{
 };
 
 /// How long a choice of how dark to dim shows.
-pub const PREVIEW: Duration = Duration::from_secs(2);
+const PREVIEW: Duration = Duration::from_secs(2);
 /// How long the screen takes to dim.
 const DIM_FADE: Duration = Duration::from_secs(1);
 /// How often the apps are looked at while the screen is on.
@@ -512,6 +512,8 @@ impl Guard {
         if off {
             if self.looked.is_none_or(|looked| now - looked >= WATCH) {
                 self.looked = Some(now);
+                // Not `look`: an app that keeps the screen on would start the
+                // time to turning off again.
                 self.holders = self.system.holders(&self.settings);
             }
             if self.looked == Some(now) {

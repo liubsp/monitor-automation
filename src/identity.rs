@@ -1,7 +1,10 @@
+//! What a monitor says it is, and the stable ID made from that.
+
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 use thiserror::Error;
 
+/// What a monitor's EDID says, with what the system calls it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MonitorIdentity {
     pub manufacturer_id: String,
@@ -9,9 +12,15 @@ pub struct MonitorIdentity {
     pub model_name: Option<String>,
     pub serial_number: Option<String>,
     pub numeric_serial: Option<u32>,
+    /// The system's own ID for the display where it is connected, which tells
+    /// two monitors without a serial number apart.
     pub os_instance_id: Option<String>,
 }
 
+/// Names a monitor in the configuration: its maker, its model and a serial
+/// part. That is the serial number as text, or else the number the EDID header
+/// holds unless it is 0, or else the system's ID, or else `UNIDENTIFIED`. An ID
+/// that rests on the system's can change with the connection.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct MonitorId(String);
@@ -95,8 +104,7 @@ impl fmt::Display for MonitorId {
 #[error("invalid stable monitor ID '{0}'")]
 pub struct ParseMonitorIdError(String);
 
-#[must_use]
-pub fn sanitize_id_component(value: &str) -> String {
+fn sanitize_id_component(value: &str) -> String {
     let mut sanitized = String::with_capacity(value.len());
     let mut needs_separator = false;
 

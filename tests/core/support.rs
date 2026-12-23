@@ -101,22 +101,16 @@ impl Panel {
                 target_name: Some("DisplayPort".to_owned()),
             },
             ddc: match self.no_handle.clone() {
-                Some(reason) => no_access(description, reason),
+                Some(reason) => DdcAccess::Missing {
+                    description,
+                    reason,
+                },
                 None => DdcAccess::Available(Box::new(Handle {
                     description,
                     ddc: Arc::clone(&self.ddc),
                 })),
             },
         }
-    }
-}
-
-fn no_access(description: String, reason: NoHandle) -> DdcAccess {
-    match reason {
-        NoHandle::Unavailable(error) => DdcAccess::Unavailable { description, error },
-        NoHandle::NotInUse => DdcAccess::NotInUse { description },
-        NoHandle::Mirrored => DdcAccess::Mirrored { description },
-        NoHandle::Ambiguous => DdcAccess::Ambiguous { description },
     }
 }
 

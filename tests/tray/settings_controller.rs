@@ -344,13 +344,6 @@ fn a_file_that_becomes_unreadable_returns_the_worker_to_the_default_settings() {
         Some(&Config::default()),
         "the popup no longer shows the unreadable file's aliases"
     );
-    assert_eq!(controller.worker_error(), None);
-
-    *world.reload_error.borrow_mut() = Some("synthetic worker failure".to_owned());
-    world.storage.borrow_mut().load = Err("another parse error".to_owned());
-    controller.reload();
-
-    assert_eq!(controller.worker_error(), Some("synthetic worker failure"));
 }
 
 #[test]

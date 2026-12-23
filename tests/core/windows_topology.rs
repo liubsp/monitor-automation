@@ -116,12 +116,11 @@ fn a_display_with_several_physical_handles_gets_none_and_others_keep_theirs() {
 #[test]
 fn a_connected_display_windows_isnt_using_is_listed_once() {
     let targets = [
-        target("DISPLAY#ACM1234#ACTIVE", true, true),
+        target("DISPLAY#ACM1234#ACTIVE", true),
         // The same target on another, inactive path.
-        target("DISPLAY#ACM1234#ACTIVE", true, false),
-        target("DISPLAY#TVS0001#IDLE", true, false),
-        target("DISPLAY#TVS0001#IDLE", true, false),
-        target("DISPLAY#ACM5678#UNPLUGGED", false, false),
+        target("DISPLAY#ACM1234#ACTIVE", false),
+        target("DISPLAY#TVS0001#IDLE", false),
+        target("DISPLAY#TVS0001#IDLE", false),
     ];
 
     let inactive = inactive_targets(&targets)
@@ -150,10 +149,9 @@ fn path(source_name: &str, target_device_path: &str) -> PathRecord {
     }
 }
 
-fn target(target_device_path: &str, available: bool, active: bool) -> TargetRecord {
+fn target(target_device_path: &str, active: bool) -> TargetRecord {
     TargetRecord {
         target_device_path: target_device_path.to_owned(),
-        available,
         active,
     }
 }

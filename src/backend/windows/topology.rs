@@ -1,3 +1,5 @@
+//! Which GDI monitor and which DDC/CI handle belong to each display path.
+
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
@@ -104,19 +106,17 @@ pub fn associate_topology(
         .collect()
 }
 
-/// A display target on one of the paths Windows knows, active or not.
+/// A target with a display connected, on one of the paths Windows knows, active
+/// or not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetRecord {
     pub target_device_path: String,
-    /// A display is connected to the target.
-    pub available: bool,
     /// The path is part of the desktop.
     pub active: bool,
 }
 
-/// The indices of the targets that have a display connected but are on no
-/// active path, one per target device path, since several paths can share
-/// a target.
+/// The indices of the targets that are on no active path, one per target device
+/// path, since several paths can share a target.
 #[must_use]
 pub fn inactive_targets(targets: &[TargetRecord]) -> Vec<usize> {
     let active = targets
@@ -129,8 +129,7 @@ pub fn inactive_targets(targets: &[TargetRecord]) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, target)| {
-            target.available
-                && !active.contains(target.target_device_path.as_str())
+            !active.contains(target.target_device_path.as_str())
                 && seen.insert(target.target_device_path.as_str())
         })
         .map(|(index, _)| index)

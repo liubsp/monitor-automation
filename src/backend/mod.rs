@@ -1,3 +1,6 @@
+//! The connected monitors as each system lists them, and the DDC/CI and EDID
+//! formats the systems share.
+
 pub mod ddcci;
 pub mod edid;
 #[cfg(target_os = "macos")]

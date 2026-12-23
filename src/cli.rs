@@ -132,10 +132,10 @@ fn run_alias<Out: Write, ErrOut: Write>(
                     .map(|(alias, monitor_id)| vec![(*alias).to_owned(), monitor_id.to_string()]);
                 write_table(stdout, ["ALIAS", "MONITOR ID"], rows)
             };
-            if written.is_err() {
-                return output_error(stderr);
+            match written {
+                Ok(()) => 0,
+                Err(error) => output_error(stderr, &error),
             }
-            0
         }
         AliasCommand::Set { monitor_id, alias } => {
             let monitor_id = match MonitorId::from_str(&monitor_id) {
@@ -168,73 +168,37 @@ fn run_monitor<Out: Write, ErrOut: Write>(
     stdout: &mut Out,
     stderr: &mut ErrOut,
 ) -> i32 {
-    let output_failed = |error: std::io::Error| AppError::Output(error.to_string());
-    let result = match command {
-        Command::List if !porcelain => print_list(service, stdout).map_err(output_failed),
-        Command::Get { monitor } if !porcelain => service.get_input(&monitor).and_then(|reading| {
-            let name = display_name(service, &reading.monitor_id);
-            writeln!(stdout, "{name}: {}", reading.input.name()).map_err(output_failed)
+    let text = match command {
+        Command::List => {
+            let written = if porcelain {
+                print_porcelain_list(service, stdout, stderr)
+            } else {
+                print_list(service, stdout)
+            };
+            return match written {
+                Ok(()) => 0,
+                Err(error) => output_error(stderr, &error),
+            };
+        }
+        Command::Get { monitor } => service.get_input(&monitor).map(|reading| {
+            let id = &reading.monitor_id;
+            let input = reading.input.name();
+            if porcelain {
+                format!("{id}\tinput={input}\traw=0x{:04x}", reading.raw_value)
+            } else {
+                format!("{}: {input}", display_name(service, id))
+            }
         }),
-        Command::Set { monitor, input } if !porcelain => service
+        Command::Set { monitor, input } => service
             .set_input(&monitor, &input)
             .and_then(|()| service.resolve(&monitor))
-            .and_then(|monitor_id| {
-                let name = display_name(service, &monitor_id);
-                writeln!(stdout, "{name}: switched to {input}").map_err(output_failed)
-            }),
-        Command::List => {
-            for monitor in service.list() {
-                let label = monitor.alias.as_deref().unwrap_or(monitor.id.as_str());
-                let inputs = match &monitor.input_error {
-                    Some(error) => {
-                        let problem = Problem::ddc(DdcOperation::ReadCapabilities, error);
-                        let _ = writeln!(stderr, "{label}: {problem}");
-                        format!("error:{}", problem.message)
-                    }
-                    None => input_names(&monitor.inputs, ","),
-                };
-
-                let connection = connection_name(
-                    monitor.target_name.as_deref(),
-                    monitor.source_name.as_deref(),
-                );
-                let ddc = match &monitor.no_ddc {
-                    None => "available".to_owned(),
-                    Some(NoHandle::NotInUse) => "not-in-use".to_owned(),
-                    Some(NoHandle::Mirrored) => "duplicated".to_owned(),
-                    Some(NoHandle::Ambiguous) => "ambiguous".to_owned(),
-                    Some(NoHandle::Unavailable(error)) => format!("error:{error}"),
-                };
-                if writeln!(
-                    stdout,
-                    "{label}\tmodel={}\tinputs={inputs}\tddc={ddc}\tconnection={connection}",
-                    monitor
-                        .identity
-                        .model_name
-                        .as_deref()
-                        .unwrap_or(&monitor.description)
-                )
-                .is_err()
-                {
-                    return output_error(stderr);
+            .map(|id| {
+                if porcelain {
+                    format!("{monitor}\tinput={input}")
+                } else {
+                    format!("{}: switched to {input}", display_name(service, &id))
                 }
-            }
-            Ok(())
-        }
-        Command::Get { monitor } => service.get_input(&monitor).and_then(|reading| {
-            writeln!(
-                stdout,
-                "{}\tinput={}\traw=0x{:04x}",
-                reading.monitor_id,
-                reading.input.name(),
-                reading.raw_value
-            )
-            .map_err(|error| AppError::Output(error.to_string()))
-        }),
-        Command::Set { monitor, input } => service.set_input(&monitor, &input).and_then(|()| {
-            writeln!(stdout, "{monitor}\tinput={input}")
-                .map_err(|error| AppError::Output(error.to_string()))
-        }),
+            }),
         Command::Probe { monitor } => match service.probe(&monitor) {
             Ok(probe) => return print_probe(&probe, porcelain, stdout, stderr),
             Err(error) => Err(error),
@@ -242,14 +206,53 @@ fn run_monitor<Out: Write, ErrOut: Write>(
         Command::Alias { .. } => unreachable!("alias commands are handled before enumeration"),
     };
 
-    match result {
-        Ok(()) => 0,
+    match text {
+        Ok(text) => match writeln!(stdout, "{text}") {
+            Ok(()) => 0,
+            Err(error) => output_error(stderr, &error),
+        },
         Err(error) => {
-            let code = app_error_code(&error);
             let _ = writeln!(stderr, "{error}");
-            code
+            app_error_code(&error)
         }
     }
+}
+
+/// One line per monitor for scripts, with why a monitor's inputs couldn't be
+/// read on stderr as well.
+fn print_porcelain_list<Out: Write, ErrOut: Write>(
+    service: &mut MonitorService,
+    stdout: &mut Out,
+    stderr: &mut ErrOut,
+) -> std::io::Result<()> {
+    for monitor in service.list() {
+        let label = monitor.alias.as_deref().unwrap_or(monitor.id.as_str());
+        let inputs = match &monitor.input_error {
+            Some(error) => {
+                let problem = Problem::ddc(DdcOperation::ReadCapabilities, error);
+                let _ = writeln!(stderr, "{label}: {problem}");
+                format!("error:{}", problem.message)
+            }
+            None => input_names(&monitor.inputs, ","),
+        };
+        let ddc = match &monitor.no_ddc {
+            None => "available".to_owned(),
+            Some(NoHandle::NotInUse) => "not-in-use".to_owned(),
+            Some(NoHandle::Mirrored) => "duplicated".to_owned(),
+            Some(NoHandle::Ambiguous) => "ambiguous".to_owned(),
+            Some(NoHandle::Unavailable(error)) => format!("error:{error}"),
+        };
+        writeln!(
+            stdout,
+            "{label}\tmodel={}\tinputs={inputs}\tddc={ddc}\tconnection={}",
+            monitor.model(),
+            connection_name(
+                monitor.target_name.as_deref(),
+                monitor.source_name.as_deref(),
+            )
+        )?;
+    }
+    Ok(())
 }
 
 /// Prints everything a profile entry needs, so a user can write one after
@@ -351,8 +354,8 @@ fn print_probe<Out: Write, ErrOut: Write>(
             .iter()
             .try_for_each(|(key, value)| writeln!(stdout, "{:<width$} {value}", format!("{key}:")))
     };
-    if written.is_err() {
-        return output_error(stderr);
+    if let Err(error) = written {
+        return output_error(stderr, &error);
     }
     // A monitor without DDC/CI fails both reads for the same reason.
     problems.dedup();
@@ -403,13 +406,7 @@ fn print_list<Out: Write>(service: &mut MonitorService, stdout: &mut Out) -> std
                     .alias
                     .clone()
                     .unwrap_or_else(|| monitor.id.to_string()),
-                one_line(
-                    monitor
-                        .identity
-                        .model_name
-                        .as_deref()
-                        .unwrap_or(&monitor.description),
-                ),
+                one_line(monitor.model()),
                 connection_name(
                     monitor.target_name.as_deref(),
                     monitor.source_name.as_deref(),
@@ -500,8 +497,8 @@ fn config_error<ErrOut: Write>(stderr: &mut ErrOut, error: ConfigError) -> i32 {
     1
 }
 
-fn output_error<ErrOut: Write>(stderr: &mut ErrOut) -> i32 {
-    let _ = writeln!(stderr, "failed to write command output");
+fn output_error<ErrOut: Write>(stderr: &mut ErrOut, error: &std::io::Error) -> i32 {
+    let _ = writeln!(stderr, "failed to write command output: {error}");
     1
 }
 
@@ -512,6 +509,6 @@ fn app_error_code(error: &AppError) -> i32 {
         | AppError::DisconnectedAlias { .. }
         | AppError::NoInputSwitching { .. }
         | AppError::UnknownInput { .. } => 2,
-        AppError::NoDdc { .. } | AppError::Ddc { .. } | AppError::Output(_) => 1,
+        AppError::NoDdc { .. } | AppError::Ddc { .. } => 1,
     }
 }

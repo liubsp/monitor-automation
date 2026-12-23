@@ -1,7 +1,7 @@
 //! The menu-bar icon.
 
 use super::{from_ns_rect, main_thread, primary_height, runtime::Observer};
-use crate::tray::{geometry::Rect, runtime::TrayIcon};
+use crate::tray::{geometry::Rect, runtime::TrayIcon, wording::APP_NAME};
 use block2::RcBlock;
 use objc2::{rc::Retained, runtime::Bool, sel};
 use objc2_app_kit::{
@@ -9,8 +9,6 @@ use objc2_app_kit::{
     NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-
-const NAME: &str = "Monitor Automation";
 
 /// The app's icon comes with its bundle, for every window.
 pub fn show_app_icon(_window: isize) {}
@@ -40,7 +38,7 @@ impl TrayIcon for MenuBarIcon {
         let button = item
             .button(main_thread())
             .ok_or("the menu bar gave the icon no button")?;
-        let name = NSString::from_str(NAME);
+        let name = NSString::from_str(APP_NAME);
         let image = image();
         image.setAccessibilityDescription(Some(&name));
         button.setImage(Some(&image));

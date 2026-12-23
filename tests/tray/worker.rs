@@ -3,7 +3,7 @@ use monitor_automation::{
     app::{DdcOperation, MonitorSummary, NOT_IN_USE, Problem},
     config::Config,
     input::Input,
-    monitor::{DdcAccess, DdcError, DetectedMonitor},
+    monitor::{DdcAccess, DdcError, DetectedMonitor, NoHandle},
     profile::ProfileRegistry,
     tray::settings_controller::WorkerTarget,
     tray::worker::{BetweenReads, CommandQueue, ReadBackWait, Worker, WorkerCommand, WorkerEvent},
@@ -187,8 +187,9 @@ fn read_and_write_errors_are_plain_per_monitor_results() {
 #[test]
 fn a_shortcut_for_a_display_windows_isnt_using_says_why_it_cant_switch() {
     let worker = spawn_with(Config::default(), || {
-        let ddc = DdcAccess::NotInUse {
+        let ddc = DdcAccess::Missing {
             description: "Synthetic TV".to_owned(),
+            reason: NoHandle::NotInUse,
         };
         Ok(vec![detected("TV", None, ddc)])
     });

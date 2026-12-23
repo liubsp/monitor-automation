@@ -1,3 +1,5 @@
+//! Start with Windows: the app's entry among those Windows runs at sign-in.
+
 use crate::tray::startup::{StartupState, StartupTarget};
 use std::{
     ffi::{OsStr, OsString},

@@ -144,11 +144,7 @@ fn section(monitor: &MonitorState, shortcuts: &[ShortcutRegistration]) -> Monito
             .alias
             .clone()
             .unwrap_or_else(|| summary.id.to_string()),
-        subtitle: summary
-            .identity
-            .model_name
-            .clone()
-            .unwrap_or_else(|| summary.description.clone()),
+        subtitle: summary.model().to_owned(),
         // The card of a display without DDC/CI already says why a shortcut
         // for it can't switch.
         error: monitor

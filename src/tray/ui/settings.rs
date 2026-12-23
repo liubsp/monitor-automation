@@ -9,6 +9,7 @@ use super::{
     theme::{Layout, Look},
 };
 use crate::{
+    identity::MonitorId,
     input::InputName,
     protection::Protection,
     tray::{
@@ -17,7 +18,7 @@ use crate::{
         wording,
     },
 };
-use cpui::{IconName, Style, Theme, Ui};
+use cpui::{Color, IconName, Style, Theme, Ui};
 
 /// What Settings shows. The alias fields and OLED protection edit it in
 /// place.
@@ -46,10 +47,19 @@ pub struct Banner {
 pub enum SettingsAction {
     SetStartup(bool),
     ProtectionChanged,
-    AliasChanged { monitor: usize },
-    StartCapture { monitor: usize, input: InputName },
+    AliasChanged {
+        monitor: MonitorId,
+        alias: String,
+    },
+    StartCapture {
+        monitor: MonitorId,
+        input: InputName,
+    },
     CancelCapture,
-    ClearShortcut { monitor: usize, input: InputName },
+    ClearShortcut {
+        monitor: MonitorId,
+        input: InputName,
+    },
     Save,
     Cancel,
 }
@@ -93,12 +103,10 @@ pub fn show(ui: &mut Ui<'_>, look: &Look, view: &mut SettingsView) -> Option<Set
                         caption(ui, look, notice);
                     }
                     let protection = &mut view.protection.settings;
-                    for (index, monitor) in view.monitors.iter_mut().enumerate() {
+                    for monitor in &mut view.monitors {
                         let key = monitor.monitor_id.to_string();
                         ui.key(key, |ui| {
-                            if let Some(changed) =
-                                monitor_card(ui, look, index, monitor, protection)
-                            {
+                            if let Some(changed) = monitor_card(ui, look, monitor, protection) {
                                 action = Some(changed);
                             }
                         });
@@ -158,46 +166,67 @@ fn startup_card(
     startup: &StartupPresentation,
 ) -> Option<SettingsAction> {
     let theme = ui.theme();
-    let palette = *look.palette(&theme);
-    ui.container(components::card(look, &theme)).children(|ui| {
+    let mut enabled = startup.checked;
+    let row = SwitchRow {
+        icon: IconName::Power,
+        tile: components::TILE_GREEN,
+        title: wording::STARTUP,
+        about: wording::STARTUP_CAPTION,
+        warning: startup.status.as_deref(),
+    };
+    ui.container(components::card(look, &theme))
+        .children(|ui| row.show(ui, look, &mut enabled))
+        .then_some(SettingsAction::SetStartup(enabled))
+}
+
+/// The first row of a card that something turns on and off.
+struct SwitchRow<'a> {
+    icon: IconName,
+    /// The color of the icon's tile on a Mac.
+    tile: Color,
+    title: &'a str,
+    about: &'a str,
+    warning: Option<&'a str>,
+}
+
+impl SwitchRow<'_> {
+    /// Returns whether the switch changed.
+    fn show(&self, ui: &mut Ui<'_>, look: &Look, on: &mut bool) -> bool {
+        let palette = *look.palette(&ui.theme());
         header_row(ui, look, |ui| {
             match look.layout {
                 Layout::Fluent => components::icon_slot(
                     ui,
                     look,
-                    IconName::Power,
+                    self.icon,
                     look.sizes.icon_large,
                     palette.foreground,
                 ),
                 Layout::Mac => {
-                    components::icon_tile(ui, look, IconName::Power, components::TILE_GREEN);
+                    components::icon_tile(ui, look, self.icon, self.tile);
                 }
             }
             labelled(ui, look, |ui| {
-                ui.text(wording::STARTUP).w_fill();
-                caption(ui, look, wording::STARTUP_CAPTION);
-                if let Some(status) = &startup.status {
+                ui.text(self.title).w_fill();
+                caption(ui, look, self.about);
+                if let Some(warning) = self.warning {
                     components::caption_with_icon(
                         ui,
                         look,
                         IconName::Warning,
                         palette.warning,
-                        status,
+                        warning,
                     );
                 }
             });
             ui.row().gap(look.space.m).children(|ui| {
                 if look.layout == Layout::Fluent {
-                    ui.text(if startup.checked { "On" } else { "Off" });
+                    ui.text(if *on { "On" } else { "Off" });
                 }
-                let mut enabled = startup.checked;
-                let switch = ui.switch(&mut enabled, "");
-                switch
-                    .changed()
-                    .then_some(SettingsAction::SetStartup(enabled))
+                ui.switch(on, "").changed()
             })
         })
-    })
+    }
 }
 
 fn monitor_title(ui: &mut Ui<'_>, look: &Look, monitor: &MonitorSettingsSection) {
@@ -225,7 +254,6 @@ fn monitor_title(ui: &mut Ui<'_>, look: &Look, monitor: &MonitorSettingsSection)
 fn monitor_card(
     ui: &mut Ui<'_>,
     look: &Look,
-    index: usize,
     monitor: &mut MonitorSettingsSection,
     protection: &mut Protection,
 ) -> Option<SettingsAction> {
@@ -279,7 +307,10 @@ fn monitor_card(
                     .changed()
             });
             if changed {
-                action = Some(SettingsAction::AliasChanged { monitor: index });
+                action = Some(SettingsAction::AliasChanged {
+                    monitor: monitor.monitor_id.clone(),
+                    alias: monitor.alias.clone(),
+                });
             }
         });
         if protection.enabled
@@ -291,7 +322,7 @@ fn monitor_card(
         for row in &monitor.shortcuts {
             components::divider(ui, look);
             ui.key(row.input.clone(), |ui| {
-                if let Some(changed) = shortcut_row(ui, look, index, row) {
+                if let Some(changed) = shortcut_row(ui, look, &monitor.monitor_id, row) {
                     action = Some(changed);
                 }
             });
@@ -303,7 +334,7 @@ fn monitor_card(
 fn shortcut_row(
     ui: &mut Ui<'_>,
     look: &Look,
-    monitor: usize,
+    monitor: &MonitorId,
     row: &ShortcutSettingsRow,
 ) -> Option<SettingsAction> {
     let palette = *look.palette(&ui.theme());
@@ -345,7 +376,7 @@ fn shortcut_row(
                 .disabled(!row.offered);
             if edit.clicked() {
                 action = Some(SettingsAction::StartCapture {
-                    monitor,
+                    monitor: monitor.clone(),
                     input: input.clone(),
                 });
             }
@@ -358,7 +389,7 @@ fn shortcut_row(
                 .disabled(row.shortcut.is_none());
             if clear.clicked() {
                 action = Some(SettingsAction::ClearShortcut {
-                    monitor,
+                    monitor: monitor.clone(),
                     input: input.clone(),
                 });
             }

@@ -8,7 +8,6 @@ use super::{
     popup::double_click_time,
     protection::{WindowsSystem, WindowsTimer, running_apps},
     startup::{Startup, WindowsRunStore, current_startup},
-    wide::nul_terminated,
 };
 use crate::{
     config::ConfigStore,
@@ -42,7 +41,7 @@ use windows::{
             },
         },
     },
-    core::{Error, PCWSTR},
+    core::{Error, HSTRING, PCWSTR, w},
 };
 
 pub const ICON_ID: u32 = 1;
@@ -50,9 +49,8 @@ pub const ICON_CALLBACK: u32 = WM_APP + 1;
 /// Posted by a second launch: show the icon if it is missing, and the popup.
 pub const REOPEN_MESSAGE: u32 = WM_APP + 2;
 
-const WINDOW_CLASS: &str = "MonitorAutomationTrayWindow";
-const WINDOW_TITLE: &str = "Monitor Automation Tray";
-const TASKBAR_CREATED: &str = "TaskbarCreated";
+const WINDOW_CLASS: PCWSTR = w!("MonitorAutomationTrayWindow");
+const WINDOW_TITLE: PCWSTR = w!("Monitor Automation Tray");
 
 /// Turns the shell's tray callbacks into one activation per user action.
 ///
@@ -220,8 +218,7 @@ pub fn start(
 /// Asks the running instance to show itself. Nothing happens when its window
 /// isn't there, as while it starts or exits.
 pub fn notify_running_instance() -> Result<(), String> {
-    let class_name = nul_terminated(WINDOW_CLASS);
-    let Ok(hwnd) = (unsafe { FindWindowW(PCWSTR(class_name.as_ptr()), PCWSTR::null()) }) else {
+    let Ok(hwnd) = (unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }) else {
         return Ok(());
     };
     let mut process_id = 0;
@@ -234,16 +231,8 @@ pub fn notify_running_instance() -> Result<(), String> {
 }
 
 pub fn show_error(message: &str) {
-    let text = nul_terminated(message);
-    let caption = nul_terminated(WINDOW_TITLE);
-    unsafe {
-        MessageBoxW(
-            None,
-            PCWSTR(text.as_ptr()),
-            PCWSTR(caption.as_ptr()),
-            MB_OK | MB_ICONERROR,
-        );
-    }
+    let text = HSTRING::from(message);
+    unsafe { MessageBoxW(None, &text, WINDOW_TITLE, MB_OK | MB_ICONERROR) };
 }
 
 /// A hidden top-level window, not `HWND_MESSAGE`, so it receives the
@@ -251,20 +240,17 @@ pub fn show_error(message: &str) {
 pub struct HiddenWindow {
     hwnd: HWND,
     instance: HINSTANCE,
-    class_name: Vec<u16>,
     _state: Box<WindowState>,
 }
 
 impl HiddenWindow {
     fn create(mut state: Box<WindowState>) -> windows::core::Result<Self> {
-        let class_name = nul_terminated(WINDOW_CLASS);
-        let title = nul_terminated(WINDOW_TITLE);
         let module = unsafe { GetModuleHandleW(None) }?;
         let instance = HINSTANCE(module.0);
         let window_class = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
-            lpszClassName: PCWSTR(class_name.as_ptr()),
+            lpszClassName: WINDOW_CLASS,
             ..Default::default()
         };
         if unsafe { RegisterClassW(&window_class) } == 0 {
@@ -274,8 +260,8 @@ impl HiddenWindow {
         let hwnd = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
-                PCWSTR(class_name.as_ptr()),
-                PCWSTR(title.as_ptr()),
+                WINDOW_CLASS,
+                WINDOW_TITLE,
                 WINDOW_STYLE::default(),
                 0,
                 0,
@@ -291,11 +277,10 @@ impl HiddenWindow {
             Ok(hwnd) => Ok(Self {
                 hwnd,
                 instance,
-                class_name,
                 _state: state,
             }),
             Err(error) => {
-                let _ = unsafe { UnregisterClassW(PCWSTR(class_name.as_ptr()), Some(instance)) };
+                let _ = unsafe { UnregisterClassW(WINDOW_CLASS, Some(instance)) };
                 Err(error)
             }
         }
@@ -305,13 +290,12 @@ impl HiddenWindow {
 impl Drop for HiddenWindow {
     fn drop(&mut self) {
         let _ = unsafe { DestroyWindow(self.hwnd) };
-        let _ = unsafe { UnregisterClassW(PCWSTR(self.class_name.as_ptr()), Some(self.instance)) };
+        let _ = unsafe { UnregisterClassW(WINDOW_CLASS, Some(self.instance)) };
     }
 }
 
 fn register_taskbar_created() -> windows::core::Result<u32> {
-    let name = nul_terminated(TASKBAR_CREATED);
-    let message = unsafe { RegisterWindowMessageW(PCWSTR(name.as_ptr())) };
+    let message = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     if message == 0 {
         Err(Error::from_thread())
     } else {
@@ -326,6 +310,8 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     if message == WM_NCCREATE {
+        // SAFETY: with this message `lparam` points to the window's creation
+        // parameters, which hold what `HiddenWindow::create` passed.
         let create = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
     }

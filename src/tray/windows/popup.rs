@@ -2,30 +2,30 @@
 //! corners, monitors and their scale, moving and sizing, and the foreground.
 
 use super::from_rect;
-use crate::tray::geometry::{Point, Rect, Screen, WindowFrame};
+use crate::{
+    backend::windows::gdi,
+    tray::geometry::{Point, Rect, Screen, WindowFrame},
+};
 use std::{mem, time::Duration};
-use windows::{
-    Win32::{
-        Foundation::{HWND, LPARAM, POINT, RECT},
-        Graphics::{
-            Dwm::{
-                DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-                DwmSetWindowAttribute,
-            },
-            Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO},
+use windows::Win32::{
+    Foundation::{HWND, POINT, RECT},
+    Graphics::{
+        Dwm::{
+            DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            DwmSetWindowAttribute,
         },
-        UI::{
-            HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
-            Input::KeyboardAndMouse::GetDoubleClickTime,
-            WindowsAndMessaging::{
-                GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
-                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-                SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW,
-                WS_EX_TOOLWINDOW,
-            },
+        Gdi::HMONITOR,
+    },
+    UI::{
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
+        Input::KeyboardAndMouse::GetDoubleClickTime,
+        WindowsAndMessaging::{
+            GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsWindowVisible,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+            SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WS_EX_APPWINDOW,
+            WS_EX_TOOLWINDOW,
         },
     },
-    core::BOOL,
 };
 
 /// Windows' DPI at a scale of 1.
@@ -65,16 +65,11 @@ impl NativePopup {
     /// The monitors with their work areas and scales.
     #[must_use]
     pub fn screens() -> Vec<Screen> {
-        let mut screens = Vec::<Screen>::new();
-        unsafe {
-            let _ = EnumDisplayMonitors(
-                None,
-                None,
-                Some(add_screen),
-                LPARAM((&raw mut screens) as isize),
-            );
-        }
-        screens
+        gdi::monitors()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(screen)
+            .collect()
     }
 
     #[must_use]
@@ -146,31 +141,17 @@ fn hwnd(window: isize) -> HWND {
     HWND(window as *mut _)
 }
 
-unsafe extern "system" fn add_screen(
-    monitor: HMONITOR,
-    _: HDC,
-    _: *mut RECT,
-    screens: LPARAM,
-) -> BOOL {
-    // SAFETY: `screens` is the vector `NativePopup::screens` passes, alive for
-    // the enumeration.
-    let screens = unsafe { &mut *(screens.0 as *mut Vec<Screen>) };
-    let mut info = MONITORINFO {
-        cbSize: mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    if unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
-        let (mut dpi_x, mut dpi_y) = (0, 0);
-        let scale =
-            match unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) } {
-                Ok(()) if dpi_x > 0 => dpi_x as f32 / BASE_DPI,
-                _ => 1.0,
-            };
-        screens.push(Screen {
-            bounds: from_rect(info.rcMonitor),
-            work_area: from_rect(info.rcWork),
-            scale,
-        });
-    }
-    BOOL::from(true)
+fn screen(monitor: HMONITOR) -> Option<Screen> {
+    let info = gdi::info(monitor).ok()?.monitorInfo;
+    let (mut dpi_x, mut dpi_y) = (0, 0);
+    let scale =
+        match unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) } {
+            Ok(()) if dpi_x > 0 => dpi_x as f32 / BASE_DPI,
+            _ => 1.0,
+        };
+    Some(Screen {
+        bounds: from_rect(info.rcMonitor),
+        work_area: from_rect(info.rcWork),
+        scale,
+    })
 }

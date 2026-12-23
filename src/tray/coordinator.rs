@@ -1,4 +1,5 @@
-//! UI-neutral owner of the tray's settings, worker, popup state, and startup entry.
+//! UI-neutral owner of the tray's settings, worker, popup state, startup entry,
+//! and OLED protection.
 
 use crate::{
     config::Config,

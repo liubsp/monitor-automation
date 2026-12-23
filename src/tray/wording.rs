@@ -10,6 +10,8 @@ const fn on(windows: &'static str, macos: &'static str) -> &'static str {
     if MACOS { macos } else { windows }
 }
 
+pub const APP_NAME: &str = "Monitor Automation";
+
 pub const SETTINGS: &str = on("Settings", "Settings…");
 pub const EXIT: &str = on("Exit", "Quit Monitor Automation");
 

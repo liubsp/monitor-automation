@@ -1,18 +1,12 @@
 //! The system's appearance settings: the accent color.
 
+use crate::tray::runtime::AccentShades;
 use block2::RcBlock;
 use objc2_app_kit::{
     NSAppearance, NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColor,
     NSColorSpace,
 };
 use std::{cell::Cell, rc::Rc};
-
-/// The accent color in each appearance, as `0xRRGGBB`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AccentShades {
-    pub light: u32,
-    pub dark: u32,
-}
 
 /// The system accent, or `None` when it can't be resolved.
 #[must_use]

@@ -18,6 +18,7 @@ use crate::{
         runtime::{
             Activation, EventQueue, Log, NativeEvent, Runtime, assemble, guarded, start_protector,
         },
+        wording::APP_NAME,
         worker::Worker,
     },
 };
@@ -38,7 +39,6 @@ use objc2_foundation::{
 };
 use std::{ffi::c_void, ptr, sync::Arc};
 
-const APP_NAME: &str = "Monitor Automation";
 /// Posted by a second launch: show the popup.
 const REOPEN: &str = "monitor-automation-tray.reopen";
 

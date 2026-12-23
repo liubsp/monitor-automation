@@ -4,6 +4,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{borrow::Cow, fmt, str::FromStr};
 use thiserror::Error;
 
+/// The VCP code of the input source.
+pub(crate) const INPUT_SOURCE: u8 = 0x60;
+
 /// One input a monitor can switch to.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Input {

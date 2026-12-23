@@ -138,6 +138,7 @@ fn parse_key(value: &str) -> Option<ShortcutKey> {
         return None;
     }
 
+    // Windows keeps F12 for debuggers.
     let number = value.strip_prefix(['F', 'f'])?.parse::<u8>().ok()?;
     (number != 12 && (1..=24).contains(&number)).then_some(ShortcutKey::Function(number))
 }

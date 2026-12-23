@@ -1,3 +1,5 @@
+//! The entry that starts the app at sign-in, as each system provides it.
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartupState {
     Disabled,

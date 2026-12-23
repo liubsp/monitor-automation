@@ -2,14 +2,12 @@ use crate::{
     capabilities::{self, InputValues},
     config::Config,
     identity::{MonitorId, MonitorIdentity},
-    input::{Input, InputName},
+    input::{INPUT_SOURCE, Input, InputName},
     monitor::{Connection, DdcError, DdcValue, DetectedMonitor, NoHandle},
     profile::ProfileRegistry,
 };
 use std::{collections::BTreeMap, fmt};
 use thiserror::Error;
-
-const INPUT_SOURCE_VCP_CODE: u8 = 0x60;
 
 /// What people are told about a display that doesn't answer DDC/CI.
 pub const NO_DDC_RESPONSE: &str = "This display doesn't respond to DDC/CI, so its input can't \
@@ -110,16 +108,16 @@ impl DdcOperation {
 /// reads are not kept, so they are tried again. An unreadable input list is
 /// tried again too, until the monitor returns the same string twice.
 #[derive(Clone, Debug, Default)]
-pub struct CapabilityCache {
-    input_values: BTreeMap<MonitorId, CachedInputs>,
-    /// The last unreadable capabilities string of each monitor.
-    unreadable: BTreeMap<MonitorId, String>,
-}
+pub struct CapabilityCache(BTreeMap<MonitorId, CachedInputs>);
 
 #[derive(Clone, Debug)]
 enum CachedInputs {
-    /// The values, or `None` when the monitor doesn't report input switching.
-    Readable(Option<Vec<u8>>),
+    /// The values; none when the monitor doesn't report input switching.
+    Readable(Vec<u8>),
+    /// The capabilities string that was unreadable, once so far. A garbled
+    /// read may come right the next time.
+    Suspect(String),
+    /// The same string was unreadable twice.
     Unreadable,
 }
 
@@ -184,7 +182,7 @@ impl MonitorService {
                     alias: self.config.alias_for(&monitor.id).map(ToOwned::to_owned),
                     inputs,
                     input_error,
-                    no_ddc: monitor.ddc.no_handle(),
+                    no_ddc: monitor.ddc.no_handle().cloned(),
                 })
             })
             .collect()
@@ -200,7 +198,7 @@ impl MonitorService {
                 monitor_id: monitor_id.clone(),
                 reason,
             })?
-            .get_vcp_feature(INPUT_SOURCE_VCP_CODE)
+            .get_vcp_feature(INPUT_SOURCE)
             .map_err(|source| AppError::Ddc {
                 monitor_id: monitor_id.clone(),
                 operation: DdcOperation::ReadInput,
@@ -252,7 +250,7 @@ impl MonitorService {
                 monitor_id: monitor_id.clone(),
                 reason,
             })?
-            .set_vcp_feature(INPUT_SOURCE_VCP_CODE, u16::from(input.value()))
+            .set_vcp_feature(INPUT_SOURCE, u16::from(input.value()))
             .map_err(|source| AppError::Ddc {
                 monitor_id,
                 operation: DdcOperation::WriteInput,
@@ -271,7 +269,7 @@ impl MonitorService {
                     .capabilities()
                     .map_err(|error| Problem::ddc(DdcOperation::ReadCapabilities, &error)),
                 handle
-                    .get_vcp_feature(INPUT_SOURCE_VCP_CODE)
+                    .get_vcp_feature(INPUT_SOURCE)
                     .map_err(|error| Problem::ddc(DdcOperation::ReadInput, &error)),
             ),
             Err(reason) => (
@@ -307,67 +305,61 @@ impl MonitorService {
     /// the list its capabilities report with the profile's named values they
     /// leave out. Empty when there are none.
     fn inputs(&mut self, index: usize) -> Result<Vec<Input>, InputsError> {
-        let monitor = &mut self.monitors[index];
         // A profile's list would offer inputs that can't be reached.
         if let Some(reason @ (NoHandle::NotInUse | NoHandle::Mirrored | NoHandle::Ambiguous)) =
-            monitor.ddc.no_handle()
+            self.monitors[index].ddc.no_handle()
         {
-            return Err(InputsError::NoHandle(reason));
+            return Err(InputsError::NoHandle(reason.clone()));
         }
-        let profile = self.profiles.profile_for(&monitor.identity);
-        let profile_values = profile
-            .and_then(|profile| profile.inputs())
-            .map(<[u8]>::to_vec);
-        let values = match profile_values {
-            Some(values) => values,
-            None => {
-                let unreadable = || {
-                    InputsError::Capabilities(DdcError::new(
-                        "the capabilities have no readable input list",
-                    ))
-                };
-                let cached = self.capabilities.input_values.get(&monitor.id).cloned();
-                let values = match cached {
-                    Some(CachedInputs::Readable(values)) => values,
-                    Some(CachedInputs::Unreadable) => return Err(unreadable()),
-                    None => {
-                        let handle = monitor.ddc.handle_mut().map_err(InputsError::NoHandle)?;
-                        let capabilities =
-                            handle.capabilities().map_err(InputsError::Capabilities)?;
-                        let values = match capabilities::input_values(&capabilities) {
-                            InputValues::Listed(values) => Some(values),
-                            InputValues::NotReported => None,
-                            // A garbled read may come right the next time, so
-                            // only the same string twice is kept as unreadable.
-                            InputValues::Unreadable => {
-                                let cache = &mut self.capabilities;
-                                if cache.unreadable.get(&monitor.id) == Some(&capabilities) {
-                                    cache
-                                        .input_values
-                                        .insert(monitor.id.clone(), CachedInputs::Unreadable);
-                                } else {
-                                    cache.unreadable.insert(monitor.id.clone(), capabilities);
-                                }
-                                return Err(unreadable());
-                            }
-                        };
-                        self.capabilities
-                            .input_values
-                            .insert(monitor.id.clone(), CachedInputs::Readable(values.clone()));
-                        values
-                    }
-                };
-                let values = values.unwrap_or_default();
-                match profile {
-                    Some(profile) => profile.complete(values),
-                    None => values,
-                }
+        let profile = self.profiles.profile_for(&self.monitors[index].identity);
+        let values = if let Some(values) = profile.and_then(|profile| profile.inputs()) {
+            values.to_vec()
+        } else {
+            let values = self.reported_values(index)?;
+            match self.profiles.profile_for(&self.monitors[index].identity) {
+                Some(profile) => profile.complete(values),
+                None => values,
             }
         };
         Ok(values
             .into_iter()
             .map(|value| self.input(index, value))
             .collect())
+    }
+
+    /// The input values the capabilities of the monitor at `index` report,
+    /// read only when the cache doesn't settle them.
+    fn reported_values(&mut self, index: usize) -> Result<Vec<u8>, InputsError> {
+        let unreadable = || {
+            InputsError::Capabilities(DdcError::new(
+                "the capabilities have no readable input list",
+            ))
+        };
+        let monitor = &mut self.monitors[index];
+        let cached = self.capabilities.0.get(&monitor.id);
+        match cached {
+            Some(CachedInputs::Readable(values)) => return Ok(values.clone()),
+            Some(CachedInputs::Unreadable) => return Err(unreadable()),
+            Some(CachedInputs::Suspect(_)) | None => {}
+        }
+        let handle = monitor.ddc.handle_mut().map_err(InputsError::NoHandle)?;
+        let text = handle.capabilities().map_err(InputsError::Capabilities)?;
+        let (read, values) = match capabilities::input_values(&text) {
+            InputValues::Listed(values) => (CachedInputs::Readable(values.clone()), Ok(values)),
+            InputValues::NotReported => (CachedInputs::Readable(Vec::new()), Ok(Vec::new())),
+            InputValues::Unreadable => {
+                let again =
+                    matches!(cached, Some(CachedInputs::Suspect(before)) if *before == text);
+                let read = if again {
+                    CachedInputs::Unreadable
+                } else {
+                    CachedInputs::Suspect(text)
+                };
+                (read, Err(unreadable()))
+            }
+        };
+        self.capabilities.0.insert(monitor.id.clone(), read);
+        values
     }
 
     /// The stable ID of the monitor `selector` names.
@@ -444,6 +436,15 @@ pub struct MonitorSummary {
 }
 
 impl MonitorSummary {
+    /// The model name, or else what the system calls the display.
+    #[must_use]
+    pub fn model(&self) -> &str {
+        self.identity
+            .model_name
+            .as_deref()
+            .unwrap_or(&self.description)
+    }
+
     /// Whether the display is part of the desktop. One that isn't is
     /// connected but can't be controlled.
     #[must_use]
@@ -529,8 +530,6 @@ pub enum AppError {
         #[source]
         source: DdcError,
     },
-    #[error("failed to write command output: {0}")]
-    Output(String),
 }
 
 impl AppError {

@@ -1,6 +1,6 @@
 //! Reading the MCCS capabilities string a monitor reports over DDC/CI.
 
-const INPUT_SOURCE: u8 = 0x60;
+use crate::input::INPUT_SOURCE;
 
 /// What a capabilities string says about input switching.
 #[derive(Clone, Debug, PartialEq, Eq)]

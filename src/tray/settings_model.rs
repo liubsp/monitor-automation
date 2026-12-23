@@ -1,3 +1,6 @@
+//! The edits in an open Settings window, the capture of a shortcut, and what
+//! Settings says about starting with the system.
+
 use crate::{
     app::MonitorSummary,
     config::{Config, MonitorConfig, ValidationError},
@@ -163,6 +166,8 @@ fn startup_state_presentation(state: StartupState) -> StartupPresentation {
     }
 }
 
+const DUPLICATE: &str = "Another input already uses this shortcut.";
+
 #[derive(Debug, Default)]
 pub struct SettingsModel {
     connected: Vec<ConnectedMonitor>,
@@ -184,11 +189,7 @@ impl SettingsModel {
             .map(|monitor| ConnectedMonitor {
                 in_use: monitor.in_use(),
                 monitor_id: monitor.id.clone(),
-                model: monitor
-                    .identity
-                    .model_name
-                    .clone()
-                    .unwrap_or_else(|| monitor.description.clone()),
+                model: monitor.model().to_owned(),
                 inputs: monitor.inputs.clone(),
                 saved: config
                     .and_then(|config| config.monitors.get(&monitor.id))
@@ -308,27 +309,10 @@ impl SettingsModel {
                 !rows.is_empty()
             }
             ValidationError::DuplicateShortcut(shortcut) => {
-                let rows = self
-                    .drafts
-                    .iter()
-                    .filter(|(monitor_id, _)| {
-                        self.connected
-                            .iter()
-                            .any(|monitor| &monitor.monitor_id == *monitor_id)
-                    })
-                    .flat_map(|(monitor_id, draft)| {
-                        draft
-                            .shortcuts
-                            .iter()
-                            .filter(|(_, set)| **set == Some(*shortcut))
-                            .map(|(input, _)| (monitor_id.clone(), input.clone()))
-                    })
-                    .collect::<Vec<_>>();
+                let mut rows = self.rows_with(*shortcut);
+                rows.retain(|(monitor_id, _)| self.shows_rows_of(monitor_id));
                 for row in &rows {
-                    self.row_statuses.insert(
-                        row.clone(),
-                        "Another input already uses this shortcut.".to_owned(),
-                    );
+                    self.row_statuses.insert(row.clone(), DUPLICATE.to_owned());
                 }
                 !rows.is_empty()
             }
@@ -336,6 +320,26 @@ impl SettingsModel {
             | ValidationError::ProtectionDelay(_)
             | ValidationError::DimPercent(_) => false,
         }
+    }
+
+    fn shows_rows_of(&self, monitor_id: &MonitorId) -> bool {
+        self.connected
+            .iter()
+            .any(|monitor| monitor.monitor_id == *monitor_id)
+    }
+
+    /// The rows that hold `shortcut`, also of monitors no longer connected.
+    fn rows_with(&self, shortcut: Shortcut) -> Vec<(MonitorId, InputName)> {
+        self.drafts
+            .iter()
+            .flat_map(|(monitor_id, draft)| {
+                draft
+                    .shortcuts
+                    .iter()
+                    .filter(|(_, set)| **set == Some(shortcut))
+                    .map(|(input, _)| (monitor_id.clone(), input.clone()))
+            })
+            .collect()
     }
 
     pub fn set_shortcut(
@@ -387,36 +391,26 @@ impl SettingsModel {
             key @ 0x30..=0x39 | key @ 0x41..=0x5a => {
                 char::from_u32(key).expect("ASCII virtual key").to_string()
             }
-            0x70..=0x87 if input.virtual_key != 0x7b => {
-                format!("F{}", input.virtual_key - 0x70 + 1)
-            }
-            0x7b => {
-                return self.capture_rejected(&target, wording::CAPTURE_F12);
-            }
-            _ => {
-                return self.capture_rejected(&target, wording::CAPTURE_KEYS);
-            }
+            0x7b => return self.capture_rejected(&target, wording::CAPTURE_F12),
+            key @ 0x70..=0x87 => format!("F{}", key - 0x70 + 1),
+            _ => return self.capture_rejected(&target, wording::CAPTURE_KEYS),
         };
 
-        let mut parts = Vec::new();
-        if input.control {
-            parts.push("Ctrl");
-        }
-        if input.alt {
-            parts.push("Alt");
-        }
-        if input.shift {
-            parts.push("Shift");
-        }
-        if input.windows {
-            parts.push("Win");
-        }
+        let mut parts = [
+            (input.control, "Ctrl"),
+            (input.alt, "Alt"),
+            (input.shift, "Shift"),
+            (input.windows, "Win"),
+        ]
+        .into_iter()
+        .filter_map(|(held, name)| held.then_some(name))
+        .collect::<Vec<_>>();
         if parts.is_empty() {
             return self.capture_rejected(&target, wording::CAPTURE_MODIFIERS);
         }
         parts.push(&key);
-        let shortcut_text = parts.join("+");
-        let shortcut = shortcut_text
+        let shortcut = parts
+            .join("+")
             .parse()
             .expect("capture emits the existing shortcut syntax");
         self.set_shortcut(&target.monitor_id, &target.input, Some(shortcut));
